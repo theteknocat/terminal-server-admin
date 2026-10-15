@@ -576,14 +576,14 @@ func (a *App) formView() string {
 		}
 		return "  " + text
 	}
-	lbl := func(k, v string) string { return "  " + fg(cMute).Render(pad(k, 15)) + v }
+	lbl := func(k, v string) string { return "  " + fg(cFaint).Render(pad(k, 15)) + v }
 	head := func(s string) string { return fg(cAccent).Bold(true).Render("  " + s) }
 	dom := st.domain
 	if dom == "" {
 		dom = f.info.Apex
 	}
 
-	l := []string{"", row(stopDomain, fg(cMute).Render(pad("Domain", 15))+"["+fg(cFaint).Render("www.")+pad(f.domain.View(), 40)+"]")}
+	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+"["+fg(cFaint).Render("www.")+pad(f.domain.View(), 40)+"]")}
 	switch {
 	case st.domain == "" || !validDomain(st.domain):
 		l = append(l, lbl("", fg(cRed).Render("Enter a domain like example.com (lowercase; www. is added automatically).")))
@@ -591,7 +591,7 @@ func (a *App) formView() string {
 		l = append(l, lbl("", fg(cMute).Render("Serves "+st.domain+" and www."+st.domain)))
 	}
 	if f.info.Docroot != "" {
-		l = append(l, row(stopDocroot, fg(cMute).Render(pad("Docroot", 15))+"["+pad(f.docroot.View(), 52)+"]"))
+		l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+"["+pad(f.docroot.View(), 52)+"]"))
 		if d := st.docroot; d != f.info.Docroot {
 			if !a.src.DirExists(d) {
 				l = append(l, lbl("", fg(cRed).Render("⚠ That directory doesn't exist. Files aren't moved by this app.")))
@@ -649,7 +649,7 @@ func (a *App) formView() string {
 	if f.info.HandUpload != "" {
 		l = append(l, "  "+fg(cMute).Render("client_max_body_size "+f.info.HandUpload+" is set by hand — edit manually to change it."))
 	} else {
-		l = append(l, row(stopUpload, fg(cMute).Render(pad("Max upload size", 17))+"["+pad(f.upload.View(), 10)+"]  "+fg(cMute).Render("blank = nginx default (1M)")))
+		l = append(l, row(stopUpload, fg(cFaint).Render(pad("Max upload size", 17))+"["+pad(f.upload.View(), 10)+"]  "+fg(cMute).Render("blank = nginx default (1M)")))
 	}
 	l = append(l, "", head("Certificate"))
 	switch {
