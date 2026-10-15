@@ -24,12 +24,13 @@ type row struct {
 
 // Source is where the UI gets its data; real, fixture and demo implementations plug in here.
 type Source struct {
-	Vhosts   func() ([]row, error)
-	Certs    func() ([]certs.Cert, error)
-	Services func() map[string]string
-	Metrics  func(n int) sys.Metrics
-	Info     func() [][2]string
-	Runner   sys.Runner
+	Vhosts     func() ([]row, error)
+	Certs      func() ([]certs.Cert, error)
+	Services   func() map[string]string
+	Metrics    func(n int) sys.Metrics
+	Info       func() [][2]string
+	ReadConfig func(file string) (string, error)
+	Runner     sys.Runner
 }
 
 func newSource(o Opts) Source {
@@ -37,8 +38,9 @@ func newSource(o Opts) Source {
 		return demoSource()
 	}
 	return Source{
-		Runner:  sys.Exec{},
-		Metrics: func(int) sys.Metrics { return sys.ReadMetrics() },
+		ReadConfig: func(f string) (string, error) { b, err := os.ReadFile(f); return string(b), err },
+		Runner:     sys.Exec{},
+		Metrics:    func(int) sys.Metrics { return sys.ReadMetrics() },
 		Vhosts: func() ([]row, error) {
 			vs, err := nginx.List(o.Root)
 			if err != nil {
@@ -117,6 +119,14 @@ func demoSource() Source {
 		{Name: "stats.peter-epp.dev", Domains: []string{"stats.peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(71), Days: 71, Valid: true},
 	}
 	return Source{
+		ReadConfig: func(f string) (string, error) {
+			for _, r := range rows {
+				if r.File == f {
+					return demoConfig(r), nil
+				}
+			}
+			return "", os.ErrNotExist
+		},
 		Runner:  sys.DemoRunner{},
 		Metrics: sys.DemoMetrics,
 		Vhosts:  func() ([]row, error) { time.Sleep(300 * time.Millisecond); return rows, nil },
@@ -137,4 +147,16 @@ func demoSource() Source {
 
 func cpuNote(c int) string {
 	return fmt.Sprintf("%d core%s", c, map[bool]string{true: "s", false: ""}[c != 1])
+}
+
+func demoConfig(r row) string {
+	names := strings.Join(r.Names, " ")
+	var b strings.Builder
+	fmt.Fprintf(&b, "server {\n    listen 80;\n    server_name %s;\n\n    location ^~ /.well-known/ {\n        root %s/acme-challenge;\n    }\n\n    location / {\n        return 301 https://$host$request_uri;\n    }\n}\n\n", names, r.Webroot)
+	fmt.Fprintf(&b, "server {\n    listen 443 ssl http2;\n    server_name %s;\n    root %s;\n\n    # TLS\n    ssl_certificate /etc/letsencrypt/live/%s/fullchain.pem;\n    include /etc/nginx/snippets/ssl.conf;\n", names, r.Webroot, r.Domain)
+	if r.Type == "php" {
+		b.WriteString("\n    location ~ \\.php$ {\n        fastcgi_pass unix:/run/php-fpm/www.sock;\n        include fastcgi_params;\n    }\n")
+	}
+	b.WriteString("\n    location / {\n        try_files $uri $uri/ =404;\n    }\n}\n")
+	return b.String()
 }

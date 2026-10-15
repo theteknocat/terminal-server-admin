@@ -14,7 +14,8 @@ nginx + certbot + PHP-FPM. It is not a Webmin replacement.
 - **Always-on status strip**: service chips (nginx, php-fpm, mariadb, docker, fail2ban, certbot timer) plus
   uptime, load, memory, swap and disk.
 - **Sites**: every vhost with enabled/disabled state, type (static / PHP / proxy / redirect), certificate days
-  left and webroot health, with a detail pane for the selected site.
+  left and webroot health, with a detail pane. Enable/disable, view, and edit in `$EDITOR` with a diff review
+  before anything is written.
 - **Certificates**: parsed from `certbot certificates`; dry-run renew, renew, force renew (extra warning),
   and renewal timer.
 - **Everything runs inside the TUI**: confirmation dialogs with buttons, a spinner / ✔ / ✖ on the row, an
@@ -53,7 +54,8 @@ In `--demo`, renewing `misc.peter-epp.dev` always fails so you can see the error
 | `↑` `↓` | Move in the menu / list |
 | `enter` | Open section / act on selected item |
 | `tab`, `esc` | Switch between menu and content |
-| `R`, `F` | Renew / force-renew the selected certificate |
+| `e`, `v`, `E` | Sites: enable/disable, view config, edit config (`$EDITOR`, then diff review) |
+| `R`, `F` | Certificates: renew / force-renew the selected certificate |
 | `d`, `t` | Dry-run renew / show renewal timer |
 | `o` | Show the running (or last) command's output |
 | `r` | Refresh |
@@ -65,6 +67,8 @@ In `--demo`, renewing `misc.peter-epp.dev` always fails so you can see the error
   `nginx -t`, restore on failure, and only then `systemctl reload nginx`. Never a restart.
 - Certificate renewal chains `certbot renew && nginx -t && systemctl reload nginx`, so a bad config is never
   reloaded.
+- Enable/disable and edits go through one pipeline: backup to `/var/backups/tsa/`, write, `nginx -t`, restore the
+  backup if it fails, reload only if it passes. The scripts are tested against fake `nginx`/`systemctl`.
 - Writes are disabled under `--dry-run` and `--root`.
 - Credentials live in `.env` files on the server; the app never reads, shows or logs them, and never
   handles the sudo password.
@@ -91,5 +95,5 @@ See [`PLAN.md`](PLAN.md) for the roadmap and design decisions.
 
 ## Status
 
-Dashboard, overview and certificates are working. Next: vhost enable/disable with the safe-write pipeline,
-per-site PHP settings, the add-site wizard, and logs. Real write paths are verified on the server by hand.
+Overview, sites (enable/disable/view/edit) and certificates are working. Next: per-site PHP settings, the
+add-site wizard, and logs. Real write paths are verified on the server by hand.

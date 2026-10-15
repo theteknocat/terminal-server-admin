@@ -205,10 +205,10 @@ func (a *App) sitesLines(w int) []string {
 	if a.rowsErr != nil {
 		return []string{"", fg(cRed).Render("  " + a.rowsErr.Error())}
 	}
-	const fixed = 2 + 10 + 11 + 14 + 4
+	const fixed = 2 + 2 + 10 + 11 + 14 + 4
 	flex := max(20, w-fixed)
-	cd, cw := flex*2/5, flex-flex*2/5
-	l := []string{fg(cMute).Bold(true).Render(fmt.Sprintf("  %-*s %-10s %-11s %-14s %s", cd, "DOMAIN", "STATE", "TYPE", "CERT", "WEBROOT"))}
+	cd, cw := flex/2, flex-flex/2
+	l := []string{fg(cMute).Bold(true).Render(fmt.Sprintf("  %-2s%-*s %-10s %-11s %-14s %s", "", cd, "DOMAIN", "STATE", "TYPE", "CERT", "WEBROOT"))}
 	for i, r := range a.rows {
 		state, dom := fg(cGreen).Render(pad("● enabled", 10)), fg(cText).Bold(true)
 		cert := fg(cMute).Render("-")
@@ -220,7 +220,7 @@ func (a *App) sitesLines(w int) []string {
 				cert = daysBar(r.days)
 			}
 		}
-		line := a.mark(i, a.siteCur) + dom.Render(pad(trunc(r.Domain, cd), cd)) + " " + state + " " + pad(typeCell(r.Type), 11) + " " + pad(cert, 14) + " " + webrootCell(r, cw)
+		line := a.mark(i, a.siteCur) + statIcon(a, "site:"+r.Domain) + dom.Render(pad(trunc(r.Domain, cd), cd)) + " " + state + " " + pad(typeCell(r.Type), 11) + " " + pad(cert, 14) + " " + webrootCell(r, cw)
 		l = append(l, a.selRow(line, i, a.siteCur, w))
 	}
 	if len(a.rows) == 0 {
@@ -229,6 +229,9 @@ func (a *App) sitesLines(w int) []string {
 	r := a.rows[a.siteCur]
 	l = append(l, "", fg(cDim).Render(strings.Repeat("─", w)), fg(cAccent).Bold(true).Render(" "+r.Domain), "")
 	l = append(l, kv(" Names", strings.Join(r.Names, "  "), 14), kv(" Config file", r.File, 14), kv(" Type", r.Type, 14), kv(" Webroot", orDash(r.Webroot), 14))
+	if st := a.status["site:"+r.Domain]; st.kind != statNone {
+		l = append(l, kv(" Last action", statText(a, st, w), 14))
+	}
 	if r.CertName != "" {
 		l = append(l, kv(" Certificate", fmt.Sprintf("%s (%dd left)", r.CertName, r.days), 14))
 	}
@@ -288,4 +291,26 @@ func (a *App) certsLines(w int) []string {
 		l = append(l, kv(" Last action", fg(cRed).Render("✖ Failed: "+trunc(st.msg, max(10, w-20))+"  (o for output)"), 14))
 	}
 	return l
+}
+
+func statIcon(a *App, key string) string {
+	switch a.status[key].kind {
+	case statRunning:
+		return fg(cAccent).Render(a.spinner()) + " "
+	case statOK:
+		return fg(cGreen).Render("✔") + " "
+	case statFail:
+		return fg(cRed).Render("✖") + " "
+	}
+	return "  "
+}
+
+func statText(a *App, st rowStat, w int) string {
+	switch st.kind {
+	case statRunning:
+		return fg(cAccent).Render(a.spinner() + " Working… (o to watch)")
+	case statOK:
+		return fg(cGreen).Render("✔ " + st.msg)
+	}
+	return fg(cRed).Render("✖ Failed: " + trunc(st.msg, max(10, w-20)) + "  (o for output)")
 }

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/certs"
+	"tsa/internal/nginx"
 	"tsa/internal/sys"
 )
 
@@ -58,6 +60,17 @@ type job struct {
 	lines         []string
 	running       bool
 	err           error
+	okMsg         string
+	onOK          func() tea.Cmd
+	cleanup       func()
+}
+
+// jobSpec describes a command to run in the TUI.
+type jobSpec struct {
+	title, target, script, show, okMsg string
+	showLog                            bool
+	onOK                               func() tea.Cmd
+	cleanup                            func()
 }
 
 type modal struct {
@@ -100,6 +113,7 @@ type App struct {
 	follow      bool
 	logTop      int
 	modal       *modal
+	pager       *pager
 	toast       string
 	toastTick   int
 	servicesRun bool
@@ -117,6 +131,11 @@ type (
 	}
 	servicesMsg map[string]string
 	jobMsg      struct{ ev sys.Event }
+	editDone    struct {
+		row       row
+		orig, tmp string
+		err       error
+	}
 )
 
 func NewApp(o Opts) *App {
@@ -189,6 +208,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.services = m
 	case jobMsg:
 		return a, a.onJob(m.ev)
+	case editDone:
+		return a, a.onEdited(m)
 	case tea.KeyMsg:
 		return a, a.onKey(m.String())
 	}
@@ -206,6 +227,9 @@ func (a *App) onKey(k string) tea.Cmd {
 	}
 	if a.modal != nil {
 		return a.modalKey(k)
+	}
+	if a.pager != nil {
+		return a.pagerKey(k)
 	}
 	if a.showLog {
 		a.logKey(k)
@@ -251,6 +275,12 @@ func (a *App) onKey(k string) tea.Cmd {
 		case "r":
 			a.rowsReady = false
 			return a.loadVhosts()
+		case "e":
+			a.askToggle()
+		case "v":
+			a.viewConfig()
+		case "E":
+			return a.editConfig()
 		}
 	case secCerts:
 		return a.certsKey(k)
@@ -277,9 +307,9 @@ func (a *App) certsKey(k string) tea.Cmd {
 			a.askForce()
 		}
 	case "d":
-		return a.run("Dry-run renewal", "", "certbot renew --dry-run", true)
+		return a.run(jobSpec{title: "Dry-run renewal", script: "certbot renew --dry-run", showLog: true})
 	case "t":
-		return a.run("Renewal timer", "", "systemctl list-timers certbot-renew.timer --no-pager", true)
+		return a.run(jobSpec{title: "Renewal timer", script: "systemctl list-timers certbot-renew.timer --no-pager", showLog: true})
 	}
 	return nil
 }
@@ -325,19 +355,43 @@ func (a *App) startRenew(name string, force bool) tea.Cmd {
 	if force {
 		s += " --force-renewal"
 	}
-	return a.run("Renew "+name, name, s+" && nginx -t && systemctl reload nginx", false)
+	s += " && nginx -t && systemctl reload nginx"
+	return a.run(jobSpec{title: "Renew " + name, target: name, script: s, okMsg: "Renewed", onOK: func() tea.Cmd {
+		if a.opts.Demo { // no real certbot to re-read, so patch the fake data
+			for i := range a.certs {
+				if a.certs[i].Name == name {
+					a.certs[i].Days, a.certs[i].Valid = 89, true
+					a.certs[i].Expiry = time.Now().AddDate(0, 0, 89).Format("2006-01-02")
+				}
+			}
+			for i := range a.rows {
+				if a.rows[i].CertName == name {
+					a.rows[i].days = 89
+				}
+			}
+			return nil
+		}
+		return tea.Batch(a.loadCerts(), a.loadVhosts())
+	}})
 }
 
-func (a *App) run(title, target, script string, showLog bool) tea.Cmd {
+func (a *App) run(s jobSpec) tea.Cmd {
 	if !a.canRun() {
 		a.note("Not available in fixture mode")
+		if s.cleanup != nil {
+			s.cleanup()
+		}
 		return nil
 	}
-	ch := a.src.Runner.Start(script)
-	a.job = &job{title: title, target: target, ch: ch, running: true, lines: []string{"$ " + script, ""}}
-	a.showLog, a.follow = showLog, true
-	if target != "" {
-		a.status[target] = rowStat{kind: statRunning}
+	show := s.show
+	if show == "" {
+		show = s.script
+	}
+	ch := a.src.Runner.Start(s.script)
+	a.job = &job{title: s.title, target: s.target, ch: ch, running: true, lines: []string{"$ " + show, ""}, okMsg: s.okMsg, onOK: s.onOK, cleanup: s.cleanup}
+	a.showLog, a.follow = s.showLog, true
+	if s.target != "" {
+		a.status[s.target] = rowStat{kind: statRunning}
 	}
 	return pump(ch)
 }
@@ -359,6 +413,9 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 		return pump(j.ch)
 	}
 	j.running, j.err = false, ev.Err
+	if j.cleanup != nil {
+		j.cleanup()
+	}
 	tail := lastLines(j.lines, 4)
 	if ev.Err == nil {
 		j.lines = append(j.lines, "", "✔ Finished")
@@ -370,23 +427,12 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 		return nil
 	}
 	if ev.Err == nil {
-		a.status[j.target] = rowStat{statOK, "Renewed " + time.Now().Format("15:04")}
+		a.status[j.target] = rowStat{statOK, j.okMsg + " " + time.Now().Format("15:04")}
 		a.note("✔ " + j.title + " succeeded")
-		if a.opts.Demo { // no real certbot to re-read, so patch the fake data
-			for i := range a.certs {
-				if a.certs[i].Name == j.target {
-					a.certs[i].Days, a.certs[i].Valid = 89, true
-					a.certs[i].Expiry = time.Now().AddDate(0, 0, 89).Format("2006-01-02")
-				}
-			}
-			for i := range a.rows {
-				if a.rows[i].CertName == j.target {
-					a.rows[i].days = 89
-				}
-			}
-			return nil
+		if j.onOK != nil {
+			return j.onOK()
 		}
-		return tea.Batch(a.loadCerts(), a.loadVhosts())
+		return nil
 	}
 	a.status[j.target] = rowStat{statFail, strings.TrimSpace(tail[len(tail)-1])}
 	if !a.showLog {
@@ -399,6 +445,124 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 				return nil
 			}}
 	}
+	return nil
+}
+
+// ---- site actions ----
+
+func (a *App) askToggle() {
+	if len(a.rows) == 0 {
+		return
+	}
+	if !a.canWrite() {
+		a.note("Writes are disabled in --dry-run / fixture mode")
+		return
+	}
+	r := a.rows[a.siteCur]
+	enable := !r.Enabled
+	to := nginx.ToggleTarget(r.File, enable)
+	verb := map[bool]string{true: "Enable", false: "Disable"}[enable]
+	sel := 0
+	if !enable {
+		sel = 1
+	}
+	a.modal = &modal{title: verb + " site", danger: !enable, sel: sel, buttons: []string{verb, "Cancel"},
+		body: []string{r.Domain, "", "Renames " + nginx.Base(r.File) + " → " + nginx.Base(to), "then tests the nginx config and reloads nginx.", "If the test fails the rename is reverted."},
+		pick: func(i int) tea.Cmd {
+			if i != 0 {
+				return nil
+			}
+			return a.run(jobSpec{title: verb + " " + r.Domain, target: "site:" + r.Domain, okMsg: verb + "d",
+				script: nginx.ToggleScript(r.File, enable, nginx.BackupDir),
+				show:   "mv " + r.File + " " + to + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")",
+				onOK: func() tea.Cmd {
+					if a.opts.Demo {
+						for i := range a.rows {
+							if a.rows[i].Domain == r.Domain {
+								a.rows[i].Enabled, a.rows[i].File = enable, to
+							}
+						}
+						return nil
+					}
+					return a.loadVhosts()
+				}})
+		}}
+}
+
+func (a *App) viewConfig() {
+	if len(a.rows) == 0 {
+		return
+	}
+	r := a.rows[a.siteCur]
+	txt, err := a.src.ReadConfig(r.File)
+	if err != nil {
+		a.note("Cannot read " + nginx.Base(r.File) + ": " + err.Error())
+		return
+	}
+	a.pager = &pager{title: "Config · " + nginx.Base(r.File), lines: strings.Split(strings.TrimRight(txt, "\n"), "\n")}
+}
+
+// editConfig opens $EDITOR on a temp copy. This is the one place the TUI hands the terminal over.
+func (a *App) editConfig() tea.Cmd {
+	if len(a.rows) == 0 {
+		return nil
+	}
+	if !a.canWrite() {
+		a.note("Writes are disabled in --dry-run / fixture mode")
+		return nil
+	}
+	r := a.rows[a.siteCur]
+	orig, err := a.src.ReadConfig(r.File)
+	if err != nil {
+		a.note("Cannot read " + nginx.Base(r.File) + ": " + err.Error())
+		return nil
+	}
+	f, err := os.CreateTemp("", "tsa-*.conf")
+	if err != nil {
+		a.note(err.Error())
+		return nil
+	}
+	f.WriteString(orig)
+	f.Close()
+	ed := os.Getenv("EDITOR")
+	if ed == "" {
+		ed = "vi"
+	}
+	c := exec.Command("sh", "-c", ed+` "$1"`, "sh", f.Name())
+	return tea.ExecProcess(c, func(err error) tea.Msg { return editDone{row: r, orig: orig, tmp: f.Name(), err: err} })
+}
+
+func (a *App) onEdited(m editDone) tea.Cmd {
+	cleanup := func() { os.Remove(m.tmp) }
+	if m.err != nil {
+		cleanup()
+		a.note("Editor failed: " + m.err.Error())
+		return nil
+	}
+	b, err := os.ReadFile(m.tmp)
+	if err != nil {
+		cleanup()
+		a.note(err.Error())
+		return nil
+	}
+	if string(b) == m.orig {
+		cleanup()
+		a.note("No changes")
+		return nil
+	}
+	r, name := m.row, nginx.Base(m.row.File)
+	a.pager = &pager{title: "Review changes · " + name, lines: unifiedDiff(m.orig, string(b), name), diff: true,
+		buttons: []string{"Apply", "Discard"}, cancel: cleanup,
+		pick: func(i int) tea.Cmd {
+			if i != 0 {
+				cleanup()
+				return nil
+			}
+			return a.run(jobSpec{title: "Save " + name, target: "site:" + r.Domain, okMsg: "Saved", cleanup: cleanup,
+				script: nginx.ApplyScript(r.File, m.tmp, nginx.BackupDir),
+				show:   "write " + r.File + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")",
+				onOK:   func() tea.Cmd { return a.loadVhosts() }})
+		}}
 	return nil
 }
 

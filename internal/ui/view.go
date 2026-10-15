@@ -26,6 +26,9 @@ func (a *App) View() string {
 	if a.showLog {
 		screen = overlay(screen, a.logView(), a.w, a.h)
 	}
+	if a.pager != nil {
+		screen = overlay(screen, a.pagerView(), a.w, a.h)
+	}
 	if a.modal != nil {
 		screen = overlay(screen, a.modalView(), a.w, a.h)
 	}
@@ -89,6 +92,8 @@ func (a *App) footer() string {
 		hint = "↑/↓ section   enter open   tab switch pane   q quit"
 	case a.section == secCerts:
 		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
+	case a.section == secSites:
+		hint = "↑/↓ select   e enable/disable   v view   E edit   o last output   r refresh   esc menu   q quit"
 	default:
 		hint = "↑/↓ select   r refresh   esc menu   tab switch pane   q quit"
 	}

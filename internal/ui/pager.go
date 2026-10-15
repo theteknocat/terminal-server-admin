@@ -1,0 +1,152 @@
+package ui
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+// pager is a scrollable read-only overlay: used for viewing a config and for reviewing a diff
+// (with Apply/Discard buttons).
+type pager struct {
+	title   string
+	lines   []string
+	diff    bool
+	top     int
+	buttons []string
+	sel     int
+	pick    func(i int) tea.Cmd
+	cancel  func() // esc/q: dismiss without choosing
+}
+
+func (a *App) pagerRows() int {
+	r := a.logRows()
+	if len(a.pager.buttons) > 0 {
+		r -= 2
+	}
+	return max(1, r)
+}
+
+func (a *App) pagerKey(k string) tea.Cmd {
+	p := a.pager
+	rows := a.pagerRows()
+	maxTop := max(0, len(p.lines)-rows)
+	switch k {
+	case "up", "k":
+		p.top--
+	case "down", "j":
+		p.top++
+	case "pgup":
+		p.top -= rows
+	case "pgdown", " ":
+		p.top += rows
+	case "g", "home":
+		p.top = 0
+	case "G", "end":
+		p.top = maxTop
+	case "left", "h", "shift+tab":
+		if n := len(p.buttons); n > 0 {
+			p.sel = (p.sel + n - 1) % n
+		}
+	case "right", "l", "tab":
+		if n := len(p.buttons); n > 0 {
+			p.sel = (p.sel + 1) % n
+		}
+	case "esc", "q":
+		a.pager = nil
+		if p.cancel != nil {
+			p.cancel()
+		}
+		return nil
+	case "enter":
+		a.pager = nil
+		if len(p.buttons) > 0 {
+			return p.pick(p.sel)
+		}
+		return nil
+	}
+	p.top = min(max(0, p.top), maxTop)
+	return nil
+}
+
+func colorizeDiff(l string) string {
+	switch {
+	case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"):
+		return fg(cMute).Bold(true).Render(l)
+	case strings.HasPrefix(l, "@@"):
+		return fg(cCyan).Render(l)
+	case strings.HasPrefix(l, "+"):
+		return fg(cGreen).Render(l)
+	case strings.HasPrefix(l, "-"):
+		return fg(cRed).Render(l)
+	}
+	return fg(cText).Render(l)
+}
+
+func colorizeConf(l string) string {
+	t := strings.TrimSpace(l)
+	switch {
+	case strings.HasPrefix(t, "#"):
+		return fg(cMute).Render(l)
+	case strings.HasPrefix(t, "server") || strings.HasPrefix(t, "location"):
+		return fg(cAccent).Render(l)
+	}
+	return fg(cText).Render(l)
+}
+
+func (a *App) pagerView() string {
+	p := a.pager
+	ow, oh := a.w-8, a.h-4
+	rows := a.pagerRows()
+	var lines []string
+	for _, l := range p.lines[min(p.top, len(p.lines)):min(len(p.lines), p.top+rows)] {
+		if p.diff {
+			lines = append(lines, colorizeDiff(l))
+		} else {
+			lines = append(lines, colorizeConf(l))
+		}
+	}
+	for len(lines) < rows {
+		lines = append(lines, "")
+	}
+	hint := "↑/↓ PgUp/PgDn scroll   g top   G end   esc close"
+	if len(p.buttons) > 0 {
+		var btns []string
+		for i, b := range p.buttons {
+			st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
+			if i == p.sel {
+				st = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
+			}
+			btns = append(btns, st.Render(b))
+		}
+		row := strings.Join(btns, "  ")
+		lines = append(lines, "", strings.Repeat(" ", max(0, (ow-4-lipgloss.Width(row))/2))+row)
+		hint = "↑/↓ scroll   ←/→ choose   enter confirm   esc cancel"
+	}
+	lines = append(lines, fg(cMute).Render(hint))
+	return frame(p.title, lines, ow, oh, cAccent, cAccent)
+}
+
+// unifiedDiff shells out to diff -u (diffutils); falls back to showing the new content.
+func unifiedDiff(orig, next, name string) []string {
+	write := func(s string) string {
+		f, err := os.CreateTemp("", "tsa-diff-*")
+		if err != nil {
+			return ""
+		}
+		f.WriteString(s)
+		f.Close()
+		return f.Name()
+	}
+	pa, pb := write(orig), write(next)
+	defer os.Remove(pa)
+	defer os.Remove(pb)
+	out, _ := exec.Command("diff", "-u", "--label", "a/"+name, "--label", "b/"+name, pa, pb).Output() // exit 1 just means "differs"
+	if len(out) == 0 {
+		return append([]string{"(diff unavailable — showing the new content)", ""}, strings.Split(next, "\n")...)
+	}
+	return strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+}

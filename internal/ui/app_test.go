@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -88,5 +89,69 @@ func TestRenewFlow(t *testing.T) {
 	drive(a, a.startRenew("peter-epp.dev", false))
 	if a.status["peter-epp.dev"].kind != statOK {
 		t.Fatalf("expected success, got %+v", a.status["peter-epp.dev"])
+	}
+}
+
+func siteIdx(a *App, domain string) int {
+	for i, r := range a.rows {
+		if r.Domain == domain {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestToggleFlow(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	a.section, a.focus = secSites, focusContent
+
+	// disabling a healthy site succeeds and flips the row
+	a.siteCur = siteIdx(a, "peter-epp.dev")
+	a.askToggle()
+	checkFrame(t, a, "toggle modal")
+	m := a.modal
+	a.modal = nil
+	drive(a, m.pick(0))
+	if a.status["site:peter-epp.dev"].kind != statOK || a.rows[a.siteCur].Enabled {
+		t.Fatalf("disable failed: %+v enabled=%v", a.status["site:peter-epp.dev"], a.rows[a.siteCur].Enabled)
+	}
+
+	// enabling the cert-less site fails validation and leaves it disabled
+	a.siteCur = siteIdx(a, "lechiencollars.ca")
+	a.askToggle()
+	m = a.modal
+	a.modal = nil
+	drive(a, m.pick(0))
+	if a.status["site:lechiencollars.ca"].kind != statFail || a.rows[a.siteCur].Enabled || a.modal == nil {
+		t.Fatalf("expected failed enable + error modal; %+v", a.status["site:lechiencollars.ca"])
+	}
+	checkFrame(t, a, "failed toggle")
+}
+
+func TestViewAndReview(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	a.section, a.focus = secSites, focusContent
+	a.viewConfig()
+	if a.pager == nil || len(a.pager.lines) < 5 {
+		t.Fatal("config view missing")
+	}
+	checkFrame(t, a, "config pager")
+	a.onKey("esc")
+
+	// simulate the editor having changed the temp copy
+	r := a.rows[a.siteCur]
+	orig, _ := a.src.ReadConfig(r.File)
+	tmp := t.TempDir() + "/x.conf"
+	os.WriteFile(tmp, []byte(strings.Replace(orig, "return 301", "return 302", 1)), 0o600)
+	a.onEdited(editDone{row: r, orig: orig, tmp: tmp})
+	if a.pager == nil || !a.pager.diff || !strings.Contains(strings.Join(a.pager.lines, "\n"), "+    ") {
+		t.Fatalf("expected a diff pager: %+v", a.pager)
+	}
+	checkFrame(t, a, "review pager")
+	a.onKey("esc") // discard cleans up the temp file
+	if _, err := os.Stat(tmp); err == nil {
+		t.Error("temp file should be removed on discard")
 	}
 }
