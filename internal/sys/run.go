@@ -33,6 +33,7 @@ func (Exec) Start(script string) <-chan Event {
 		}
 		cmd := exec.Command("sh", "-c", script)
 		cmd.Stdout, cmd.Stderr = pw, pw
+		cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1") // certbot is Python: without this its output arrives only at exit
 		if err := cmd.Start(); err != nil {
 			pw.Close()
 			pr.Close()
