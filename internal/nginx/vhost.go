@@ -20,6 +20,7 @@ type Vhost struct {
 	Type     string // static | php | proxy | redirect | unknown
 	Webroot  string
 	CertName string // letsencrypt live dir name, "" if no TLS
+	Default  bool   // catch-all default_server (server_name _): not a site
 	Err      error  // unreadable etc.; other fields are best effort
 }
 
@@ -63,27 +64,46 @@ func parse(root, path string, enabled bool) Vhost {
 		return v
 	}
 	s := string(b)
-	// Prefer the TLS server block for facts; fall back to the whole file.
-	if i := strings.Index(s, "listen 443"); i >= 0 {
-		s = s[strings.LastIndex(s[:i], "server {"):]
-	}
-	if m := reName.FindStringSubmatch(s); m != nil {
-		v.Names = strings.Fields(m[1])
-		v.Domain = v.Names[0]
-		for _, n := range v.Names { // prefer the bare name over www.
-			if !strings.HasPrefix(n, "www.") {
-				v.Domain = n
-				break
+	// Names from every server block; the display domain is the first non-www one.
+	seen := map[string]bool{}
+	for _, m := range reName.FindAllStringSubmatch(s, -1) {
+		for _, n := range strings.Fields(m[1]) {
+			if !seen[n] {
+				seen[n] = true
+				v.Names = append(v.Names, n)
 			}
 		}
 	}
-	if m := reRoot.FindStringSubmatch(s); m != nil {
+	for _, n := range v.Names {
+		if !strings.HasPrefix(n, "www.") {
+			v.Domain = n
+			break
+		}
+	}
+	if v.Domain == "" && len(v.Names) > 0 {
+		v.Domain = strings.TrimPrefix(v.Names[0], "www.")
+	}
+	v.Default = strings.Contains(s, "default_server") || (len(v.Names) == 1 && v.Names[0] == "_")
+	// Facts come from the HTTPS block that serves the domain (a file can have a separate www redirect block).
+	lines := strings.Split(s, "\n")
+	facts := s
+	if l := analyse(lines); len(l.mains) > 0 {
+		pick := l.all[l.mains[0]]
+		for _, k := range l.mains {
+			if has(l.all[k].names, v.Domain) {
+				pick = l.all[k]
+				break
+			}
+		}
+		facts = strings.Join(lines[pick.start:pick.end+1], "\n")
+	}
+	if m := reRoot.FindStringSubmatch(facts); m != nil {
 		v.Webroot = strings.TrimSpace(m[1])
 	}
-	if m := reCert.FindStringSubmatch(s); m != nil && v.Domain != "_" { // "_" serves the default cert; probing it is meaningless
+	if m := reCert.FindStringSubmatch(facts); m != nil && !v.Default {
 		v.CertName = m[1]
 	}
-	v.Type = classify(root, s)
+	v.Type = classify(root, facts)
 	return v
 }
 

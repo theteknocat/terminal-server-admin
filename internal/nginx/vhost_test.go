@@ -1,6 +1,9 @@
 package nginx
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestListFixtures(t *testing.T) {
 	vs, err := List("../../testdata")
@@ -26,5 +29,16 @@ func TestListFixtures(t *testing.T) {
 		if v.Enabled != w[0] || v.Type != w[1] || v.CertName != w[2] {
 			t.Errorf("%s: got enabled=%v type=%s cert=%s", d, v.Enabled, v.Type, v.CertName)
 		}
+	}
+	for _, v := range vs {
+		if strings.HasPrefix(v.Domain, "www.") {
+			t.Errorf("display domain must not start with www.: %s", v.Domain)
+		}
+		if v.Domain == "_" && !v.Default {
+			t.Error("default.conf must be flagged Default")
+		}
+	}
+	if len(got["ai-for-dummies.info"].Names) != 2 {
+		t.Errorf("names across both blocks: %v", got["ai-for-dummies.info"].Names)
 	}
 }

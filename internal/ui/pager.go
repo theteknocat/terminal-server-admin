@@ -15,11 +15,13 @@ type pager struct {
 	title   string
 	lines   []string
 	diff    bool
+	help    bool
 	top     int
 	buttons []string
 	sel     int
 	pick    func(i int) tea.Cmd
-	cancel  func() // esc/q: dismiss without choosing
+	cancel  func()         // esc/q: dismiss without choosing
+	edit    func() tea.Cmd // e (viewer only): built-in editor
 }
 
 func (a *App) pagerRows() int {
@@ -54,6 +56,11 @@ func (a *App) pagerKey(k string) tea.Cmd {
 	case "right", "l", "tab":
 		if n := len(p.buttons); n > 0 {
 			p.sel = (p.sel + 1) % n
+		}
+	case "e":
+		if p.edit != nil {
+			a.pager = nil
+			return p.edit()
 		}
 	case "esc", "q":
 		a.pager = nil
@@ -105,6 +112,8 @@ func (a *App) pagerView() string {
 	for _, l := range p.lines[min(p.top, len(p.lines)):min(len(p.lines), p.top+rows)] {
 		if p.diff {
 			lines = append(lines, colorizeDiff(l))
+		} else if p.help {
+			lines = append(lines, colorizeHelp(l))
 		} else {
 			lines = append(lines, colorizeConf(l))
 		}
@@ -113,6 +122,9 @@ func (a *App) pagerView() string {
 		lines = append(lines, "")
 	}
 	hint := "↑/↓ PgUp/PgDn scroll   g top   G end   esc close"
+	if p.edit != nil {
+		hint = "↑/↓ scroll   e edit   esc close"
+	}
 	if len(p.buttons) > 0 {
 		var btns []string
 		for i, b := range p.buttons {
@@ -149,4 +161,14 @@ func unifiedDiff(orig, next, name string) []string {
 		return append([]string{"(diff unavailable — showing the new content)", ""}, strings.Split(next, "\n")...)
 	}
 	return strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+}
+
+func colorizeHelp(l string) string {
+	switch {
+	case strings.HasPrefix(l, "## "):
+		return fg(cAccent).Bold(true).Render(strings.TrimPrefix(l, "## "))
+	case strings.HasPrefix(l, "    "):
+		return colorizeConf(l)
+	}
+	return fg(cText).Render(l)
 }

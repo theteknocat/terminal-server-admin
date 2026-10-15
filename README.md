@@ -14,8 +14,15 @@ nginx + certbot + PHP-FPM. It is not a Webmin replacement.
 - **Always-on status strip**: service chips (nginx, php-fpm, mariadb, docker, fail2ban, certbot timer) plus
   uptime, load, memory, swap and disk.
 - **Sites**: every vhost with enabled/disabled state, type (static / PHP / proxy / redirect), certificate days
-  left and webroot health, with a detail pane. Enable/disable, view, and edit in `$EDITOR` with a diff review
-  before anything is written.
+  left and webroot health, with a detail pane. A per-site **settings form** (domain with `www.` always included and the config file renamed to match,
+  docroot, site type (Static / Drupal / Laravel / Custom PHP / SPA + PHP API, each a snippet under `/etc/nginx/snippets/` that the vhost includes), canonical host: serve both / 301 www→bare / 301 bare→www (a separate redirect server block, as add-site.sh writes), max upload size, certificate status with
+  renew-on-save and automatic issue/extend when the names change), plus enable/disable, config viewer and a
+  built-in editor. It manages only `# tsa:begin/end` blocks in the HTTPS server block plus a few well-known directives
+  (`server_name`, server-level `root`, `ssl_certificate*` paths); a missing type snippet is created once from a
+  template and never overwritten; hand-written routing shows as "Custom" and isn't switched and leaves the rest of a hand-written vhost
+  alone; a header comment explains the fences. Damaged fences, custom lines inside a fence, or several HTTPS
+  blocks are flagged with the offending line instead of being rewritten.
+  Every save shows a diff review first.
 - **Certificates**: parsed from `certbot certificates`; dry-run renew, renew, force renew (extra warning),
   and renewal timer.
 - **Everything runs inside the TUI**: confirmation dialogs with buttons, a spinner / ✔ / ✖ on the row, an
@@ -45,7 +52,8 @@ tsa --dry-run            # never write anything
 tsa --version
 ```
 
-In `--demo`, renewing `misc.peter-epp.dev` always fails so you can see the error flow.
+In `--demo`, renewing `misc.peter-epp.dev` always fails, enabling `lechiencollars.ca` fails `nginx -t`, and
+changing a domain to one containing `bad` fails DNS/certbot, so you can see each error flow.
 
 ### Keys
 
@@ -54,7 +62,9 @@ In `--demo`, renewing `misc.peter-epp.dev` always fails so you can see the error
 | `↑` `↓` | Move in the menu / list |
 | `enter` | Open section / act on selected item |
 | `tab`, `esc` | Switch between menu and content |
-| `e`, `v`, `E` | Sites: enable/disable, view config, edit config (`$EDITOR`, then diff review) |
+| `enter`, `v`, `space` | Sites: settings form, view config, enable/disable |
+| `?` / `F1` | Help: managed blocks, adding custom config (with an example), what gets flagged |
+| `e` | In the config viewer: built-in editor, then `ctrl+s` for a diff review |
 | `R`, `F` | Certificates: renew / force-renew the selected certificate |
 | `d`, `t` | Dry-run renew / show renewal timer |
 | `o` | Show the running (or last) command's output |
@@ -69,6 +79,9 @@ In `--demo`, renewing `misc.peter-epp.dev` always fails so you can see the error
   reloaded.
 - Enable/disable and edits go through one pipeline: backup to `/var/backups/tsa/`, write, `nginx -t`, restore the
   backup if it fails, reload only if it passes. The scripts are tested against fake `nginx`/`systemctl`.
+- A domain/www change runs a staged save like `add-site.sh`: HTTP-side first, DNS pre-check, certbot dry run, then the
+  real issue, rename, final write, `nginx -t`, reload; every failure restores the backup. The old certificate is
+  never deleted. Tested against fake `nginx`/`systemctl`/`certbot`.
 - Writes are disabled under `--dry-run` and `--root`.
 - Credentials live in `.env` files on the server; the app never reads, shows or logs them, and never
   handles the sudo password.

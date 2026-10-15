@@ -2,7 +2,6 @@ package ui
 
 import (
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -103,20 +102,23 @@ type App struct {
 	rowsReady bool
 	siteCur   int
 
-	certs       []certs.Cert
-	certsErr    error
-	certsReady  bool
-	certCur     int
-	status      map[string]rowStat
-	job         *job
-	showLog     bool
-	follow      bool
-	logTop      int
-	modal       *modal
-	pager       *pager
-	toast       string
-	toastTick   int
-	servicesRun bool
+	certs        []certs.Cert
+	certsErr     error
+	certsReady   bool
+	certCur      int
+	status       map[string]rowStat
+	job          *job
+	showLog      bool
+	follow       bool
+	logTop       int
+	modal        *modal
+	pager        *pager
+	editor       *editor
+	form         *form
+	selectDomain string
+	toast        string
+	toastTick    int
+	servicesRun  bool
 }
 
 type (
@@ -134,6 +136,7 @@ type (
 	editDone    struct {
 		row       row
 		orig, tmp string
+		renew     string // cert to renew after the config is applied ("" = none)
 		err       error
 	}
 )
@@ -187,6 +190,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.w, a.h = m.Width, m.Height
+		if a.editor != nil {
+			a.editor.resize(a)
+		}
 	case tickMsg:
 		a.tick++
 		cmds := []tea.Cmd{tickCmd()}
@@ -201,6 +207,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case vhostsMsg:
 		a.rows, a.rowsErr, a.rowsReady = m.rows, m.err, true
 		a.siteCur = min(a.siteCur, max(0, len(a.rows)-1))
+		if a.selectDomain != "" {
+			a.siteCur = siteIndex(a.rows, a.selectDomain, a.siteCur)
+			a.selectDomain = ""
+		}
 	case certsMsg:
 		a.certs, a.certsErr, a.certsReady = m.list, m.err, true
 		a.certCur = min(a.certCur, max(0, len(a.certs)-1))
@@ -211,6 +221,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case editDone:
 		return a, a.onEdited(m)
 	case tea.KeyMsg:
+		if m.String() == "f1" && a.modal == nil && a.pager == nil {
+			a.openHelp()
+			return a, nil
+		}
+		if a.modal == nil && a.pager == nil && m.String() != "ctrl+c" {
+			if a.form != nil {
+				return a, a.formKey(m)
+			}
+			if a.editor != nil {
+				return a, a.editorKey(m)
+			}
+		}
 		return a, a.onKey(m.String())
 	}
 	return a, nil
@@ -246,6 +268,9 @@ func (a *App) onKey(k string) tea.Cmd {
 	switch k {
 	case "q":
 		return tea.Quit
+	case "?":
+		a.openHelp()
+		return nil
 	case "tab":
 		a.focus = 1 - a.focus
 		return nil
@@ -275,12 +300,12 @@ func (a *App) onKey(k string) tea.Cmd {
 		case "r":
 			a.rowsReady = false
 			return a.loadVhosts()
-		case "e":
+		case " ":
 			a.askToggle()
+		case "enter":
+			return a.openForm()
 		case "v":
 			a.viewConfig()
-		case "E":
-			return a.editConfig()
 		}
 	case secCerts:
 		return a.certsKey(k)
@@ -356,23 +381,26 @@ func (a *App) startRenew(name string, force bool) tea.Cmd {
 		s += " --force-renewal"
 	}
 	s += " && nginx -t && systemctl reload nginx"
-	return a.run(jobSpec{title: "Renew " + name, target: name, script: s, okMsg: "Renewed", onOK: func() tea.Cmd {
-		if a.opts.Demo { // no real certbot to re-read, so patch the fake data
-			for i := range a.certs {
-				if a.certs[i].Name == name {
-					a.certs[i].Days, a.certs[i].Valid = 89, true
-					a.certs[i].Expiry = time.Now().AddDate(0, 0, 89).Format("2006-01-02")
-				}
+	return a.run(jobSpec{title: "Renew " + name, target: name, script: s, okMsg: "Renewed", onOK: func() tea.Cmd { return a.afterRenew(name) }})
+}
+
+// afterRenew refreshes cert data (demo has no real certbot, so it patches the fake data instead).
+func (a *App) afterRenew(name string) tea.Cmd {
+	if a.opts.Demo {
+		for i := range a.certs {
+			if a.certs[i].Name == name {
+				a.certs[i].Days, a.certs[i].Valid = 89, true
+				a.certs[i].Expiry = time.Now().AddDate(0, 0, 89).Format("2006-01-02")
 			}
-			for i := range a.rows {
-				if a.rows[i].CertName == name {
-					a.rows[i].days = 89
-				}
-			}
-			return nil
 		}
-		return tea.Batch(a.loadCerts(), a.loadVhosts())
-	}})
+		for i := range a.rows {
+			if a.rows[i].CertName == name {
+				a.rows[i].days = 89
+			}
+		}
+		return nil
+	}
+	return tea.Batch(a.loadCerts(), a.loadVhosts())
 }
 
 func (a *App) run(s jobSpec) tea.Cmd {
@@ -499,37 +527,8 @@ func (a *App) viewConfig() {
 		a.note("Cannot read " + nginx.Base(r.File) + ": " + err.Error())
 		return
 	}
-	a.pager = &pager{title: "Config · " + nginx.Base(r.File), lines: strings.Split(strings.TrimRight(txt, "\n"), "\n")}
-}
-
-// editConfig opens $EDITOR on a temp copy. This is the one place the TUI hands the terminal over.
-func (a *App) editConfig() tea.Cmd {
-	if len(a.rows) == 0 {
-		return nil
-	}
-	if !a.canWrite() {
-		a.note("Writes are disabled in --dry-run / fixture mode")
-		return nil
-	}
-	r := a.rows[a.siteCur]
-	orig, err := a.src.ReadConfig(r.File)
-	if err != nil {
-		a.note("Cannot read " + nginx.Base(r.File) + ": " + err.Error())
-		return nil
-	}
-	f, err := os.CreateTemp("", "tsa-*.conf")
-	if err != nil {
-		a.note(err.Error())
-		return nil
-	}
-	f.WriteString(orig)
-	f.Close()
-	ed := os.Getenv("EDITOR")
-	if ed == "" {
-		ed = "vi"
-	}
-	c := exec.Command("sh", "-c", ed+` "$1"`, "sh", f.Name())
-	return tea.ExecProcess(c, func(err error) tea.Msg { return editDone{row: r, orig: orig, tmp: f.Name(), err: err} })
+	a.pager = &pager{title: "Config · " + nginx.Base(r.File), lines: strings.Split(strings.TrimRight(txt, "\n"), "\n"),
+		edit: a.startEditor}
 }
 
 func (a *App) onEdited(m editDone) tea.Cmd {
@@ -555,13 +554,23 @@ func (a *App) onEdited(m editDone) tea.Cmd {
 		buttons: []string{"Apply", "Discard"}, cancel: cleanup,
 		pick: func(i int) tea.Cmd {
 			if i != 0 {
-				cleanup()
+				cleanup() // back to the editor (if that's where we came from)
 				return nil
 			}
-			return a.run(jobSpec{title: "Save " + name, target: "site:" + r.Domain, okMsg: "Saved", cleanup: cleanup,
-				script: nginx.ApplyScript(r.File, m.tmp, nginx.BackupDir),
-				show:   "write " + r.File + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")",
-				onOK:   func() tea.Cmd { return a.loadVhosts() }})
+			a.editor, a.form = nil, nil
+			script := nginx.ApplyScript(r.File, m.tmp, nginx.BackupDir)
+			show := "write " + r.File + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")"
+			if m.renew != "" {
+				script += "certbot renew --cert-name " + nginx.Quote(m.renew) + " && nginx -t && systemctl reload nginx\n"
+				show += "\n$ certbot renew --cert-name " + m.renew + " && nginx -t && systemctl reload nginx"
+			}
+			return a.run(jobSpec{title: "Save " + name, target: "site:" + r.Domain, okMsg: "Saved", cleanup: cleanup, script: script, show: show,
+				onOK: func() tea.Cmd {
+					if m.renew != "" {
+						return tea.Batch(a.afterRenew(m.renew), a.loadVhosts())
+					}
+					return a.loadVhosts()
+				}})
 		}}
 	return nil
 }

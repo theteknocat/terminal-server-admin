@@ -55,6 +55,26 @@ func demoSteps(script string) []step {
 		}
 	}
 	switch {
+	case strings.Contains(script, "certonly"):
+		f := strings.Fields(script)
+		cn := ""
+		for i, w := range f {
+			if w == "--cert-name" && i+1 < len(f) {
+				cn = strings.Trim(f[i+1], "'")
+			}
+		}
+		add("Backed up the vhost file to /var/backups/tsa", "Updated the HTTP server block for the new names",
+			"nginx: configuration file /etc/nginx/nginx.conf test is successful", "nginx reloaded", "Checking certificate issuance (dry run)")
+		if strings.Contains(cn, "bad") { // demo: any domain containing "bad" fails validation
+			add("Simulating a certificate request for "+cn+" and www."+cn,
+				"Challenge failed for domain "+cn, "Detail: DNS problem: NXDOMAIN looking up A for "+cn,
+				"Dry run failed: no certificate was issued", "Restoring the previous configuration", "Restored")
+			out = append(out, step{fail: "exit status 1"})
+			return out
+		}
+		add("The dry run was successful.", "Issuing the certificate", "Successfully received certificate.",
+			"Certificate is saved at: /etc/letsencrypt/live/"+cn+"/fullchain.pem", "Wrote the final vhost file",
+			"nginx: configuration file /etc/nginx/nginx.conf test is successful", "nginx reloaded")
 	case strings.Contains(script, "--cert-name"):
 		f := strings.Fields(script)
 		name := ""

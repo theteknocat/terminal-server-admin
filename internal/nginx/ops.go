@@ -63,3 +63,54 @@ echo "Wrote $F"
 
 // Base is the file name without directory, for display.
 func Base(file string) string { return filepath.Base(file) }
+
+// SaveScript runs a Plan as one transaction, modelled on add-site.sh:
+//
+//	backup -> (HTTP-only stage -> nginx -t -> reload -> certbot dry run -> certbot issue)
+//	       -> rename -> write final -> nginx -t -> reload
+//
+// Any failure restores the backup (renaming back, reloading the restored config) and exits non-zero.
+// finalTmp/stageTmp are files holding Plan.Final / Plan.Stage. The old certificate is never touched.
+func SaveScript(p Plan, finalTmp, stageTmp, snippetTmp, backupDir string) string {
+	var b strings.Builder
+	b.WriteString("set -e\nB=" + sq(backupDir) + "\nF=" + sq(p.File) + "\nT=" + sq(p.NewFile) + "\nN=" + sq(finalTmp) + "\n")
+	b.WriteString("SN=" + sq(p.Snippet) + "\nSNT=" + sq(snippetTmp) + "\nCREATED=\n")
+	b.WriteString(`mkdir -p -m 700 "$B"
+if [ "$T" != "$F" ] && [ -e "$T" ]; then echo "refusing: $T already exists"; exit 1; fi
+BK="$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
+cp -p "$F" "$BK"
+echo "Backed up $F to $BK"
+restore() {
+  echo "Restoring the previous configuration"
+  if [ "$T" != "$F" ]; then rm -f "$T"; fi
+  if [ -n "$CREATED" ]; then rm -f "$SN"; fi
+  cp -p "$BK" "$F"
+  if nginx -t; then systemctl reload nginx; fi
+  echo "Restored"
+}
+`)
+	if p.NeedCert {
+		d := "-d " + sq(p.Names[0]) + " -d " + sq(p.Names[1])
+		cb := "certbot certonly --non-interactive --webroot -w " + sq(p.Acme) + " --cert-name " + sq(p.CertName)
+		if p.Expand {
+			cb += " --expand"
+		}
+		cb += " " + d
+		b.WriteString("S=" + sq(stageTmp) + `
+cat "$S" > "$F"
+echo "Updated the HTTP server block for the new names"
+if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; restore; exit 1; fi
+echo "Checking certificate issuance (dry run)"
+if ! ` + cb + ` --dry-run; then echo "Dry run failed: no certificate was issued"; restore; exit 1; fi
+echo "Issuing the certificate"
+if ! ` + cb + `; then echo "Certificate issuance failed"; restore; exit 1; fi
+`)
+	}
+	b.WriteString(`if [ -n "$SN" ] && [ ! -e "$SN" ]; then cat "$SNT" > "$SN"; chmod 644 "$SN"; CREATED=1; echo "Created snippet $SN"; fi
+if [ "$T" != "$F" ]; then mv "$F" "$T"; echo "Renamed $F -> $T"; fi
+cat "$N" > "$T"
+echo "Wrote $T"
+if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; restore; exit 1; fi
+`)
+	return b.String()
+}

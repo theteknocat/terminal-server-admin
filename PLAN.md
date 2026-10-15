@@ -20,7 +20,7 @@ Not a Webmin replacement.
 - The app runs as root (launched via `sudo tsa`), so it calls `nginx -t`, `systemctl`, `certbot` and writes
   files directly: no per-command `sudo`, no mid-session re-prompt. No password handling in-app.
   Because everything is privileged, `--dry-run` and the backup/diff/confirm pipeline are the safety net.
-  Child editors (`$EDITOR`) still run via `tea.ExecProcess`.
+  Nothing hands the terminal over: editing uses the built-in editor, commands stream into the TUI.
 - Read-only things work without root (reading most vhosts, service status via `systemctl is-active`,
   TLS expiry via dialing 127.0.0.1:443 with SNI). Prefer these so the dashboard needs no password.
 - SELinux Enforcing: files written under `/etc/nginx` keep the right label if created by `install`/`tee`
@@ -41,8 +41,8 @@ Not a Webmin replacement.
    - Add site: port the logic of `/var/home/peter/Server Management/add-site.sh` (domain validation, www
      handling 1/2/3, DNS pre-check, HTTP-only vhost -> certbot webroot -> full vhost, PHP yes/no). That
      script is the spec; keep its behaviour, drop its `read` prompts for TUI forms.
-   - Enable/disable (rename + `nginx -t` + reload), view config (read-only pager), edit in `$EDITOR`
-     (`vi`) via `tea.ExecProcess`, then validate+reload through the safe-write flow.
+   - Enable/disable (rename + `nginx -t` + reload), view config (read-only pager), edit in the built-in
+     editor, then diff review + validate+reload through the safe-write flow.
    - Handle unreadable files (`stats.peter-epp.dev.conf` is 600 root): show "needs sudo" and read via
      `sudo cat` on request.
 3. **Certs**
@@ -142,3 +142,13 @@ grammar. Unknown constructs -> show raw, don't rewrite.
 - Where is the PHP limit currently set (`php --ini`), and do FPM and CLI agree?
 - Does anything intentionally rely on the 1 MB nginx body limit? (Unlikely, but check before raising.)
 - Wanted: color theme preference, and whether `btop` should be launchable from inside the app.
+
+## Status (2026-10-15)
+
+Built, UNVERIFIED on the server: sites settings form (domain/www/docroot/canonical/upload/cert), staged save with
+certbot issue/extend, safe-write pipeline. Deferred: PHP ini values via PHP_VALUE (verify mechanism on a throwaway
+vhost first), new-site wizard (reuses BuildPlan/SaveScript), logs, custom-block include file (see discussion).
+
+Site types are snippets (static/drupal/laravel/php/spa-api in /etc/nginx/snippets). drupal.conf is the user's own and is never
+generated or overwritten. spa-api and laravel templates are UNVERIFIED on a real nginx 1.20.1; verify on a throwaway vhost first.
+Known bug found in peter-epp.dev: HSTS missing on / and /assets/ (location-level add_header replaces inherited ones); spa-api repeats it.

@@ -73,7 +73,7 @@ vhost files — relevant to per-site PHP settings (see PLAN.md).
 ## Code layout (Go, Bubble Tea v1; `go run ./cmd/tsa --demo` to judge the UI with fake data)
 
 - `cmd/tsa/main.go` flags: `--demo` (fake data + fake runner), `--root DIR` (fixtures in `testdata/`), `--dry-run`. Refuses non-root otherwise.
-- `internal/ui/`: `app.go` model/keys/jobs/modals, `view.go` layout (header, 2-row status strip, sidebar+content, footer, dialog, output overlay), `screens.go` Overview/Sites/Certs content, `source.go` data sources (real/fixture/demo), `theme.go` colours + `frame`/`overlay` helpers.
-- Commands run IN the TUI via `sys.Runner` (streamed output, `o` toggles the output overlay); never `tea.ExecProcess` for jobs. Demo: renewing `misc.peter-epp.dev` always fails.
-- `internal/nginx` vhost parser, `internal/certs` expiry probe + `certbot certificates` parser, `internal/sys` runner/metrics/demo.
+- `internal/ui/`: `app.go` model/keys/jobs/modals, `view.go` layout (header, 2-row status strip, sidebar+content, footer, dialog, output overlay), `screens.go` Overview/Sites/Certs content, `form.go` per-site settings dialog, `editor.go` built-in editor, `help.go` help page, `pager.go` viewer/diff review, `source.go` data sources (real/fixture/demo), `theme.go` colours + `frame`/`overlay` helpers.
+- Commands run IN the TUI via `sys.Runner` (streamed output, `o` toggles the output overlay); never `tea.ExecProcess` (no `$EDITOR` handoff either; editing is the built-in textarea editor in `editor.go`). Demo: renewing `misc.peter-epp.dev` always fails.
+- `internal/nginx` vhost parser, `managed.go` (form's engine: tsa fences, names/root/cert rewrites, `BuildPlan`; refuses damaged/multi-block files), `snippets.go` site-type snippets + templates, `ops.go` safe-write + staged `SaveScript`, `internal/certs` expiry probe + `certbot certificates` parser, `internal/sys` runner/metrics/demo.
 - Tests: `go test ./...` (layout fills screen at several sizes, demo renew flow, parsers).

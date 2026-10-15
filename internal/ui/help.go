@@ -1,0 +1,113 @@
+package ui
+
+import "strings"
+
+func wrap(s string, w int) []string {
+	var out []string
+	line := ""
+	for _, word := range strings.Fields(s) {
+		if line != "" && len(line)+1+len(word) > w {
+			out = append(out, line)
+			line = ""
+		}
+		if line != "" {
+			line += " "
+		}
+		line += word
+	}
+	if line != "" {
+		out = append(out, line)
+	}
+	return out
+}
+
+func (a *App) openHelp() {
+	a.pager = &pager{title: "Help · managed blocks & custom config", lines: helpLines(max(40, a.w-12)), help: true}
+}
+
+func helpLines(w int) []string {
+	var l []string
+	h := func(s string) {
+		if len(l) > 0 {
+			l = append(l, "")
+		}
+		l = append(l, "## "+s)
+	}
+	p := func(s string) { l = append(l, wrap(s, w)...) }
+	b := func(s string) {
+		for i, x := range wrap(s, w-4) {
+			pre := "  • "
+			if i > 0 {
+				pre = "    "
+			}
+			l = append(l, pre+x)
+		}
+	}
+	code := func(ss ...string) {
+		for _, s := range ss {
+			l = append(l, "    "+s)
+		}
+	}
+
+	h("What the settings form manages")
+	p("Press enter on a site. The form rewrites only:")
+	b("server_name: port 80 serves the domain plus www.<domain>, always; the HTTPS blocks follow the canonical-host choice")
+	b("the server-level root and the ssl_certificate paths")
+	b("canonical: a separate HTTPS server block that 301s the non-canonical name (fenced; a hand-written one is recognised and only replaced when you change the mode)")
+	b("fenced lines inside the main HTTPS block: upload (client_max_body_size) and type (one include of a routing snippet)")
+	p("The fences look like this, and the app adds an explanatory comment at the top of the file the first time it writes one:")
+	code("# tsa:begin upload (managed by Terminal Server Admin; ...)",
+		"client_max_body_size 64M;",
+		"# tsa:end upload")
+	p("Everything else in the file is yours and is never touched.")
+
+	h("Adding your own config")
+	p("Put it anywhere in the server block OUTSIDE the fences: open the site (enter), choose Edit manually (or v, then e), add your lines, ctrl+s to review the diff, then Apply. Example: the API locations on peter-epp.dev sit in the HTTPS block like this:")
+	code("server {",
+		"    listen 443 ssl http2;",
+		"    server_name peter-epp.dev www.peter-epp.dev;",
+		"    # tsa:begin upload (managed by ...)",
+		"    client_max_body_size 64M;",
+		"    # tsa:end upload",
+		"",
+		"    root /var/www/vhosts/portfolio-site/dist;",
+		"    ...",
+		"    # --- custom: everything from here is yours ---",
+		"    location ^~ /api/ {",
+		"        alias /var/www/vhosts/portfolio-site/api/public/;",
+		"        try_files $uri $uri/ @api;",
+		"    }",
+		"    location @api {",
+		"        fastcgi_pass unix:/run/php-fpm/www.sock;",
+		"        fastcgi_param SCRIPT_FILENAME /var/www/vhosts/portfolio-site/api/public/index.php;",
+		"        fastcgi_param SCRIPT_NAME /api/index.php;",
+		"        include fastcgi_params;",
+		"    }",
+		"}")
+
+	h("What gets flagged")
+	p("The form refuses to open, and cites the line, when:")
+	b("a tsa:begin / tsa:end fence is missing, duplicated, mismatched, or moved outside the HTTPS block")
+	b("a fenced block contains anything the form didn't generate (custom lines belong outside the fences)")
+	b("hand-written routing (a location /, fastcgi_pass or proxy_pass in the file) makes the site type read-only (Custom); the form won't add a snippet that would collide with it")
+	b("the file has more than one main HTTPS server block, or a redirect block that isn't a plain www/bare 301 (hand-managed)")
+	b("the file has its own client_max_body_size outside the fences (the form won't create a duplicate)")
+	p("Fix it in the editor: moving the cited line outside the fence is usually all that's needed.")
+
+	h("Site types are snippets")
+	p("Static, Drupal, Laravel, Custom PHP and SPA + PHP API each map to a file in /etc/nginx/snippets/ (static.conf, drupal.conf, laravel.conf, php.conf, spa-api.conf). The vhost only holds one fenced line:")
+	code("# tsa:begin type (managed by Terminal Server Admin; ...)",
+		"include /etc/nginx/snippets/laravel.conf;",
+		"# tsa:end type")
+	p("The first time a type is used and its snippet doesn't exist, the save creates it from a template (the review shows the new file). The app never overwrites an existing snippet, and drupal.conf is always yours. Snippets are shared by every site that includes them: edit one and all those sites change. A vhost that already includes one of these snippets by hand is recognised as that type, and the form replaces that line when you switch.")
+	p("To convert a site with hand-written routing: delete its own location / (and the PHP/proxy locations) in the editor, then pick a type. Laravel needs the docroot to end in /public. SPA + PHP API expects the API at <docroot>/../api/public/index.php.")
+
+	h("Changing the domain or docroot")
+	b("Domain: the config file is renamed to <domain>.conf, a new certificate for the domain and www.<domain> is issued (a dry run first), and the old certificate is left in place. DNS for both names must point at this server.")
+	b("Docroot: only server-level root directives that equal the old docroot change. Other lines that mention it (alias, fastcgi paths, ...) are listed as a warning and left alone. Files are not moved.")
+	b("Apps that key settings by domain (e.g. Drupal multisite sites/<domain>) need their own update; this app doesn't do that.")
+
+	h("Keys")
+	p("? opens this page from the lists; F1 opens it from the form and the editor.")
+	return l
+}

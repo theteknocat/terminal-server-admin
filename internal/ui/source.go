@@ -24,13 +24,17 @@ type row struct {
 
 // Source is where the UI gets its data; real, fixture and demo implementations plug in here.
 type Source struct {
-	Vhosts     func() ([]row, error)
-	Certs      func() ([]certs.Cert, error)
-	Services   func() map[string]string
-	Metrics    func(n int) sys.Metrics
-	Info       func() [][2]string
-	ReadConfig func(file string) (string, error)
-	Runner     sys.Runner
+	Vhosts      func() ([]row, error)
+	Certs       func() ([]certs.Cert, error)
+	Services    func() map[string]string
+	Metrics     func(n int) sys.Metrics
+	Info        func() [][2]string
+	ReadConfig  func(file string) (string, error)
+	DNS         func(names []string) []string // warnings; empty = fine
+	DirExists   func(path string) bool
+	FileExists  func(path string) bool
+	WriteConfig func(oldFile, newFile, content string) // demo only: real writes happen in the job script
+	Runner      sys.Runner
 }
 
 func newSource(o Opts) Source {
@@ -38,6 +42,9 @@ func newSource(o Opts) Source {
 		return demoSource()
 	}
 	return Source{
+		DNS:        sys.DNSCheck,
+		DirExists:  func(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() },
+		FileExists: func(p string) bool { _, err := os.Stat(filepath.Join(o.Root, p)); return err == nil },
 		ReadConfig: func(f string) (string, error) { b, err := os.ReadFile(f); return string(b), err },
 		Runner:     sys.Exec{},
 		Metrics:    func(int) sys.Metrics { return sys.ReadMetrics() },
@@ -48,6 +55,9 @@ func newSource(o Opts) Source {
 			}
 			var rows []row
 			for _, v := range vs {
+				if v.Default { // the catch-all default_server is not a site
+					continue
+				}
 				r := row{Vhost: v}
 				if v.Enabled && v.CertName != "" {
 					r.days, r.certErr = certs.DaysLeft(v.Domain)
@@ -97,7 +107,11 @@ func newSource(o Opts) Source {
 
 func demoSource() Source {
 	mk := func(domain, typ, root, cert string, days int, enabled bool) row {
-		return row{Vhost: nginx.Vhost{Domain: domain, Names: []string{domain}, Enabled: enabled, Type: typ, Webroot: root, CertName: cert,
+		names := []string{domain}
+		if typ != "proxy" && enabled {
+			names = append(names, "www."+domain)
+		}
+		return row{Vhost: nginx.Vhost{Domain: domain, Names: names, Enabled: enabled, Type: typ, Webroot: root, CertName: cert,
 			File: "/etc/nginx/vhosts.d/" + domain + ".conf"}, days: days, rootOK: root != "/var/www/vhosts/old-site"}
 	}
 	rows := []row{
@@ -112,17 +126,39 @@ func demoSource() Source {
 	exp := func(d int) string { return time.Now().AddDate(0, 0, d).Format("2006-01-02") }
 	cs := []certs.Cert{
 		{Name: "ai-for-dummies.info", Domains: []string{"ai-for-dummies.info", "www.ai-for-dummies.info"}, KeyType: "ECDSA", Expiry: exp(87), Days: 87, Valid: true},
-		{Name: "mementopoodles.ca", Domains: []string{"mementopoodles.ca"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
+		{Name: "mementopoodles.ca", Domains: []string{"mementopoodles.ca", "www.mementopoodles.ca"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
 		{Name: "misc.peter-epp.dev", Domains: []string{"misc.peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(24), Days: 24, Valid: true},
-		{Name: "old-site.example", Domains: []string{"old-site.example"}, KeyType: "RSA", Expiry: exp(9), Days: 9, Valid: true},
-		{Name: "peter-epp.dev", Domains: []string{"peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
+		{Name: "old-site.example", Domains: []string{"old-site.example", "www.old-site.example"}, KeyType: "RSA", Expiry: exp(9), Days: 9, Valid: true},
+		{Name: "peter-epp.dev", Domains: []string{"peter-epp.dev", "www.peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
 		{Name: "stats.peter-epp.dev", Domains: []string{"stats.peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(71), Days: 71, Valid: true},
 	}
+	files := map[string]string{}
 	return Source{
+		DNS: func(names []string) []string {
+			var w []string
+			for _, n := range names {
+				if strings.Contains(n, "bad") {
+					w = append(w, n+" doesn't resolve yet, so certbot will fail")
+				}
+			}
+			return w
+		},
+		DirExists: func(p string) bool { return !strings.Contains(p, "missing") },
+		FileExists: func(p string) bool { // demo: static + drupal snippets exist, the others get created on first use
+			if _, ok := files[p]; ok {
+				return true
+			}
+			return p == nginx.SnippetPath("static") || p == nginx.SnippetPath("drupal")
+		},
+		WriteConfig: func(oldF, newF, c string) { delete(files, oldF); files[newF] = c },
 		ReadConfig: func(f string) (string, error) {
+			if c, ok := files[f]; ok {
+				return c, nil
+			}
 			for _, r := range rows {
 				if r.File == f {
-					return demoConfig(r), nil
+					files[f] = demoConfig(r)
+					return files[f], nil
 				}
 			}
 			return "", os.ErrNotExist
@@ -149,12 +185,32 @@ func cpuNote(c int) string {
 	return fmt.Sprintf("%d core%s", c, map[bool]string{true: "s", false: ""}[c != 1])
 }
 
+// demoIncludes: which demo sites are snippet-based (the rest keep hand-written routing, shown as "Custom").
+var demoIncludes = map[string]string{"ai-for-dummies.info": "static", "old-site.example": "static", "mementopoodles.ca": "drupal", "lechiencollars.ca": "drupal"}
+
+// demoRedirects: demo sites laid out like the real server (separate hand-written www -> bare redirect block).
+var demoRedirects = map[string]bool{"peter-epp.dev": true, "mementopoodles.ca": true, "ai-for-dummies.info": true}
+
 func demoConfig(r row) string {
 	names := strings.Join(r.Names, " ")
+	target, mainNames := "$host", names
+	if demoRedirects[r.Domain] {
+		target, mainNames = r.Domain, r.Domain
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "server {\n    listen 80;\n    server_name %s;\n\n    location ^~ /.well-known/ {\n        root %s/acme-challenge;\n    }\n\n    location / {\n        return 301 https://$host$request_uri;\n    }\n}\n\n", names, r.Webroot)
-	fmt.Fprintf(&b, "server {\n    listen 443 ssl http2;\n    server_name %s;\n    root %s;\n\n    # TLS\n    ssl_certificate /etc/letsencrypt/live/%s/fullchain.pem;\n    include /etc/nginx/snippets/ssl.conf;\n", names, r.Webroot, r.Domain)
-	if r.Type == "php" {
+	fmt.Fprintf(&b, "server {\n    listen 80;\n    server_name %s;\n\n    location ^~ /.well-known/ {\n        root %s/acme-challenge;\n    }\n\n    location / {\n        return 301 https://%s$request_uri;\n    }\n}\n\n", names, r.Webroot, target)
+	if demoRedirects[r.Domain] {
+		fmt.Fprintf(&b, "server {\n    listen 443 ssl http2;\n    server_name www.%s;\n\n    ssl_certificate /etc/letsencrypt/live/%s/fullchain.pem;\n    include /etc/nginx/snippets/ssl.conf;\n\n    return 301 https://%s$request_uri;\n}\n\n", r.Domain, r.Domain, r.Domain)
+	}
+	fmt.Fprintf(&b, "server {\n    listen 443 ssl http2;\n    server_name %s;\n    root %s;\n\n    # TLS\n    ssl_certificate /etc/letsencrypt/live/%s/fullchain.pem;\n    include /etc/nginx/snippets/ssl.conf;\n", mainNames, r.Webroot, r.Domain)
+	switch inc, ok := demoIncludes[r.Domain]; {
+	case ok:
+		fmt.Fprintf(&b, "\n    include %s;\n}\n", nginx.SnippetPath(inc))
+		return b.String()
+	case r.Type == "proxy":
+		b.WriteString("\n    location / {\n        proxy_pass http://127.0.0.1:3000;\n    }\n}\n")
+		return b.String()
+	case r.Type == "php":
 		b.WriteString("\n    location ~ \\.php$ {\n        fastcgi_pass unix:/run/php-fpm/www.sock;\n        include fastcgi_params;\n    }\n")
 	}
 	b.WriteString("\n    location / {\n        try_files $uri $uri/ =404;\n    }\n}\n")

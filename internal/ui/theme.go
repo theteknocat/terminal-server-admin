@@ -25,6 +25,7 @@ var (
 	cTrack  = lipgloss.Color("#2a2f45")
 	cDark   = lipgloss.Color("#1a1b26")
 	cDim    = lipgloss.Color("#3b4261")
+	cFaint  = lipgloss.Color("#8089b0") // a little fainter than cText, still readable on the selection bar
 )
 
 func fg(c lipgloss.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }

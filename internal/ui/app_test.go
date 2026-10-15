@@ -7,7 +7,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"tsa/internal/nginx"
 )
 
 func loadedApp(t *testing.T) *App {
@@ -155,3 +158,317 @@ func TestViewAndReview(t *testing.T) {
 		t.Error("temp file should be removed on discard")
 	}
 }
+
+func TestBuiltinEditor(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	a.section, a.focus = secSites, focusContent
+	a.onKey("v") // v views the config
+	if a.pager == nil || a.pager.edit == nil {
+		t.Fatal("v should open the config viewer")
+	}
+	a.onKey("e") // e in the viewer opens the built-in editor
+	if a.editor == nil || a.pager != nil {
+		t.Fatal("e should open the editor and close the viewer")
+	}
+	if a.editor.dirty() {
+		t.Fatal("untouched editor must round-trip the file text exactly")
+	}
+	checkFrame(t, a, "editor")
+
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("# note")})
+	if !a.editor.dirty() {
+		t.Fatal("typing should mark the editor modified")
+	}
+	checkFrame(t, a, "editor dirty")
+
+	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS}) // review
+	if a.pager == nil || !a.pager.diff {
+		t.Fatal("ctrl+s should open the diff review")
+	}
+	a.onKey("esc") // back out of the review: editor still there
+	if a.editor == nil {
+		t.Fatal("backing out of review must keep the editor")
+	}
+
+	a.Update(tea.KeyMsg{Type: tea.KeyEsc}) // dirty -> confirm
+	if a.modal == nil {
+		t.Fatal("esc on a modified editor must ask before discarding")
+	}
+	checkFrame(t, a, "discard modal")
+	a.modal.pick(1)
+	a.modal = nil
+	if a.editor != nil {
+		t.Fatal("discard should close the editor")
+	}
+}
+
+func openFormFor(t *testing.T, a *App, domain string) {
+	t.Helper()
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.section, a.focus = secSites, focusContent
+	a.siteCur = siteIdx(a, domain)
+	a.onKey("enter")
+	if a.form == nil {
+		t.Fatalf("form did not open for %s (note: %s)", domain, a.toast)
+	}
+}
+
+func TestSettingsFormSave(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "peter-epp.dev")
+	checkFrame(t, a, "form")
+	key := func(k tea.KeyType) { a.Update(tea.KeyMsg{Type: k}) }
+	for i := 0; i < 3; i++ { // domain -> docroot -> serve both -> redirect www->bare
+		key(tea.KeyDown)
+	}
+	a.form.canon = 2 // bare -> www (the server's peter-epp.dev starts as www -> bare)
+	key(tea.KeyDown)
+	key(tea.KeyDown) // upload field
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("64M")})
+	checkFrame(t, a, "form edited")
+	key(tea.KeyCtrlS)
+	if a.pager == nil || !a.pager.diff {
+		t.Fatalf("expected diff review (note: %s)", a.toast)
+	}
+	diff := strings.Join(a.pager.lines, "\n")
+	for _, want := range []string{"tsa:begin canonical", "client_max_body_size 64M", "Terminal Server Admin"} {
+		if !strings.Contains(diff, want) {
+			t.Fatalf("diff missing %q:\n%s", want, diff)
+		}
+	}
+	checkFrame(t, a, "form review")
+	a.onKey("esc") // back out of review: form stays
+	if a.form == nil {
+		t.Fatal("backing out of the review must keep the form")
+	}
+	key(tea.KeyCtrlS)
+	drive(a, a.onKey("enter")) // Apply
+	if a.form != nil || a.status["site:peter-epp.dev"].kind != statOK {
+		t.Fatalf("apply failed: form=%v status=%+v", a.form != nil, a.status["site:peter-epp.dev"])
+	}
+	// the saved config now parses back with the settings, and reopening shows them
+	openFormFor(t, a, "peter-epp.dev")
+	if a.form.canon != 2 || a.form.upload.Value() != "64M" {
+		t.Fatalf("reopened form lost its settings: canon=%d upload=%q", a.form.canon, a.form.upload.Value())
+	}
+}
+
+func TestSettingsFormValidationAndRenew(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "peter-epp.dev")
+	for i := 0; i < 5; i++ {
+		a.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("lots")})
+	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if a.pager != nil || !strings.Contains(a.toast, "max upload") {
+		t.Fatalf("bad size must be rejected with a note; toast=%q", a.toast)
+	}
+
+	// a due cert that already covers both names: renew is pre-checked; no config change -> renew confirm
+	a = loadedApp(t)
+	openFormFor(t, a, "old-site.example")
+	if !a.form.due || !a.form.renew {
+		t.Fatalf("9d cert should be due and pre-checked: %+v", a.form)
+	}
+	checkFrame(t, a, "form due")
+	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if a.modal == nil || a.modal.title != "Renew certificate" {
+		t.Fatalf("expected renew confirm, got %+v", a.modal)
+	}
+	m := a.modal
+	a.modal = nil
+	drive(a, m.pick(0))
+	if a.status["old-site.example"].kind != statOK {
+		t.Fatalf("renew should succeed in the demo: %+v", a.status["old-site.example"])
+	}
+}
+
+func saveForm(t *testing.T, a *App) {
+	t.Helper()
+	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+}
+
+func TestFormRenameDomain(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "peter-epp.dev")
+	a.form.domain.SetValue("new-name.dev")
+	checkFrame(t, a, "form rename")
+	saveForm(t, a)
+	if a.pager == nil {
+		t.Fatalf("expected review (modal=%+v note=%q)", a.modal, a.toast)
+	}
+	plan := strings.Join(a.pager.lines, "\n")
+	for _, want := range []string{"issue a new certificate", "Rename peter-epp.dev.conf to new-name.dev.conf", "old certificate", "server_name new-name.dev www.new-name.dev"} {
+		if !strings.Contains(plan, want) {
+			t.Fatalf("review missing %q:\n%s", want, plan)
+		}
+	}
+	drive(a, a.onKey("enter"))
+	i := siteIdx(a, "new-name.dev")
+	if i < 0 || siteIdx(a, "peter-epp.dev") >= 0 || a.rows[i].File != "/etc/nginx/vhosts.d/new-name.dev.conf" {
+		t.Fatalf("row not renamed: %+v", a.rows)
+	}
+	if a.status["site:new-name.dev"].kind != statOK || a.certLookup("new-name.dev") == nil {
+		t.Fatalf("status/cert after rename: %+v %v", a.status["site:new-name.dev"], a.certLookup("new-name.dev"))
+	}
+	if c, _ := a.src.ReadConfig("/etc/nginx/vhosts.d/new-name.dev.conf"); !strings.Contains(c, "live/new-name.dev/") {
+		t.Fatalf("config not rewritten for the new name:\n%s", c)
+	}
+	if a.rows[a.siteCur].Domain != "new-name.dev" {
+		t.Fatal("selection should follow the renamed site")
+	}
+}
+
+func TestFormRenameFailsSafely(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "peter-epp.dev")
+	a.form.domain.SetValue("bad-name.dev") // demo: DNS warning, then certbot fails
+	saveForm(t, a)
+	if a.modal == nil || a.modal.title != "Warnings" || !strings.Contains(strings.Join(a.modal.body, " "), "doesn't resolve") {
+		t.Fatalf("expected a DNS warning dialog, got %+v", a.modal)
+	}
+	checkFrame(t, a, "warnings")
+	m := a.modal
+	a.modal = nil
+	m.pick(0) // continue anyway -> review
+	drive(a, a.onKey("enter"))
+	if a.status["site:peter-epp.dev"].kind != statFail || siteIdx(a, "peter-epp.dev") < 0 || siteIdx(a, "bad-name.dev") >= 0 {
+		t.Fatalf("a failed issuance must leave the site untouched: %+v", a.status["site:peter-epp.dev"])
+	}
+}
+
+func TestFormDocroot(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "peter-epp.dev")
+	a.form.docroot.SetValue("/var/www/vhosts/missing-dir")
+	saveForm(t, a)
+	if !strings.Contains(a.toast, "doesn't exist") {
+		t.Fatalf("missing directory must be refused: %q", a.toast)
+	}
+	a.form.docroot.SetValue("/var/www/vhosts/other")
+	saveForm(t, a)
+	if a.modal == nil || !strings.Contains(strings.Join(a.modal.body, " "), "still mention the old docroot") {
+		t.Fatalf("expected the leftovers warning, got %+v", a.modal)
+	}
+}
+
+func TestProblemModalAndHelp(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	r := a.rows[siteIdx(a, "peter-epp.dev")]
+	c, _ := a.src.ReadConfig(r.File)
+	good, _ := nginx.Apply(c, nginx.Settings{MaxUpload: "8M"})
+	a.src.WriteConfig(r.File, r.File, strings.Replace(good, "client_max_body_size 8M;", "client_max_body_size 8M;\n    proxy_read_timeout 5m;", 1))
+	openFormForNoFatal(a, "peter-epp.dev")
+	if a.form != nil || a.modal == nil || !strings.Contains(strings.Join(a.modal.body, " "), "proxy_read_timeout") {
+		t.Fatalf("custom line inside a block must open the problem dialog citing it: %+v", a.modal)
+	}
+	checkFrame(t, a, "problem")
+	m := a.modal
+	a.modal = nil
+	m.pick(1) // Help
+	if a.pager == nil || !a.pager.help {
+		t.Fatal("Help button should open the help page")
+	}
+	checkFrame(t, a, "help")
+	if !strings.Contains(strings.Join(a.pager.lines, "\n"), "location ^~ /api/") {
+		t.Fatal("help should include the /api/ example")
+	}
+	a.onKey("esc")
+	a.onKey("?")
+	if a.pager == nil || !a.pager.help {
+		t.Fatal("? should open help from the lists")
+	}
+}
+
+func openFormForNoFatal(a *App, domain string) {
+	a.section, a.focus = secSites, focusContent
+	a.siteCur = siteIdx(a, domain)
+	a.onKey("enter")
+}
+
+func TestSiteTypeSwitch(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "ai-for-dummies.info") // static, via a hand-written include of static.conf
+	if !a.form.typeEditable || nginx.Types[a.form.typ] != "static" {
+		t.Fatalf("a hand-included snippet should be recognised as the type: typ=%d editable=%v", a.form.typ, a.form.typeEditable)
+	}
+	checkFrame(t, a, "form static")
+	key := func(k tea.KeyType) { a.Update(tea.KeyMsg{Type: k}) }
+	for i := 0; i < 4; i++ { // domain -> docroot -> Static -> Drupal -> Laravel
+		key(tea.KeyDown)
+	}
+	key(tea.KeySpace)
+	if v := ansiStrip(a.View()); !strings.Contains(v, "Will create /etc/nginx/snippets/laravel.conf") && !strings.Contains(v, "public/ directory") {
+		t.Fatalf("selecting Laravel should show the docroot warning or the snippet note:\n%s", v)
+	}
+	checkFrame(t, a, "form laravel")
+	key(tea.KeyCtrlS)
+	if a.pager == nil {
+		t.Fatalf("expected a review (note %q, modal %+v)", a.toast, a.modal)
+	}
+	review := strings.Join(a.pager.lines, "\n")
+	for _, want := range []string{"tsa:begin type", "include /etc/nginx/snippets/laravel.conf;", "-    include /etc/nginx/snippets/static.conf;", "Create the snippet /etc/nginx/snippets/laravel.conf", "# New file: /etc/nginx/snippets/laravel.conf", "$realpath_root"} {
+		if !strings.Contains(review, want) {
+			t.Fatalf("review missing %q:\n%s", want, review)
+		}
+	}
+	drive(a, a.onKey("enter"))
+	if a.status["site:ai-for-dummies.info"].kind != statOK {
+		t.Fatalf("save failed: %+v", a.status["site:ai-for-dummies.info"])
+	}
+	if !a.src.FileExists(nginx.SnippetPath("laravel")) {
+		t.Fatal("the created snippet should now exist (demo)")
+	}
+	openFormFor(t, a, "ai-for-dummies.info")
+	if nginx.Types[a.form.typ] != "laravel" || a.form.info.Type != "laravel" {
+		t.Fatalf("reopened form should show the managed Laravel type: typ=%d info=%+v", a.form.typ, a.form.info)
+	}
+	// choosing back a type whose snippet already exists needs no snippet creation
+	for i := 0; i < 2; i++ {
+		key(tea.KeyDown)
+	}
+	key(tea.KeyDown) // Static
+	key(tea.KeySpace)
+	key(tea.KeyCtrlS)
+	if a.pager == nil || strings.Contains(strings.Join(a.pager.lines, "\n"), "Create the snippet") {
+		t.Fatal("static.conf exists; no snippet creation expected")
+	}
+}
+
+func TestDrupalIncludeIsRecognised(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "mementopoodles.ca")
+	if nginx.Types[a.form.typ] != "drupal" || a.form.info.HandType != "drupal" {
+		t.Fatalf("hand-written drupal include not recognised: %+v", a.form.info)
+	}
+	// saving with the type untouched must not rewrite the include into a fence
+	a.form.upload.SetValue("8M")
+	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if a.pager == nil || strings.Contains(strings.Join(a.pager.lines, "\n"), "tsa:begin type") {
+		t.Fatalf("an untouched hand-written include must stay as it is (note %q)", a.toast)
+	}
+}
+
+func TestCustomRoutingIsNotSwitchable(t *testing.T) {
+	for _, d := range []string{"peter-epp.dev", "misc.peter-epp.dev"} {
+		a := loadedApp(t)
+		openFormFor(t, a, d)
+		if a.form.typeEditable || !a.form.info.Custom {
+			t.Fatalf("%s: hand-written routing must not be switchable: %+v", d, a.form.info)
+		}
+		for _, s := range a.form.order {
+			if s >= stopType0 && s <= stopType4 {
+				t.Fatalf("%s: no type stops expected", d)
+			}
+		}
+		v := ansiStrip(a.View())
+		if !strings.Contains(v, "hand-written routing") || !strings.Contains(v, "Remove it in the editor") {
+			t.Fatalf("%s: the form should explain what Custom means and how to convert:\n%s", d, v)
+		}
+	}
+}
+
+func ansiStrip(s string) string { return ansi.Strip(s) }
