@@ -332,7 +332,7 @@ func (a *App) certsKey(k string) tea.Cmd {
 			a.askForce()
 		}
 	case "d":
-		return a.run(jobSpec{title: "Dry-run renewal", script: "certbot renew --dry-run", showLog: true})
+		return a.run(jobSpec{title: "Dry-run renewal", script: "certbot renew --no-random-sleep-on-renew --dry-run", showLog: true})
 	case "t":
 		return a.run(jobSpec{title: "Renewal timer", script: "systemctl list-timers certbot-renew.timer --no-pager", showLog: true})
 	}
@@ -376,7 +376,7 @@ func (a *App) askForce() {
 
 // startRenew chains renew -> nginx -t -> reload; && stops at the first failure so a bad config is never reloaded.
 func (a *App) startRenew(name string, force bool) tea.Cmd {
-	s := "certbot renew --cert-name " + name
+	s := "certbot renew --no-random-sleep-on-renew --cert-name " + name
 	if force {
 		s += " --force-renewal"
 	}
@@ -561,8 +561,8 @@ func (a *App) onEdited(m editDone) tea.Cmd {
 			script := nginx.ApplyScript(r.File, m.tmp, nginx.BackupDir)
 			show := "write " + r.File + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")"
 			if m.renew != "" {
-				script += "certbot renew --cert-name " + nginx.Quote(m.renew) + " && nginx -t && systemctl reload nginx\n"
-				show += "\n$ certbot renew --cert-name " + m.renew + " && nginx -t && systemctl reload nginx"
+				script += "certbot renew --no-random-sleep-on-renew --cert-name " + nginx.Quote(m.renew) + " && nginx -t && systemctl reload nginx\n"
+				show += "\n$ certbot renew --no-random-sleep-on-renew --cert-name " + m.renew + " && nginx -t && systemctl reload nginx"
 			}
 			return a.run(jobSpec{title: "Save " + name, target: "site:" + r.Domain, okMsg: "Saved", cleanup: cleanup, script: script, show: show,
 				onOK: func() tea.Cmd {

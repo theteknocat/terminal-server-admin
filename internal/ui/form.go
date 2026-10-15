@@ -512,7 +512,7 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 
 	script := nginx.SaveScript(p, finTmp, stgTmp, snpTmp, nginx.BackupDir)
 	if renew != "" {
-		script += "certbot renew --cert-name " + nginx.Quote(renew) + " && nginx -t && systemctl reload nginx\n"
+		script += "certbot renew --no-random-sleep-on-renew --cert-name " + nginx.Quote(renew) + " && nginx -t && systemctl reload nginx\n"
 	}
 	oldKey, newDomain := "site:"+r.Domain, f.settings().Domain
 	if newDomain == "" {
