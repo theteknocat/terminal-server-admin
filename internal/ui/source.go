@@ -1,0 +1,140 @@
+package ui
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"tsa/internal/certs"
+	"tsa/internal/nginx"
+	"tsa/internal/sys"
+)
+
+var units = []string{"nginx", "php-fpm", "mariadb", "docker", "fail2ban", "certbot-renew.timer"}
+
+type row struct {
+	nginx.Vhost
+	days    int
+	certErr error
+	rootOK  bool
+}
+
+// Source is where the UI gets its data; real, fixture and demo implementations plug in here.
+type Source struct {
+	Vhosts   func() ([]row, error)
+	Certs    func() ([]certs.Cert, error)
+	Services func() map[string]string
+	Metrics  func(n int) sys.Metrics
+	Info     func() [][2]string
+	Runner   sys.Runner
+}
+
+func newSource(o Opts) Source {
+	if o.Demo {
+		return demoSource()
+	}
+	return Source{
+		Runner:  sys.Exec{},
+		Metrics: func(int) sys.Metrics { return sys.ReadMetrics() },
+		Vhosts: func() ([]row, error) {
+			vs, err := nginx.List(o.Root)
+			if err != nil {
+				return nil, err
+			}
+			var rows []row
+			for _, v := range vs {
+				r := row{Vhost: v}
+				if v.Enabled && v.CertName != "" {
+					r.days, r.certErr = certs.DaysLeft(v.Domain)
+				}
+				if v.Webroot != "" {
+					_, e := os.Stat(v.Webroot)
+					r.rootOK = e == nil
+				}
+				rows = append(rows, r)
+			}
+			return rows, nil
+		},
+		Certs: func() ([]certs.Cert, error) {
+			var out []byte
+			var err error
+			if o.Root != "" {
+				out, err = os.ReadFile(filepath.Join(o.Root, "certbot-certificates.txt"))
+			} else {
+				out, err = exec.Command("certbot", "certificates").Output()
+			}
+			return certs.Parse(string(out)), err
+		},
+		Services: func() map[string]string {
+			m := map[string]string{}
+			for _, u := range units {
+				m[u] = sys.Active(u)
+			}
+			return m
+		},
+		Info: func() [][2]string {
+			host, _ := os.Hostname()
+			info := [][2]string{{"Hostname", host}}
+			if b, err := os.ReadFile("/etc/os-release"); err == nil {
+				for _, l := range strings.Split(string(b), "\n") {
+					if strings.HasPrefix(l, "PRETTY_NAME=") {
+						info = append(info, [2]string{"System", strings.Trim(strings.TrimPrefix(l, "PRETTY_NAME="), `"`)})
+					}
+				}
+			}
+			if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+				info = append(info, [2]string{"Kernel", strings.TrimSpace(string(b))})
+			}
+			return info
+		},
+	}
+}
+
+func demoSource() Source {
+	mk := func(domain, typ, root, cert string, days int, enabled bool) row {
+		return row{Vhost: nginx.Vhost{Domain: domain, Names: []string{domain}, Enabled: enabled, Type: typ, Webroot: root, CertName: cert,
+			File: "/etc/nginx/vhosts.d/" + domain + ".conf"}, days: days, rootOK: root != "/var/www/vhosts/old-site"}
+	}
+	rows := []row{
+		mk("ai-for-dummies.info", "static", "/var/www/vhosts/ai-for-dummies", "ai-for-dummies.info", 87, true),
+		mk("lechiencollars.ca", "php", "/var/www/vhosts/drupal-multisite/docroot", "", 0, false),
+		mk("mementopoodles.ca", "php", "/var/www/vhosts/drupal-multisite/docroot", "mementopoodles.ca", 63, true),
+		mk("misc.peter-epp.dev", "static", "/var/www/vhosts/misc", "misc.peter-epp.dev", 24, true),
+		mk("old-site.example", "static", "/var/www/vhosts/old-site", "old-site.example", 9, true),
+		mk("peter-epp.dev", "php", "/var/www/vhosts/portfolio-site/dist", "peter-epp.dev", 63, true),
+		mk("stats.peter-epp.dev", "proxy", "", "stats.peter-epp.dev", 71, true),
+	}
+	exp := func(d int) string { return time.Now().AddDate(0, 0, d).Format("2006-01-02") }
+	cs := []certs.Cert{
+		{Name: "ai-for-dummies.info", Domains: []string{"ai-for-dummies.info", "www.ai-for-dummies.info"}, KeyType: "ECDSA", Expiry: exp(87), Days: 87, Valid: true},
+		{Name: "mementopoodles.ca", Domains: []string{"mementopoodles.ca"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
+		{Name: "misc.peter-epp.dev", Domains: []string{"misc.peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(24), Days: 24, Valid: true},
+		{Name: "old-site.example", Domains: []string{"old-site.example"}, KeyType: "RSA", Expiry: exp(9), Days: 9, Valid: true},
+		{Name: "peter-epp.dev", Domains: []string{"peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
+		{Name: "stats.peter-epp.dev", Domains: []string{"stats.peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(71), Days: 71, Valid: true},
+	}
+	return Source{
+		Runner:  sys.DemoRunner{},
+		Metrics: sys.DemoMetrics,
+		Vhosts:  func() ([]row, error) { time.Sleep(300 * time.Millisecond); return rows, nil },
+		Certs:   func() ([]certs.Cert, error) { return append([]certs.Cert(nil), cs...), nil },
+		Services: func() map[string]string {
+			m := map[string]string{}
+			for _, u := range units {
+				m[u] = "active"
+			}
+			m["fail2ban"] = "failed"
+			return m
+		},
+		Info: func() [][2]string {
+			return [][2]string{{"Hostname", "vps-demo"}, {"System", "AlmaLinux 9.4 (Seafoam Ocelot)"}, {"Kernel", "5.14.0-427.el9.x86_64"}, {"SELinux", "Enforcing"}}
+		},
+	}
+}
+
+func cpuNote(c int) string {
+	return fmt.Sprintf("%d core%s", c, map[bool]string{true: "s", false: ""}[c != 1])
+}

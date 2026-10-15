@@ -1,0 +1,39 @@
+
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+Found the following certs:
+  Certificate Name: ai-for-dummies.info
+    Serial Number: 56901525036d12dc2fcf97a054e25645ed2
+    Key Type: ECDSA
+    Domains: ai-for-dummies.info www.ai-for-dummies.info
+    Expiry Date: 2027-01-10 02:53:13+00:00 (VALID: 87 days)
+    Certificate Path: /etc/letsencrypt/live/ai-for-dummies.info/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/ai-for-dummies.info/privkey.pem
+  Certificate Name: mementopoodles.ca
+    Serial Number: 5c4120d1e2ff8242631184e74df7b51e8d6
+    Key Type: ECDSA
+    Domains: mementopoodles.ca
+    Expiry Date: 2026-12-18 00:44:42+00:00 (VALID: 63 days)
+    Certificate Path: /etc/letsencrypt/live/mementopoodles.ca/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/mementopoodles.ca/privkey.pem
+  Certificate Name: misc.peter-epp.dev
+    Serial Number: 5e9a32d817bb47232d1cd6ccded77f08857
+    Key Type: ECDSA
+    Domains: misc.peter-epp.dev
+    Expiry Date: 2026-12-12 21:02:10+00:00 (VALID: 58 days)
+    Certificate Path: /etc/letsencrypt/live/misc.peter-epp.dev/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/misc.peter-epp.dev/privkey.pem
+  Certificate Name: peter-epp.dev
+    Serial Number: 5d479118e3872ac6443b1f53821db37fa85
+    Key Type: ECDSA
+    Domains: peter-epp.dev
+    Expiry Date: 2026-12-18 00:44:48+00:00 (VALID: 63 days)
+    Certificate Path: /etc/letsencrypt/live/peter-epp.dev/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/peter-epp.dev/privkey.pem
+  Certificate Name: stats.peter-epp.dev
+    Serial Number: 596f564aee64ddfb8725b2d572c93f21bf5
+    Key Type: ECDSA
+    Domains: stats.peter-epp.dev
+    Expiry Date: 2027-01-12 05:07:56+00:00 (VALID: 89 days)
+    Certificate Path: /etc/letsencrypt/live/stats.peter-epp.dev/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/stats.peter-epp.dev/privkey.pem
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

@@ -1,0 +1,79 @@
+# terminal-server-admin
+
+A TUI for managing nginx vhosts, TLS certs and per-site PHP settings on ONE AlmaLinux 9 VPS.
+Full plan: `PLAN.md` (read it first). Server facts below were verified 2026-10-14; re-verify before
+relying on anything that could have drifted.
+
+Source of truth for the server is the sibling project `/var/home/peter/Server Management`
+(`server-config.md`, `selinux-config.md`, `add-site.sh`).
+Read those instead of re-deriving. If server state changes, update them there.
+
+## Access model (shapes the whole design)
+
+- `ssh peter` works from this workstation (key auth; sshd listens on 2232). User `peter`
+  is in `wheel` + `webuser`. Nothing needs the SSH tool's non-interactive root.
+- Root `sudo` needs an INTERACTIVE PASSWORD. Passwordless only: `sudo -u webuser <cmd>` and a read-only
+  root allowlist (`tail/cat/grep/zgrep /var/log/nginx/*`, `firewall-cmd --state|--list-all`,
+  `systemctl status mariadb|firewalld`, `certbot certificates`, `cat|ls /etc/letsencrypt/live/*`).
+- So the TUI runs ON THE SERVER in a real SSH tty, installed at `/usr/local/bin/tsa` and launched as
+  `sudo tsa` (user types the password once). It runs AS ROOT and does its own privileged work directly
+  (no per-command `sudo`). Refuses non-root unless `--dry-run`/`--root`. NEVER `sudo -S`, never
+  store/ask for the password in the app. It is a full management TUI, not read-only.
+- Claude's SSH sessions can only exercise READ paths. Anything needing real sudo must be tested by the
+  user in their own terminal. Don't claim a write path works unless the user ran it.
+- `peter` is not in the `docker` group.
+
+## Server layout
+
+- OS AlmaLinux 9, SELinux **Enforcing** (nginx + php-fpm both run as `httpd_t`). 765 MB RAM, swap ~full
+  (1008/1024 MB; dnf hangs here): no heavy runtimes, no big deps on the server. `python3` is 3.9.
+- nginx (hand-edited, no generator): `/etc/nginx/vhosts.d/<domain>.conf`, shared snippets
+  `/etc/nginx/snippets/{ssl.conf,drupal.conf}`. `/etc/nginx/vhosts.d/` is root:root 755; some conf files
+  are owned by `peter`, others by root (and `stats.peter-epp.dev.conf` is mode 600 root, unreadable to
+  peter) -> handle unreadable files gracefully. Disabled vhost convention: `<domain>.conf.disabled`.
+- Vhost pattern (see `add-site.sh`): port-80 block with ACME `location ^~ /.well-known/acme-challenge/`
+  rooted at `/var/www/vhosts/<site>/acme-challenge`, 301 to https; 443 block with
+  `/etc/letsencrypt/live/<domain>/{fullchain,privkey,chain}.pem`, `include snippets/ssl.conf`, HSTS.
+  PHP via `fastcgi_pass unix:/run/php-fpm/www.sock`.
+- TLS: `certbot certonly --webroot -w <root>/acme-challenge -d ...`; renewal by systemd
+  `certbot-renew.timer` (twice daily). A `systemctl reload nginx` deploy hook exists for stats only.
+  `/etc/letsencrypt/live` is not readable by peter (use the allowlisted `sudo certbot certificates`, or
+  dial 127.0.0.1:443 with SNI to read the served cert's expiry without root).
+- PHP 8.3 (Remi modular), standard paths: `/etc/php.d/`, `/etc/php-fpm.d/www.conf`, service `php-fpm`
+  (`/etc/php.ini` assumed, not checked — confirm with `php --ini`). ONE shared pool `www`, user/group `webuser`, `pm=dynamic`, max_children 50.
+  **Single pool is a deliberate decision — never split per site.**
+- MariaDB 11.3.1 (`mariadb` as peter via unix_socket). Docker CE + Umami in `/opt/umami` (root only).
+- Webroots: `/var/www/vhosts/<name>/`, owned `webuser:webuser`, dirs must stay 0755 (nginx 403s otherwise;
+  never leave `umask 077` active).
+
+## Sites (web root / notes)
+
+| Domain | Webroot | Notes |
+|---|---|---|
+| peter-epp.dev | `/var/www/vhosts/portfolio-site/` | static `dist/` + Slim 4 API (`api/public/index.php`), PHP |
+| mementopoodles.ca | `/var/www/vhosts/drupal-multisite/docroot` | Drupal 11 multisite, uses `snippets/drupal.conf` |
+| lechiencollars.ca | same multisite docroot | DISABLED (`.conf.disabled`) on purpose — not cleanup debt |
+| ai-for-dummies.info | `/var/www/vhosts/ai-for-dummies/` | static; owned by a SEPARATE project session — don't edit its vhost unless asked |
+| misc.peter-epp.dev | `/var/www/vhosts/misc/` | static file host |
+| stats.peter-epp.dev | proxy to 127.0.0.1:3000 | Umami (Docker); vhost unreadable to peter |
+
+mementopoodles.ca and lechiencollars.ca share one docroot AND `snippets/drupal.conf` but have separate
+vhost files — relevant to per-site PHP settings (see PLAN.md).
+
+## Rules for this project
+
+- Credentials live only in `.env` files on the server. The TUI must never read, display or log them.
+- Every write to nginx config: backup -> write -> `sudo nginx -t` -> on failure restore + show error ->
+  only then `sudo systemctl reload nginx`. Show a diff and require confirmation first.
+- Never test destructive/write paths against production vhosts without the user present. Develop against
+  a fixture dir (`--root`) and a `--dry-run` flag; verify on the server read-only first.
+- Don't restart php-fpm/nginx/anything speculatively; `reload` only, and only after validation.
+- Close any browser/test server you start. No Claude/Anthropic attribution in commits.
+
+## Code layout (Go, Bubble Tea v1; `go run ./cmd/tsa --demo` to judge the UI with fake data)
+
+- `cmd/tsa/main.go` flags: `--demo` (fake data + fake runner), `--root DIR` (fixtures in `testdata/`), `--dry-run`. Refuses non-root otherwise.
+- `internal/ui/`: `app.go` model/keys/jobs/modals, `view.go` layout (header, 2-row status strip, sidebar+content, footer, dialog, output overlay), `screens.go` Overview/Sites/Certs content, `source.go` data sources (real/fixture/demo), `theme.go` colours + `frame`/`overlay` helpers.
+- Commands run IN the TUI via `sys.Runner` (streamed output, `o` toggles the output overlay); never `tea.ExecProcess` for jobs. Demo: renewing `misc.peter-epp.dev` always fails.
+- `internal/nginx` vhost parser, `internal/certs` expiry probe + `certbot certificates` parser, `internal/sys` runner/metrics/demo.
+- Tests: `go test ./...` (layout fills screen at several sizes, demo renew flow, parsers).

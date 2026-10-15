@@ -1,0 +1,92 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+)
+
+func loadedApp(t *testing.T) *App {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	a := NewApp(Opts{Demo: true})
+	a.Update(vhostsMsg{rows: a.rowsOrFail(t)})
+	a.Update(a.loadCerts()())
+	a.Update(a.loadServices()())
+	return a
+}
+
+func (a *App) rowsOrFail(t *testing.T) []row {
+	r, err := a.src.Vhosts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func checkFrame(t *testing.T, a *App, what string) {
+	t.Helper()
+	lines := strings.Split(a.View(), "\n")
+	if len(lines) != a.h {
+		t.Errorf("%s %dx%d: %d lines", what, a.w, a.h, len(lines))
+	}
+	for i, l := range lines {
+		if w := lipgloss.Width(l); w != a.w {
+			t.Errorf("%s %dx%d line %d width %d", what, a.w, a.h, i, w)
+			break
+		}
+	}
+}
+
+func TestLayoutFillsScreen(t *testing.T) {
+	a := loadedApp(t)
+	for _, sz := range [][2]int{{72, 20}, {100, 30}, {140, 40}, {200, 55}} {
+		a.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+		for s := range sections {
+			a.section = s
+			checkFrame(t, a, sections[s].name)
+		}
+		a.section, a.focus = secCerts, focusContent
+		a.askRenew()
+		checkFrame(t, a, "modal")
+		a.modal = nil
+		a.job = &job{title: "x", lines: []string{"$ x", "line"}}
+		a.showLog = true
+		checkFrame(t, a, "log")
+		a.showLog = false
+	}
+}
+
+// drive runs the demo job to completion by feeding pump messages back in.
+func drive(a *App, cmd tea.Cmd) {
+	for cmd != nil {
+		m, ok := cmd().(jobMsg)
+		if !ok {
+			return
+		}
+		_, cmd = a.Update(m)
+	}
+}
+
+func TestRenewFlow(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	a.section, a.focus = secCerts, focusContent
+	for i, c := range a.certs { // failing demo cert first
+		if c.Name == "misc.peter-epp.dev" {
+			a.certCur = i
+		}
+	}
+	drive(a, a.startRenew("misc.peter-epp.dev", false))
+	if a.status["misc.peter-epp.dev"].kind != statFail || a.modal == nil {
+		t.Fatalf("expected failure + error modal, got %+v modal=%v", a.status["misc.peter-epp.dev"], a.modal)
+	}
+	checkFrame(t, a, "error modal")
+	a.modal = nil
+	drive(a, a.startRenew("peter-epp.dev", false))
+	if a.status["peter-epp.dev"].kind != statOK {
+		t.Fatalf("expected success, got %+v", a.status["peter-epp.dev"])
+	}
+}

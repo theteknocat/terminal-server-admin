@@ -1,0 +1,213 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+const sidebarW = 26
+
+var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+func (a *App) spinner() string { return spinFrames[a.tick%len(spinFrames)] }
+
+func (a *App) View() string {
+	if a.w < 72 || a.h < 20 {
+		return lipgloss.Place(max(a.w, 1), max(a.h, 1), lipgloss.Center, lipgloss.Center, "Terminal too small (need 72x20)")
+	}
+	bh := a.h - 4 // header + 2 status rows + footer
+	cw := a.w - sidebarW
+	side := pane("Menu", a.sideLines(bh-2), sidebarW, bh, a.focus == focusMenu)
+	content := pane(sections[a.section].name, a.contentLines(cw-4, bh-2), cw, bh, a.focus == focusContent)
+	screen := strings.Join([]string{a.header(), a.strip(), lipgloss.JoinHorizontal(lipgloss.Top, side, content), a.footer()}, "\n")
+	if a.showLog {
+		screen = overlay(screen, a.logView(), a.w, a.h)
+	}
+	if a.modal != nil {
+		screen = overlay(screen, a.modalView(), a.w, a.h)
+	}
+	return screen
+}
+
+func (a *App) header() string {
+	left := " ◈ Terminal Server Admin"
+	tags := ""
+	for _, t := range []struct {
+		on  bool
+		txt string
+	}{{a.opts.Demo, "DEMO"}, {a.opts.DryRun, "DRY RUN"}, {a.opts.Root != "", "FIXTURES"}} {
+		if t.on {
+			tags += " [" + t.txt + "]"
+		}
+	}
+	right := a.host + tags + "  " + time.Now().Format("15:04:05") + " "
+	s := left + strings.Repeat(" ", max(1, a.w-lipgloss.Width(left)-lipgloss.Width(right))) + right
+	return lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Render(fitW(s, a.w))
+}
+
+// strip is the always-visible two-row status bar: services, then system vitals.
+func (a *App) strip() string {
+	var chips []string
+	for _, u := range units {
+		s, ok := a.services[u]
+		name := strings.TrimSuffix(u, ".timer")
+		switch {
+		case !ok:
+			chips = append(chips, fg(cMute).Render("◌ "+name))
+		case s == "active":
+			chips = append(chips, fg(cGreen).Render("●")+" "+fg(cText).Render(name))
+		default:
+			chips = append(chips, fg(cRed).Render("✖")+" "+fg(cText).Render(name)+" "+fg(cRed).Render(s))
+		}
+	}
+	m := a.metrics
+	sep := fg(cDim).Render("  │  ")
+	pct := func(used, total uint64) float64 {
+		if total == 0 {
+			return 0
+		}
+		return float64(used) / float64(total)
+	}
+	mini := func(label string, f float64) string {
+		return fg(cMute).Render(label+" ") + bar(f, 8) + fmt.Sprintf(" %3.0f%%", f*100)
+	}
+	vit := fg(cMute).Render("up ") + humanDur(m.Uptime) + sep +
+		fg(cMute).Render("load ") + fmt.Sprintf("%.2f %.2f %.2f", m.Load[0], m.Load[1], m.Load[2]) + sep +
+		mini("mem", pct(m.MemUsed, m.MemTotal)) + sep + mini("swap", pct(m.SwapUsed, m.SwapTotal)) + sep + mini("disk", pct(m.DiskUsed, m.DiskTotal))
+	return onBg(" "+strings.Join(chips, "   "), a.w, cPanel) + "\n" + onBg(" "+vit, a.w, cPanel)
+}
+
+func (a *App) footer() string {
+	var hint string
+	switch {
+	case a.busy():
+		hint = fg(cAccent).Render(a.spinner()) + " " + a.job.title + "…   " + fg(cMute).Render("o watch output")
+	case a.focus == focusMenu:
+		hint = "↑/↓ section   enter open   tab switch pane   q quit"
+	case a.section == secCerts:
+		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
+	default:
+		hint = "↑/↓ select   r refresh   esc menu   tab switch pane   q quit"
+	}
+	if a.job != nil && !a.busy() && a.focus == focusMenu {
+		hint += "   o last output"
+	}
+	left := " " + fg(cMute).Render(hint)
+	if a.toast != "" && a.tick-a.toastTick < 24 {
+		left = " " + fg(cAmber).Bold(true).Render(a.toast)
+	}
+	return onBg(left, a.w, cPanel)
+}
+
+func (a *App) sideLines(h int) []string {
+	lines := []string{""}
+	for i, s := range sections {
+		txt := fmt.Sprintf(" %s  %s", s.icon, s.name)
+		switch {
+		case i == a.section && a.focus == focusMenu:
+			lines = append(lines, onBg(fg(cDark).Bold(true).Render(txt), sidebarW-4, cAccent))
+		case i == a.section:
+			lines = append(lines, onBg(fg(cAccent).Bold(true).Render(txt), sidebarW-4, cSelBg))
+		case !s.ready:
+			lines = append(lines, fg(cDim).Render(txt+"  soon"))
+		default:
+			lines = append(lines, fg(cText).Render(txt))
+		}
+	}
+	for len(lines) < h-1 {
+		lines = append(lines, "")
+	}
+	return append(lines, fg(cDim).Render(" tsa 0.2"))
+}
+
+func (a *App) contentLines(w, h int) []string {
+	if !sections[a.section].ready {
+		return []string{"", fg(cMute).Render("  Coming soon.")}
+	}
+	switch a.section {
+	case secSites:
+		return a.sitesLines(w)
+	case secCerts:
+		return a.certsLines(w)
+	}
+	return a.overviewLines(w, h)
+}
+
+func (a *App) modalView() string {
+	m := a.modal
+	iw := 44
+	for _, l := range m.body {
+		iw = max(iw, lipgloss.Width(l)+4)
+	}
+	var btns []string
+	for i, b := range m.buttons {
+		st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
+		if i == m.sel {
+			c := cAccent
+			if m.danger {
+				c = cRed
+			}
+			st = lipgloss.NewStyle().Background(c).Foreground(cDark).Bold(true).Padding(0, 2)
+		}
+		btns = append(btns, st.Render(b))
+	}
+	row := strings.Join(btns, "  ")
+	lines := []string{""}
+	for i, l := range m.body {
+		if i == 0 {
+			l = fg(cText).Bold(true).Render(l)
+		}
+		lines = append(lines, "  "+l)
+	}
+	lines = append(lines, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(row))/2))+row, "", fg(cMute).Render("  ←/→ choose   enter confirm   esc cancel"))
+	c := cAccent
+	if m.danger {
+		c = cRed
+	}
+	return frame(m.title, lines, iw+4, len(lines)+2, c, c)
+}
+
+func colorize(l string) string {
+	low := strings.ToLower(l)
+	switch {
+	case strings.HasPrefix(l, "$ "):
+		return fg(cAccent).Render(l)
+	case strings.HasPrefix(l, "✔") || strings.Contains(low, "congratulations") || strings.Contains(low, "(success)") || strings.Contains(low, "is ok") || strings.Contains(low, "successful"):
+		return fg(cGreen).Render(l)
+	case strings.HasPrefix(l, "✖") || strings.Contains(low, "error") || strings.Contains(low, "fail"):
+		return fg(cRed).Render(l)
+	}
+	return fg(cText).Render(l)
+}
+
+func (a *App) logView() string {
+	j := a.job
+	ow, oh := a.w-8, a.h-4
+	rows := a.logRows()
+	start := max(0, len(j.lines)-rows)
+	if !a.follow {
+		start = min(a.logTop, start)
+	}
+	var lines []string
+	for _, l := range j.lines[start:min(len(j.lines), start+rows)] {
+		lines = append(lines, colorize(l))
+	}
+	for len(lines) < rows {
+		lines = append(lines, "")
+	}
+	state := fg(cGreen).Render("✔ done")
+	if j.running {
+		state = fg(cAccent).Render(a.spinner() + " running")
+	} else if j.err != nil {
+		state = fg(cRed).Render("✖ failed")
+	}
+	follow := ""
+	if !a.follow {
+		follow = "   (paused, G = follow)"
+	}
+	lines = append(lines, fg(cMute).Render("↑/↓ PgUp/PgDn scroll   g top   G follow   o/esc close"+follow))
+	return frame("Output · "+j.title+"  "+state, lines, ow, oh, cAccent, cAccent)
+}

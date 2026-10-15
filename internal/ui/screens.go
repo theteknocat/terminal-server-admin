@@ -1,0 +1,291 @@
+package ui
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"tsa/internal/certs"
+)
+
+func daysColor(d int) lipgloss.Color {
+	switch {
+	case d < 14:
+		return cRed
+	case d < 30:
+		return cAmber
+	}
+	return cGreen
+}
+
+func daysBar(d int) string {
+	n := min(5, max(0, (d*5+89)/90))
+	return fg(daysColor(d)).Render(strings.Repeat("■", n) + strings.Repeat("□", 5-n) + fmt.Sprintf(" %dd", d))
+}
+
+func (a *App) mark(i, cur int) string {
+	if i == cur && (a.focus == focusContent) {
+		return fg(cAccent).Render("▌") + " "
+	}
+	if i == cur {
+		return fg(cMute).Render("▏") + " "
+	}
+	return "  "
+}
+
+func (a *App) selRow(line string, i, cur, w int) string {
+	if i == cur && a.focus == focusContent {
+		return onBg(line, w, cSelBg)
+	}
+	return line
+}
+
+// ---- Overview ----------------------------------------------------------------------------
+
+func (a *App) overviewLines(w, h int) []string {
+	cardW := w
+	wide := w >= 96
+	if wide {
+		cardW = (w - 1) / 2
+	}
+	health, usage := a.healthCard(cardW-4), a.usageCard(cardW-4)
+	info, sites := a.infoCard(cardW-4), a.sitesCard(cardW-4)
+	if !wide {
+		var out []string
+		for _, c := range []struct {
+			t string
+			l []string
+		}{{"Health", health}, {"Usage", usage}, {"System information", info}, {"Sites & certificates", sites}} {
+			out = append(out, strings.Split(frame(c.t, c.l, w, len(c.l)+2, cMute, cText), "\n")...)
+		}
+		return out
+	}
+	r1 := max(len(health), len(usage)) + 2
+	r2 := max(len(info), len(sites)) + 2
+	if extra := h - r1 - r2; extra > 0 { // use the spare vertical space
+		r1 += extra / 2
+		r2 += extra - extra/2
+	}
+	rw := w - cardW - 1
+	zip := func(lt string, ll []string, rt string, rl []string, hh int) []string {
+		l := strings.Split(frame(lt, ll, cardW, hh, cMute, cText), "\n")
+		r := strings.Split(frame(rt, rl, rw, hh, cMute, cText), "\n")
+		out := make([]string, len(l))
+		for i := range l {
+			out[i] = l[i] + " " + r[i]
+		}
+		return out
+	}
+	return append(zip("Health", health, "Usage", usage, r1), zip("System information", info, "Sites & certificates", sites, r2)...)
+}
+
+func (a *App) healthCard(w int) []string {
+	var l []string
+	for _, u := range units {
+		if s, ok := a.services[u]; ok && s != "active" {
+			l = append(l, fg(cRed).Render("✖ ")+u+" is "+s)
+		}
+	}
+	for _, c := range a.certs {
+		if c.Days < 30 {
+			col := daysColor(c.Days)
+			l = append(l, fg(col).Render("⚠ ")+fmt.Sprintf("%s expires in %dd", c.Name, c.Days))
+		}
+	}
+	for _, r := range a.rows {
+		switch {
+		case r.Err != nil:
+			l = append(l, fg(cAmber).Render("⚠ ")+r.Domain+": "+r.Err.Error())
+		case r.Enabled && r.Webroot != "" && !r.rootOK:
+			l = append(l, fg(cAmber).Render("⚠ ")+r.Domain+": webroot missing")
+		}
+	}
+	if len(l) == 0 {
+		l = append(l, fg(cGreen).Render("✔ ")+"All services running", fg(cGreen).Render("✔ ")+"Certificates healthy")
+	}
+	for _, r := range a.rows {
+		if !r.Enabled {
+			l = append(l, fg(cMute).Render("ℹ "+r.Domain+" is disabled"))
+		}
+	}
+	return l
+}
+
+func (a *App) usageCard(w int) []string {
+	m := a.metrics
+	frac := func(u, t uint64) float64 {
+		if t == 0 {
+			return 0
+		}
+		return float64(u) / float64(t)
+	}
+	line := func(label string, f float64, val string) string {
+		bw := max(6, w-9-lipgloss.Width(val)-1)
+		return fg(cMute).Render(pad(label, 8)) + " " + bar(f, bw) + " " + val
+	}
+	sw := max(8, w-2)
+	return []string{
+		line("Load", m.Load[0]/float64(max(1, m.CPUs)), fmt.Sprintf("%.2f / %s", m.Load[0], cpuNote(m.CPUs))),
+		line("Memory", frac(m.MemUsed, m.MemTotal), humanBytes(m.MemUsed)+" / "+humanBytes(m.MemTotal)),
+		line("Swap", frac(m.SwapUsed, m.SwapTotal), humanBytes(m.SwapUsed)+" / "+humanBytes(m.SwapTotal)),
+		line("Disk /", frac(m.DiskUsed, m.DiskTotal), humanBytes(m.DiskUsed)+" / "+humanBytes(m.DiskTotal)),
+		"",
+		fg(cMute).Render("Load history"),
+		spark(a.loadH, max(1, float64(m.CPUs)), sw),
+		fg(cMute).Render("Memory history"),
+		spark(a.memH, 1, sw),
+	}
+}
+
+func (a *App) infoCard(w int) []string {
+	var l []string
+	for _, kvp := range a.info {
+		l = append(l, kv(kvp[0], kvp[1], 11))
+	}
+	l = append(l, kv("CPUs", fmt.Sprint(a.metrics.CPUs), 11), kv("Uptime", humanDur(a.metrics.Uptime), 11))
+	return l
+}
+
+func (a *App) sitesCard(w int) []string {
+	var l []string
+	en, types := 0, map[string]int{}
+	for _, r := range a.rows {
+		if r.Enabled {
+			en++
+		}
+		types[r.Type]++
+	}
+	l = append(l, kv("Sites", fmt.Sprintf("%d total · %d enabled · %d disabled", len(a.rows), en, len(a.rows)-en), 7))
+	l = append(l, kv("", fmt.Sprintf("%s %d php  %s %d static  %s %d proxy", typeIcon("php"), types["php"], typeIcon("static"), types["static"], typeIcon("proxy"), types["proxy"]), 7), "")
+	cs := append([]certs.Cert(nil), a.certs...)
+	sort.Slice(cs, func(i, j int) bool { return cs[i].Days < cs[j].Days })
+	l = append(l, fg(cMute).Render("Certificates (soonest expiry first)"))
+	for _, c := range cs[:min(len(cs), 6)] {
+		l = append(l, pad(trunc(c.Name, max(10, w-20)), max(10, w-20))+" "+daysBar(c.Days))
+	}
+	return l
+}
+
+// ---- Sites -------------------------------------------------------------------------------
+
+func typeIcon(t string) string {
+	return map[string]string{"static": "▣", "php": "λ", "proxy": "⇄", "redirect": "↪"}[t]
+}
+
+func typeCell(t string) string {
+	icon := typeIcon(t)
+	if icon == "" {
+		icon = "?"
+	}
+	c := map[string]lipgloss.Color{"static": cAccent, "php": cPurple, "proxy": cCyan, "redirect": cAmber}[t]
+	if c == "" {
+		c = cMute
+	}
+	return fg(c).Render(icon + " " + t)
+}
+
+func webrootCell(r row, n int) string {
+	switch {
+	case r.Err != nil:
+		return fg(cRed).Render("✖ " + trunc(r.Err.Error(), n-2))
+	case r.Webroot == "":
+		return fg(cMute).Render("-")
+	case !r.rootOK:
+		return fg(cAmber).Render("⚠ " + trunc(r.Webroot, n-2))
+	}
+	return fg(cMute).Render(trunc(r.Webroot, n))
+}
+
+func (a *App) sitesLines(w int) []string {
+	if !a.rowsReady {
+		return []string{"", fg(cMute).Render("  loading…")}
+	}
+	if a.rowsErr != nil {
+		return []string{"", fg(cRed).Render("  " + a.rowsErr.Error())}
+	}
+	const fixed = 2 + 10 + 11 + 14 + 4
+	flex := max(20, w-fixed)
+	cd, cw := flex*2/5, flex-flex*2/5
+	l := []string{fg(cMute).Bold(true).Render(fmt.Sprintf("  %-*s %-10s %-11s %-14s %s", cd, "DOMAIN", "STATE", "TYPE", "CERT", "WEBROOT"))}
+	for i, r := range a.rows {
+		state, dom := fg(cGreen).Render(pad("● enabled", 10)), fg(cText).Bold(true)
+		cert := fg(cMute).Render("-")
+		if !r.Enabled {
+			state, dom = fg(cMute).Render(pad("○ disabled", 10)), fg(cMute)
+		} else if r.CertName != "" {
+			cert = fg(cMute).Render("? n/a")
+			if r.certErr == nil {
+				cert = daysBar(r.days)
+			}
+		}
+		line := a.mark(i, a.siteCur) + dom.Render(pad(trunc(r.Domain, cd), cd)) + " " + state + " " + pad(typeCell(r.Type), 11) + " " + pad(cert, 14) + " " + webrootCell(r, cw)
+		l = append(l, a.selRow(line, i, a.siteCur, w))
+	}
+	if len(a.rows) == 0 {
+		return l
+	}
+	r := a.rows[a.siteCur]
+	l = append(l, "", fg(cDim).Render(strings.Repeat("─", w)), fg(cAccent).Bold(true).Render(" "+r.Domain), "")
+	l = append(l, kv(" Names", strings.Join(r.Names, "  "), 14), kv(" Config file", r.File, 14), kv(" Type", r.Type, 14), kv(" Webroot", orDash(r.Webroot), 14))
+	if r.CertName != "" {
+		l = append(l, kv(" Certificate", fmt.Sprintf("%s (%dd left)", r.CertName, r.days), 14))
+	}
+	return l
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// ---- Certificates ------------------------------------------------------------------------
+
+func (a *App) certsLines(w int) []string {
+	if !a.certsReady {
+		return []string{"", fg(cMute).Render("  loading…")}
+	}
+	if a.certsErr != nil {
+		return []string{"", fg(cRed).Render("  certbot certificates: " + a.certsErr.Error())}
+	}
+	const fixed = 2 + 2 + 12 + 8 + 14 + 5
+	flex := max(20, w-fixed)
+	cn, cd := flex*2/5, flex-flex*2/5
+	l := []string{fg(cMute).Bold(true).Render(fmt.Sprintf("  %-2s%-*s %-12s %-8s %-14s %s", "", cn, "NAME", "EXPIRES", "KEY", "LEFT", "DOMAINS"))}
+	for i, c := range a.certs {
+		icon := "  "
+		switch st := a.status[c.Name]; st.kind {
+		case statRunning:
+			icon = fg(cAccent).Render(a.spinner()) + " "
+		case statOK:
+			icon = fg(cGreen).Render("✔") + " "
+		case statFail:
+			icon = fg(cRed).Render("✖") + " "
+		}
+		left := daysBar(c.Days)
+		if !c.Valid {
+			left = fg(cRed).Render("expired")
+		}
+		line := a.mark(i, a.certCur) + icon + fg(cText).Bold(true).Render(pad(trunc(c.Name, cn), cn)) + " " + fg(cMute).Render(pad(c.Expiry, 12)) + " " +
+			fg(cMute).Render(pad(c.KeyType, 8)) + " " + pad(left, 14) + " " + fg(cMute).Render(trunc(strings.Join(c.Domains, " "), cd))
+		l = append(l, a.selRow(line, i, a.certCur, w))
+	}
+	if len(a.certs) == 0 {
+		return append(l, "", "  No certificates found.")
+	}
+	c := a.certs[a.certCur]
+	l = append(l, "", fg(cDim).Render(strings.Repeat("─", w)), fg(cAccent).Bold(true).Render(" "+c.Name), "")
+	l = append(l, kv(" Domains", strings.Join(c.Domains, "  "), 14), kv(" Expires", fmt.Sprintf("%s (%dd)", c.Expiry, c.Days), 14), kv(" Key type", c.KeyType, 14))
+	switch st := a.status[c.Name]; st.kind {
+	case statRunning:
+		l = append(l, kv(" Last action", fg(cAccent).Render(a.spinner()+" Renewing… (o to watch)"), 14))
+	case statOK:
+		l = append(l, kv(" Last action", fg(cGreen).Render("✔ "+st.msg), 14))
+	case statFail:
+		l = append(l, kv(" Last action", fg(cRed).Render("✖ Failed: "+trunc(st.msg, max(10, w-20))+"  (o for output)"), 14))
+	}
+	return l
+}

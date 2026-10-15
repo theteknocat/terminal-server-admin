@@ -1,0 +1,167 @@
+// Package ui holds the Bubble Tea app: layout, screens, dialogs and the output overlay.
+package ui
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+)
+
+var (
+	cAccent = lipgloss.Color("#7aa2f7")
+	cGreen  = lipgloss.Color("#9ece6a")
+	cAmber  = lipgloss.Color("#e0af68")
+	cRed    = lipgloss.Color("#f7768e")
+	cPurple = lipgloss.Color("#bb9af7")
+	cCyan   = lipgloss.Color("#7dcfff")
+	cMute   = lipgloss.Color("#565f89")
+	cText   = lipgloss.Color("#c0caf5")
+	cSelBg  = lipgloss.Color("#283457")
+	cPanel  = lipgloss.Color("#1f2335")
+	cTrack  = lipgloss.Color("#2a2f45")
+	cDark   = lipgloss.Color("#1a1b26")
+	cDim    = lipgloss.Color("#3b4261")
+)
+
+func fg(c lipgloss.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
+
+// pad pads to visible width n (ANSI-safe).
+func pad(s string, n int) string {
+	if d := n - lipgloss.Width(s); d > 0 {
+		return s + strings.Repeat(" ", d)
+	}
+	return s
+}
+
+// fitW truncates (ANSI-safe) and pads to exactly n columns.
+func fitW(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) > n {
+		s = ansi.Truncate(s, n, "…")
+	}
+	return pad(s, n)
+}
+
+func trunc(s string, n int) string {
+	if r := []rune(s); n > 0 && len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+func bgSeq(c lipgloss.Color) string {
+	return strings.SplitN(lipgloss.NewStyle().Background(c).Render(" "), " ", 2)[0]
+}
+
+// onBg paints a background across a whole line, surviving the resets inside it.
+func onBg(line string, w int, c lipgloss.Color) string {
+	seq := bgSeq(c)
+	return seq + strings.ReplaceAll(fitW(line, w), "\x1b[0m", "\x1b[0m"+seq) + "\x1b[0m"
+}
+
+func bar(frac float64, w int) string {
+	if w < 1 {
+		return ""
+	}
+	frac = math.Min(1, math.Max(0, frac))
+	n := int(math.Round(frac * float64(w)))
+	c := cGreen
+	if frac >= 0.9 {
+		c = cRed
+	} else if frac >= 0.7 {
+		c = cAmber
+	}
+	return fg(c).Render(strings.Repeat("█", n)) + fg(cTrack).Render(strings.Repeat("█", w-n))
+}
+
+func spark(vals []float64, top float64, n int) string {
+	if n < 1 {
+		return ""
+	}
+	if len(vals) > n {
+		vals = vals[len(vals)-n:]
+	}
+	rs := []rune("▁▂▃▄▅▆▇█")
+	var b strings.Builder
+	b.WriteString(strings.Repeat(" ", n-len(vals)))
+	for _, v := range vals {
+		i := int(math.Min(7, math.Max(0, v/top*7+0.5)))
+		b.WriteRune(rs[i])
+	}
+	return fg(cAccent).Render(b.String())
+}
+
+// frame draws a titled rounded box of exactly w x h, clipping/padding the lines to fit.
+func frame(title string, lines []string, w, h int, bc lipgloss.Color, tc lipgloss.Color) string {
+	b := fg(bc)
+	t := " " + title + " "
+	top := b.Render("╭─") + fg(tc).Bold(true).Render(t) + b.Render(strings.Repeat("─", max(0, w-3-lipgloss.Width(t)))+"╮")
+	out := []string{top}
+	for i := 0; i < h-2; i++ {
+		l := ""
+		if i < len(lines) {
+			l = lines[i]
+		}
+		out = append(out, b.Render("│")+" "+fitW(l, w-4)+" "+b.Render("│"))
+	}
+	out = append(out, b.Render("╰"+strings.Repeat("─", w-2)+"╯"))
+	return strings.Join(out, "\n")
+}
+
+func pane(title string, lines []string, w, h int, active bool) string {
+	if active {
+		return frame(title, lines, w, h, cAccent, cAccent)
+	}
+	return frame(title, lines, w, h, cMute, cText)
+}
+
+// overlay draws top centred over a dimmed, colour-stripped base.
+func overlay(base, top string, w, h int) string {
+	bl := strings.Split(base, "\n")
+	for len(bl) < h {
+		bl = append(bl, "")
+	}
+	tl := strings.Split(top, "\n")
+	tw := 0
+	for _, l := range tl {
+		tw = max(tw, lipgloss.Width(l))
+	}
+	x, y := max(0, (w-tw)/2), max(0, (h-len(tl))/2)
+	dim := fg(cDim)
+	for i := range bl {
+		plain := fitW(ansi.Strip(bl[i]), w)
+		if i >= y && i < y+len(tl) {
+			bl[i] = dim.Render(ansi.Truncate(plain, x, "")) + pad(tl[i-y], tw) + dim.Render(ansi.TruncateLeft(plain, x+tw, ""))
+		} else {
+			bl[i] = dim.Render(plain)
+		}
+	}
+	return strings.Join(bl, "\n")
+}
+
+func humanBytes(u uint64) string {
+	f := float64(u)
+	switch {
+	case f >= 1<<30:
+		return fmt.Sprintf("%.1fG", f/(1<<30))
+	case f >= 1<<20:
+		return fmt.Sprintf("%.0fM", f/(1<<20))
+	}
+	return fmt.Sprintf("%.0fK", f/1024)
+}
+
+func humanDur(d time.Duration) string {
+	days, hrs, min := int(d.Hours())/24, int(d.Hours())%24, int(d.Minutes())%60
+	if days > 0 {
+		return fmt.Sprintf("%dd %dh %dm", days, hrs, min)
+	}
+	return fmt.Sprintf("%dh %dm", hrs, min)
+}
+
+func kv(k, v string, kw int) string { return fg(cMute).Render(pad(k, kw)) + v }
