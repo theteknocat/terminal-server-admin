@@ -108,7 +108,7 @@ func newSource(o Opts) Source {
 func demoSource() Source {
 	mk := func(domain, typ, root, cert string, days int, enabled bool) row {
 		names := []string{domain}
-		if typ != "proxy" && enabled {
+		if typ != "proxy" && enabled && strings.Count(domain, ".") == 1 { // subdomains have no www
 			names = append(names, "www."+domain)
 		}
 		return row{Vhost: nginx.Vhost{Domain: domain, Names: names, Enabled: enabled, Type: typ, Webroot: root, CertName: cert,

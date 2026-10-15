@@ -54,9 +54,6 @@ func TestApplyParseRoundTrip(t *testing.T) {
 
 func TestApplyGuards(t *testing.T) {
 	orig := fixture(t, "misc.peter-epp.dev.conf") // single name, no www
-	if out, err := Apply(orig, Settings{Canonical: "apex"}); err != nil || strings.Count(out, "server_name misc.peter-epp.dev www.misc.peter-epp.dev;") != 1 || strings.Count(out, "server_name www.misc.peter-epp.dev;") != 1 {
-		t.Errorf("www must be served (port 80) and redirected (own block) (err=%v):\n%s", err, out)
-	}
 	if _, err := Apply(orig, Settings{MaxUpload: "lots"}); err == nil {
 		t.Error("bad size must be rejected")
 	}
@@ -372,5 +369,32 @@ func TestSnippetPlanAndTemplates(t *testing.T) {
 	}
 	if spa := SnippetTemplate("spa-api"); strings.Count(spa, "Strict-Transport-Security") != 2 || !strings.Contains(spa, "location ^~ /api/") {
 		t.Error("spa-api template must repeat HSTS in the locations that set add_header, and route /api/")
+	}
+}
+
+func TestSubdomainHasNoWWW(t *testing.T) {
+	orig := fixture(t, "misc.peter-epp.dev.conf")
+	in := ParseSettings(orig)
+	if in.HasWWW || WantWWW(in, in.Apex) {
+		t.Fatalf("a subdomain must not get www: %+v", in)
+	}
+	if same := mustApply(t, orig, Settings{}); same != orig {
+		t.Fatal("no-op must be byte-identical")
+	}
+	if _, err := Apply(orig, Settings{Canonical: "apex"}); err == nil {
+		t.Fatal("redirecting www on a subdomain must be refused")
+	}
+	file := "/etc/nginx/vhosts.d/misc.peter-epp.dev.conf"
+	p, err := BuildPlan(orig, file, Settings{MaxUpload: "8M"}, func(string) []string { return []string{"misc.peter-epp.dev"} }, nil)
+	if err != nil || p.NeedCert || strings.Contains(p.Final, "www.") || len(p.Names) != 1 {
+		t.Fatalf("plan must not add www or need a cert: %+v %v", p, err)
+	}
+	// a two-label domain still gets www
+	if !WantWWW(Info{}, "example.com") || WantWWW(Info{}, "a.example.com") {
+		t.Fatal("two labels = www, more = none")
+	}
+	// a hand-set-up www on a longer domain is kept
+	if !WantWWW(Info{HasWWW: true, Apex: "x.co.uk"}, "x.co.uk") {
+		t.Fatal("existing www must be kept")
 	}
 }

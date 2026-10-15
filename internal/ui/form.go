@@ -45,6 +45,7 @@ type formState struct {
 // form is the per-site settings dialog. www.<domain> is always served; the rest is edited here and written
 // through nginx.BuildPlan (managed blocks + a few well-known directives, never the rest of the file).
 type form struct {
+	msg                     string // shown inside the form (the footer toast is hidden behind it)
 	row                     row
 	orig                    string
 	info                    nginx.Info
@@ -78,6 +79,32 @@ func normRoot(s string) string {
 	return s
 }
 
+// www reports whether the domain as currently typed also serves www.<domain>.
+func (f *form) www() bool { return nginx.WantWWW(f.info, normDomain(f.domain.Value())) }
+
+// step moves focus by d, skipping the canonical radios for a domain with no www.
+// btw is the first usable button: Review & save is skipped while it is disabled.
+func btw(a *App) int {
+	if a.nothingToSave() {
+		return 1
+	}
+	return 0
+}
+
+func (f *form) step(a *App, d int) {
+	for n := f.focus + d; n >= 0 && n < len(f.order); n += d {
+		if c := f.order[n]; !f.www() && (c == stopCanon0 || c == stopCanon1 || c == stopCanon2) {
+			continue
+		}
+		f.focus = n
+		break
+	}
+	f.syncFocus()
+	if f.cur() == stopButtons && f.btn == 0 && a.nothingToSave() {
+		f.btn = 1 // skip the disabled Review & save
+	}
+}
+
 func (f *form) cur() stop { return f.order[f.focus] }
 
 func (f *form) state() formState {
@@ -90,7 +117,7 @@ func (f *form) dirty() bool { return f.state() != f.init0 }
 func (f *form) settings() nginx.Settings {
 	st := f.state()
 	s := nginx.Settings{MaxUpload: st.upload, Domain: st.domain, Docroot: st.docroot}
-	if st.canon != f.init0.canon {
+	if f.www() && st.canon != f.init0.canon {
 		s.Canonical = canonMode(st.canon)
 	}
 	if s.Domain == f.info.Apex {
@@ -256,6 +283,7 @@ func (a *App) closeForm(confirm bool) {
 func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 	f := a.form
 	k := msg.String()
+	f.msg = ""
 	switch k {
 	case "esc":
 		a.closeForm(true)
@@ -263,20 +291,17 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 	case "ctrl+s":
 		return a.formSave()
 	case "down", "tab":
-		f.focus = min(len(f.order)-1, f.focus+1)
-		f.syncFocus()
+		f.step(a, 1)
 		return nil
 	case "up", "shift+tab":
-		f.focus = max(0, f.focus-1)
-		f.syncFocus()
+		f.step(a, -1)
 		return nil
 	}
 	c := f.cur()
 	switch c {
 	case stopDomain, stopDocroot, stopUpload:
 		if k == "enter" {
-			f.focus = min(len(f.order)-1, f.focus+1)
-			f.syncFocus()
+			f.step(a, 1)
 			return nil
 		}
 		in := map[stop]*textinput.Model{stopDomain: &f.domain, stopDocroot: &f.docroot, stopUpload: &f.upload}[c]
@@ -298,7 +323,7 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 	case stopButtons:
 		switch k {
 		case "left", "h":
-			f.btn = max(0, f.btn-1)
+			f.btn = max(btw(a), f.btn-1)
 		case "right", "l":
 			f.btn = min(len(formButtons)-1, f.btn+1)
 		case "enter", " ":
@@ -325,6 +350,13 @@ func (a *App) certLookup(name string) []string {
 	return nil
 }
 
+// nothingToSave: the form is valid but would change nothing (no config change, no pending renewal).
+func (a *App) nothingToSave() bool {
+	f := a.form
+	plan, err := a.formPlan()
+	return err == nil && !plan.Changed && !(f.renew && f.due)
+}
+
 func (a *App) formPlan() (nginx.Plan, error) {
 	f := a.form
 	return nginx.BuildPlan(f.orig, f.row.File, f.settings(), a.certLookup, a.src.FileExists)
@@ -332,26 +364,26 @@ func (a *App) formPlan() (nginx.Plan, error) {
 
 func (a *App) formSave() tea.Cmd {
 	f := a.form
+	f.msg = ""
 	if !a.canWrite() {
-		a.note("Writes are disabled in --dry-run / fixture mode")
+		f.msg = "Writes are disabled in --dry-run / fixture mode"
 		return nil
 	}
 	plan, err := a.formPlan()
 	if err != nil {
-		a.note(err.Error())
+		f.msg = err.Error()
 		return nil
 	}
 	if d := f.settings().Docroot; d != "" && !a.src.DirExists(d) {
-		a.note("Docroot " + d + " doesn't exist; create it first (files aren't moved by this app)")
+		f.msg = "Docroot " + d + " doesn't exist; create it first (files aren't moved by this app)"
 		return nil
+	}
+	if a.nothingToSave() {
+		return nil // the Review & save button is shown disabled
 	}
 	renew := ""
 	if f.renew && f.due && !plan.NeedCert {
 		renew = f.cert.Name
-	}
-	if !plan.Changed && renew == "" {
-		a.note("No changes")
-		return nil
 	}
 	if !plan.Changed {
 		a.modal = &modal{title: "Renew certificate", buttons: []string{"Renew", "Cancel"},
@@ -583,12 +615,20 @@ func (a *App) formView() string {
 		dom = f.info.Apex
 	}
 
-	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+"["+fg(cFaint).Render("www.")+pad(f.domain.View(), 40)+"]")}
+	pre := ""
+	if f.www() { // the faint www. shows the site also answers to www.<domain>; subdomains have none
+		pre = fg(cFaint).Render("www.")
+	}
+	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+"["+pre+pad(f.domain.View(), 40)+"]")}
 	switch {
 	case st.domain == "" || !validDomain(st.domain):
-		l = append(l, lbl("", fg(cRed).Render("Enter a domain like example.com (lowercase; www. is added automatically).")))
+		l = append(l, lbl("", fg(cRed).Render("Enter a domain like example.com (lowercase; www. is added for two-label domains).")))
 	default:
-		l = append(l, lbl("", fg(cMute).Render("Serves "+st.domain+" and www."+st.domain)))
+		if f.www() {
+			l = append(l, lbl("", fg(cMute).Render("Serves "+st.domain+" and www."+st.domain)))
+		} else {
+			l = append(l, lbl("", fg(cMute).Render("Serves "+st.domain+" only (a subdomain has no www)")))
+		}
 	}
 	if f.info.Docroot != "" {
 		l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+"["+pad(f.docroot.View(), 52)+"]"))
@@ -633,12 +673,18 @@ func (a *App) formView() string {
 		l = append(l, "  "+typeCell(f.row.Type))
 	}
 	l = append(l, "", head("Canonical host"))
+	if !f.www() {
+		l = append(l, lbl("", fg(cMute).Render("Not applicable: no www name.")))
+	}
 	opts := []string{
 		"Serve both names (no redirect)",
 		fmt.Sprintf("Redirect www.%s → %s (301)", dom, dom),
 		fmt.Sprintf("Redirect %s → www.%s (301)", dom, dom),
 	}
 	for i, o := range opts {
+		if !f.www() {
+			break
+		}
 		dot := "( )"
 		if f.canon == i {
 			dot = fg(cAccent).Render("(•)")
@@ -662,9 +708,9 @@ func (a *App) formView() string {
 	case perr != nil:
 		l = append(l, "  "+fg(cRed).Render("⚠ "+trunc(perr.Error(), iw-6)))
 	case plan.NeedCert && plan.Expand:
-		l = append(l, "  "+fg(cAccent).Render(fmt.Sprintf("Will extend %s to cover www.%s (DNS must point here).", plan.CertName, plan.Names[0])))
+		l = append(l, "  "+fg(cAccent).Render(fmt.Sprintf("Will extend %s to cover %s (DNS must point here).", plan.CertName, strings.Join(plan.Names, ", "))))
 	case plan.NeedCert:
-		l = append(l, "  "+fg(cAccent).Render(fmt.Sprintf("Will issue a certificate for %s + www (DNS must point here).", plan.Names[0])))
+		l = append(l, "  "+fg(cAccent).Render(fmt.Sprintf("Will issue a certificate for %s (DNS must point here).", strings.Join(plan.Names, " + "))))
 	case f.due:
 		box := "[ ]"
 		if f.renew {
@@ -676,8 +722,13 @@ func (a *App) formView() string {
 	}
 	var btns []string
 	for i, b := range formButtons {
+		if i == 0 && perr == nil && !plan.Changed && f.renew && f.due {
+			b = "Renew certificate" // the only action is the renewal
+		}
 		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if focused(stopButtons) && i == f.btn {
+		if i == 0 && a.nothingToSave() {
+			s = lipgloss.NewStyle().Foreground(cDim).Padding(0, 2) // flat text, no button fill
+		} else if focused(stopButtons) && i == f.btn {
 			s = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
 		}
 		btns = append(btns, s.Render(b))
@@ -691,7 +742,12 @@ func (a *App) formView() string {
 			suffix = "  " + fg(cAmber).Render("← renamed on save")
 		}
 	}
-	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, "",
+	msgRow := "" // the blank row under the buttons: messages go here so the dialog never changes height
+	if f.msg != "" {
+		m := trunc(f.msg, iw-4)
+		msgRow = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
+	}
+	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow,
 		"  "+fg(cMute).Render("File  "+trunc(file, iw-30))+suffix,
 		fg(cMute).Render("  ↑/↓ move   space select   ctrl+s review & save   F1 help   esc cancel"))
 	return frame("Site settings · "+f.row.Domain, l, w, len(l)+2, cAccent, cAccent)

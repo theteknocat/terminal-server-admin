@@ -152,3 +152,7 @@ vhost first), new-site wizard (reuses BuildPlan/SaveScript), logs, custom-block 
 Site types are snippets (static/drupal/laravel/php/spa-api in /etc/nginx/snippets). drupal.conf is the user's own and is never
 generated or overwritten. spa-api and laravel templates are UNVERIFIED on a real nginx 1.20.1; verify on a throwaway vhost first.
 Known bug found in peter-epp.dev: HSTS missing on / and /assets/ (location-level add_header replaces inherited ones); spa-api repeats it.
+
+## Future refinements
+
+- Mouse support alongside the keyboard: click sidebar items, rows, form fields, radios and buttons; wheel scrolling in lists, pager and editor (Bubble Tea `tea.WithMouseCellMotion`). Keyboard stays fully functional (SSH terminals vary).

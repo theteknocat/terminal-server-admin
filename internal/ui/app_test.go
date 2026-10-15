@@ -262,8 +262,8 @@ func TestSettingsFormValidationAndRenew(t *testing.T) {
 	}
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("lots")})
 	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
-	if a.pager != nil || !strings.Contains(a.toast, "max upload") {
-		t.Fatalf("bad size must be rejected with a note; toast=%q", a.toast)
+	if a.pager != nil || a.form == nil || !strings.Contains(a.form.msg, "max upload") {
+		t.Fatalf("bad size must be rejected with a note; msg=%q", a.form.msg)
 	}
 
 	// a due cert that already covers both names: renew is pre-checked; no config change -> renew confirm
@@ -344,8 +344,8 @@ func TestFormDocroot(t *testing.T) {
 	openFormFor(t, a, "peter-epp.dev")
 	a.form.docroot.SetValue("/var/www/vhosts/missing-dir")
 	saveForm(t, a)
-	if !strings.Contains(a.toast, "doesn't exist") {
-		t.Fatalf("missing directory must be refused: %q", a.toast)
+	if !strings.Contains(a.form.msg, "doesn't exist") {
+		t.Fatalf("missing directory must be refused: %q", a.form.msg)
 	}
 	a.form.docroot.SetValue("/var/www/vhosts/other")
 	saveForm(t, a)

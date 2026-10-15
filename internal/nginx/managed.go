@@ -71,6 +71,7 @@ type Info struct {
 	Redirects  int // separate www/bare redirect blocks (0 or 1 is fine)
 	Names      []string
 	Apex, WWW  string // the bare name, and www.<bare>
+	HasWWW     bool   // some server_name in the file starts with www.
 	Docroot    string // server-level root of the main block
 	CertName   string // letsencrypt live/<name> referenced by the main block
 	Acme       string // webroot for certbot (the ACME location's root, else the port-80 block's root)
@@ -381,6 +382,9 @@ func ParseSettings(content string) Info {
 		all = append(all, b.names...)
 	}
 	in.Apex, in.WWW = bare(all)
+	for _, n := range all {
+		in.HasWWW = in.HasWWW || strings.HasPrefix(n, "www.")
+	}
 
 	in.Canonical = "both"
 	if len(l.reds) == 1 {
@@ -469,6 +473,20 @@ func has(ss []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// WantWWW reports whether the site should also serve www.<domain>: only for a two-label domain (as add-site.sh does),
+// or when the file already serves www for this same domain (e.g. a .co.uk site set up by hand).
+func WantWWW(info Info, domain string) bool {
+	return strings.Count(domain, ".") == 1 || (info.HasWWW && domain == info.Apex)
+}
+
+// wantNames lists the names the site should answer to.
+func wantNames(info Info, domain string) []string {
+	if WantWWW(info, domain) {
+		return []string{domain, "www." + domain}
+	}
+	return []string{domain}
 }
 
 func validate(s Settings) error {
@@ -566,6 +584,10 @@ func Apply(content string, s Settings) (string, error) {
 	if s.Canonical != "" {
 		mode = s.Canonical
 	}
+	want := wantNames(info, newApex)
+	if len(want) == 1 && mode != "both" {
+		return "", fmt.Errorf("%s is a subdomain: it has no www name to redirect", newApex)
+	}
 	redirDirty := mode != info.Canonical || newApex != info.Apex
 	oldNames := []string{info.Apex, info.WWW}
 	canon := newApex
@@ -584,7 +606,7 @@ func Apply(content string, s Settings) (string, error) {
 	for _, k := range l.plain { // port-80 blocks always serve both names
 		b := l.all[k]
 		if has(b.names, info.Apex) || has(b.names, info.WWW) {
-			setNames(lines, b, oldNames, []string{newApex, newWWW})
+			setNames(lines, b, oldNames, want)
 		}
 		if redirDirty { // keep the port-80 redirect pointing at the canonical host
 			for i := b.start; i <= b.end; i++ {
@@ -600,7 +622,7 @@ func Apply(content string, s Settings) (string, error) {
 	}
 	switch mode { // the main block serves the canonical name (or both)
 	case "both":
-		setNames(lines, main, oldNames, []string{newApex, newWWW})
+		setNames(lines, main, oldNames, want)
 	default:
 		setNames(lines, main, oldNames, []string{canon})
 	}
@@ -774,7 +796,7 @@ func HTTPStage(content string, s Settings) (string, error) {
 	for _, k := range l.plain {
 		b := l.all[k]
 		if has(b.names, info.Apex) || has(b.names, info.WWW) {
-			setNames(lines, b, []string{info.Apex, info.WWW}, []string{newApex, "www." + newApex})
+			setNames(lines, b, []string{info.Apex, info.WWW}, wantNames(info, newApex))
 		}
 	}
 	return strings.Join(lines, "\n"), nil
@@ -789,7 +811,7 @@ type Plan struct {
 	CertName      string
 	NeedCert      bool
 	Expand        bool     // extend an existing lineage instead of creating one
-	Names         []string // certbot -d list: bare, www
+	Names         []string // certbot -d list: bare, and www when the site has one
 	Leftovers     []string // other lines still mentioning the old docroot (left unchanged)
 	Renamed       bool
 	Changed       bool
@@ -809,8 +831,7 @@ func BuildPlan(orig, file string, s Settings, lookup func(name string) []string,
 	if s.Domain != "" {
 		newApex = s.Domain
 	}
-	www := "www." + newApex
-	p.Names = []string{newApex, www}
+	p.Names = wantNames(info, newApex)
 	p.Renamed = newApex != info.Apex
 
 	cn := info.CertName
@@ -818,7 +839,10 @@ func BuildPlan(orig, file string, s Settings, lookup func(name string) []string,
 		cn = newApex
 	}
 	doms := lookup(cn)
-	p.NeedCert = !(has(doms, newApex) && has(doms, www))
+	p.NeedCert = false
+	for _, n := range p.Names {
+		p.NeedCert = p.NeedCert || !has(doms, n)
+	}
 	p.Expand = p.NeedCert && doms != nil
 	p.CertName = cn
 	s.CertName = cn
