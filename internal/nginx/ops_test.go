@@ -110,7 +110,7 @@ exit 0
 `), 0o755)
 	// nginx -t fails on the call numbers listed (1-based) in NGINX_FAIL_CALLS
 	os.WriteFile(filepath.Join(h.bin, "nginx"), []byte(`#!/bin/sh
-n=$(( $(grep -c '^nginx' `+h.dir+`/calls 2>/dev/null || echo 0) + 1 ))
+c=$(grep -c '^nginx' `+h.dir+`/calls 2>/dev/null); n=$(( ${c:-0} + 1 ))
 echo nginx "$@" >> `+h.dir+`/calls
 for f in $NGINX_FAIL_CALLS; do [ "$f" = "$n" ] && exit 1; done
 exit 0

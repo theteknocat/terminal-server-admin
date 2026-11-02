@@ -29,6 +29,11 @@ func SnippetTemplate(t string) string {
 location / {
     try_files $uri $uri/ =404;
 }
+
+# No dotfiles (.git, .env) except ACME
+location ~ /\.(?!well-known) {
+    deny all;
+}
 `
 	case "php":
 		return snippetNote + `
@@ -45,6 +50,11 @@ location ~ \.php$ {
     include fastcgi_params;
     fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
     fastcgi_pass unix:/run/php-fpm/www.sock;
+}
+
+# No dotfiles (.git, .env) except ACME
+location ~ /\.(?!well-known) {
+    deny all;
 }
 `
 	case "spa-api":
@@ -73,6 +83,11 @@ location / {
     add_header Cache-Control "no-cache";
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     try_files $uri $uri.html /index.html;
+}
+
+# No dotfiles (.git, .env) except ACME
+location ~ /\.(?!well-known) {
+    deny all;
 }
 `
 	case "laravel":

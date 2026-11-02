@@ -49,6 +49,10 @@ func helpLines(w int) []string {
 		}
 	}
 
+	h("Adding a site (n on Sites)")
+	p("Domain, docroot (default /var/www/vhosts/<domain>; a relative path is anchored there), site type, canonical host and upload size. The vhost is generated in the same layout the settings form edits: a port-80 ACME block, an optional separate www redirect block, and the HTTPS block with the type snippet. A two-label domain also gets www; a subdomain never does.")
+	p("Creating runs one staged job: make the webroot (only if missing), HTTP-only vhost, reload, certbot dry run, certbot issue, full vhost, nginx -t, reload. If anything fails the new vhost is removed. The domain must resolve to this server (you get a warning to continue past).")
+
 	h("What the settings form manages")
 	p("Press enter on a site. The form rewrites only:")
 	b("server_name: port 80 serves the domain plus www.<domain>, always; the HTTPS blocks follow the canonical-host choice")

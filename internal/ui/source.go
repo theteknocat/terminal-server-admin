@@ -143,7 +143,17 @@ func demoSource() Source {
 			}
 			return w
 		},
-		DirExists: func(p string) bool { return !strings.Contains(p, "missing") },
+		DirExists: func(p string) bool { // demo: only the known webroots exist, so a new site's directory "will be created"
+			if p == "/var/www/vhosts/other" {
+				return true
+			}
+			for _, r := range rows {
+				if r.Webroot == p {
+					return true
+				}
+			}
+			return false
+		},
 		FileExists: func(p string) bool { // demo: static + drupal snippets exist, the others get created on first use
 			if _, ok := files[p]; ok {
 				return true

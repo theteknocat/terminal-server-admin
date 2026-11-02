@@ -21,7 +21,7 @@ nginx + certbot + PHP-FPM. It is not a Webmin replacement.
   (`server_name`, server-level `root`, `ssl_certificate*` paths); a missing type snippet is created once from a
   template and never overwritten; hand-written routing shows as "Custom" and isn't switched and leaves the rest of a hand-written vhost
   alone; a header comment explains the fences. Damaged fences, custom lines inside a fence, or several HTTPS
-  blocks are flagged with the offending line instead of being rewritten.
+  blocks are flagged with the offending line instead of being rewritten. **`n` adds a new site** (the add-site.sh flow: webroot, HTTP-only vhost, certbot dry run + issue, then the full vhost with the chosen type and canonical host; a failure removes the new vhost).
   Every save shows a diff review first.
 - **Certificates**: parsed from `certbot certificates`; dry-run renew, renew, force renew (extra warning),
   and renewal timer.
@@ -108,5 +108,4 @@ See [`PLAN.md`](PLAN.md) for the roadmap and design decisions.
 
 ## Status
 
-Overview, sites (enable/disable/view/edit) and certificates are working. Next: per-site PHP settings, the
-add-site wizard, and logs. Real write paths are verified on the server by hand.
+Overview, sites (enable/disable/view/edit) and certificates are working. Next: per-site PHP settings and logs. The new-site wizard is built but not yet run on the real server. Real write paths are verified on the server by hand.

@@ -398,3 +398,11 @@ func TestSubdomainHasNoWWW(t *testing.T) {
 		t.Fatal("existing www must be kept")
 	}
 }
+
+func TestTemplatesDenyDotfiles(t *testing.T) {
+	for _, ty := range []string{"static", "php", "spa-api", "laravel"} {
+		if !strings.Contains(SnippetTemplate(ty), `location ~ /\.(?!well-known)`) {
+			t.Errorf("%s template must deny dotfiles except ACME (add-site.sh did)", ty)
+		}
+	}
+}

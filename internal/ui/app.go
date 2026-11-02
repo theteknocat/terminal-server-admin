@@ -116,6 +116,7 @@ type App struct {
 	editor       *editor
 	form         *form
 	selectDomain string
+	ns           *newSite // the new-site dialog
 	toast        string
 	toastTick    int
 	servicesRun  bool
@@ -226,6 +227,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		if a.modal == nil && a.pager == nil && m.String() != "ctrl+c" {
+			if a.ns != nil {
+				return a, a.newSiteKey(m)
+			}
 			if a.form != nil {
 				return a, a.formKey(m)
 			}
@@ -306,6 +310,8 @@ func (a *App) onKey(k string) tea.Cmd {
 			return a.openForm()
 		case "v":
 			a.viewConfig()
+		case "n":
+			return a.openNewSite()
 		}
 	case secCerts:
 		return a.certsKey(k)

@@ -147,7 +147,7 @@ grammar. Unknown constructs -> show raw, don't rewrite.
 
 Built, UNVERIFIED on the server: sites settings form (domain/www/docroot/canonical/upload/cert), staged save with
 certbot issue/extend, safe-write pipeline. Deferred: PHP ini values via PHP_VALUE (verify mechanism on a throwaway
-vhost first), new-site wizard (reuses BuildPlan/SaveScript), logs, custom-block include file (see discussion).
+vhost first), new-site wizard (built: `n` on Sites, nginx.BuildNewSite/NewSiteScript; not yet run on the real server), logs, custom-block include file (see discussion).
 
 Site types are snippets (static/drupal/laravel/php/spa-api in /etc/nginx/snippets). drupal.conf is the user's own and is never
 generated or overwritten. spa-api and laravel templates are UNVERIFIED on a real nginx 1.20.1; verify on a throwaway vhost first.
