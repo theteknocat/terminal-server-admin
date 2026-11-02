@@ -97,3 +97,26 @@ func TestNewSiteChecks(t *testing.T) {
 		t.Fatal("esc with input must ask first")
 	}
 }
+
+// Renaming a subdomain (a single name) used to panic in the review; it must work end to end.
+func TestRenameSubdomain(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "misc.peter-epp.dev")
+	a.form.domain.SetValue("renamed.peter-epp.dev")
+	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if a.modal != nil { // DNS/leftover warnings: continue
+		a.modalKey("enter")
+		a.modal.pick(0)
+	}
+	if a.pager == nil {
+		t.Fatalf("expected the review (msg %q, modal %+v)", a.form.msg, a.modal)
+	}
+	text := strings.Join(a.pager.lines, "\n")
+	if !strings.Contains(text, "renamed.peter-epp.dev") || strings.Contains(text, "www.renamed") {
+		t.Fatalf("review should name only the subdomain:\n%s", text)
+	}
+	drive(a, a.onKey("enter")) // Apply
+	if siteIdx(a, "renamed.peter-epp.dev") < 0 {
+		t.Fatal("renamed subdomain missing from the list")
+	}
+}

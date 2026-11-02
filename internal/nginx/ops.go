@@ -90,7 +90,11 @@ restore() {
 }
 `)
 	if p.NeedCert {
-		d := "-d " + sq(p.Names[0]) + " -d " + sq(p.Names[1])
+		d := ""
+		for _, n := range p.Names { // one name for a subdomain, two with www
+			d += "-d " + sq(n) + " "
+		}
+		d = strings.TrimSpace(d)
 		cb := "certbot certonly --non-interactive --webroot -w " + sq(p.Acme) + " --cert-name " + sq(p.CertName)
 		if p.Expand {
 			cb += " --expand"

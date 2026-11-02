@@ -134,3 +134,21 @@ func TestNewSiteScript(t *testing.T) {
 		t.Fatal("existing snippet/webroot must be left alone")
 	}
 }
+
+// A subdomain has a single name; the save script must pass exactly that to certbot (no www, no panic).
+func TestSaveScriptSubdomain(t *testing.T) {
+	h := newHarness(t)
+	h.withCertbot()
+	f := filepath.Join(h.vhosts, "old.example.com.conf")
+	os.WriteFile(f, []byte("ORIGINAL"), 0o644)
+	os.WriteFile(filepath.Join(h.dir, "final"), []byte("FINAL"), 0o644)
+	os.WriteFile(filepath.Join(h.dir, "stage"), []byte("STAGE"), 0o644)
+	p := Plan{File: f, NewFile: filepath.Join(h.vhosts, "new.example.com.conf"), Acme: "/srv/acme", CertName: "new.example.com",
+		NeedCert: true, Names: []string{"new.example.com"}, Renamed: true}
+	if out, err := h.runEnv(SaveScript(p, filepath.Join(h.dir, "final"), filepath.Join(h.dir, "stage"), "", h.backup)); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if c := h.calls(); !strings.Contains(c, "--cert-name new.example.com -d new.example.com --dry-run") || strings.Contains(c, "www.") {
+		t.Fatalf("certbot args wrong for a subdomain:\n%s", c)
+	}
+}

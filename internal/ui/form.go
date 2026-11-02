@@ -477,7 +477,7 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 		if p.Expand {
 			verb = "extend certificate " + p.CertName + " to cover"
 		}
-		steps = append(steps, fmt.Sprintf("Serve the new names over HTTP and reload nginx, then run certbot (dry run first) to %s %s and %s", verb, p.Names[0], p.Names[1]))
+		steps = append(steps, fmt.Sprintf("Serve the new names over HTTP and reload nginx, then run certbot (dry run first) to %s %s", verb, strings.Join(p.Names, " and ")))
 	}
 	if p.Snippet != "" {
 		steps = append(steps, "Create the snippet "+p.Snippet+" from a template (only because it doesn't exist yet)")
@@ -567,7 +567,7 @@ func (a *App) demoApplySave(p nginx.Plan, v nginx.Settings, old row) {
 	}
 	r := &a.rows[i]
 	apex := p.Names[0]
-	r.Domain, r.Names, r.File, r.CertName = apex, []string{apex, p.Names[1]}, p.NewFile, p.CertName
+	r.Domain, r.Names, r.File, r.CertName = apex, p.Names, p.NewFile, p.CertName
 	if v.Docroot != "" {
 		r.Webroot, r.rootOK = v.Docroot, true
 	}
