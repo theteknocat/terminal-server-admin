@@ -143,15 +143,20 @@ grammar. Unknown constructs -> show raw, don't rewrite.
 - Does anything intentionally rely on the 1 MB nginx body limit? (Unlikely, but check before raising.)
 - Wanted: color theme preference, and whether `btop` should be launchable from inside the app.
 
-## Status (2026-10-15)
+## Status (2026-11-02)
 
-Built, UNVERIFIED on the server: sites settings form (domain/www/docroot/canonical/upload/cert), staged save with
-certbot issue/extend, safe-write pipeline. Deferred: PHP ini values via PHP_VALUE (verify mechanism on a throwaway
-vhost first), new-site wizard (built: `n` on Sites, nginx.BuildNewSite/NewSiteScript; not yet run on the real server), logs, custom-block include file (see discussion).
+Verified on the real server (by the user): sites settings form (upload fence set/clear, enable/disable, forced and dry-run
+cert renewal), the new-site wizard (`n` on Sites; subdomain create with cert issue), and subdomain rename with cert issue.
+Manual vhost edit in the TUI (HSTS fix on peter-epp.dev) also worked.
+
+Still UNVERIFIED on the server: canonical redirect blocks on an apex domain, the wizard's failure/cleanup paths, and the
+spa-api and laravel templates on a real nginx 1.20.1 (try on a throwaway vhost first).
+Deferred: PHP ini values via PHP_VALUE (verify mechanism on a throwaway vhost first), logs, custom-block include file.
 
 Site types are snippets (static/drupal/laravel/php/spa-api in /etc/nginx/snippets). drupal.conf is the user's own and is never
-generated or overwritten. spa-api and laravel templates are UNVERIFIED on a real nginx 1.20.1; verify on a throwaway vhost first.
-Known bug found in peter-epp.dev: HSTS missing on / and /assets/ (location-level add_header replaces inherited ones); spa-api repeats it.
+generated or overwritten.
+nginx 1.20.1 has no `add_header_inherit`: a location with its own `add_header` drops the server-level ones, so HSTS must be
+repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by hand).
 
 ## Future refinements
 
