@@ -16,6 +16,7 @@ type pager struct {
 	lines   []string
 	diff    bool
 	help    bool
+	raw     bool // lines are already styled
 	top     int
 	buttons []string
 	sel     int
@@ -110,7 +111,9 @@ func (a *App) pagerView() string {
 	rows := a.pagerRows()
 	var lines []string
 	for _, l := range p.lines[min(p.top, len(p.lines)):min(len(p.lines), p.top+rows)] {
-		if p.diff {
+		if p.raw {
+			lines = append(lines, l)
+		} else if p.diff {
 			lines = append(lines, colorizeDiff(l))
 		} else if p.help {
 			lines = append(lines, colorizeHelp(l))

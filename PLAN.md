@@ -151,7 +151,8 @@ Manual vhost edit in the TUI (HSTS fix on peter-epp.dev) also worked.
 
 Still UNVERIFIED on the server: canonical redirect blocks on an apex domain, the wizard's failure/cleanup paths, and the
 spa-api and laravel templates on a real nginx 1.20.1 (try on a throwaway vhost first).
-Deferred: PHP ini values via PHP_VALUE (verify mechanism on a throwaway vhost first), logs, custom-block include file.
+Deferred: PHP ini values via PHP_VALUE (verify mechanism on a throwaway vhost first), custom-block include file.
+Logs screen (nginx access + error merged; filters, live follow, detail view) is built, UNVERIFIED on the server. php-fpm and certbot logs are not included yet (their files need root to read and weren't inspected).
 
 Site types are snippets (static/drupal/laravel/php/spa-api in /etc/nginx/snippets). drupal.conf is the user's own and is never
 generated or overwritten.

@@ -1,0 +1,652 @@
+package ui
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/cursor"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"tsa/internal/logs"
+	"tsa/internal/nginx"
+)
+
+// The Logs screen: nginx's access and error logs merged into one chronological list (newest at the bottom,
+// like tail), two lines per entry, with source/status/site/text filters, live following and a detail view.
+
+const (
+	logWant   = 5000  // entries loaded per log
+	logKeep   = 20000 // entries kept in memory while following
+	logPollEv = 8     // ticks (250ms) between live polls
+	nginxConf = "/etc/nginx/nginx.conf"
+)
+
+type lrow struct {
+	logs.Entry
+	id int
+}
+
+type logState struct {
+	all  []lrow
+	next int
+	view []int // indexes into all that pass the filters
+	cur  int   // position in view
+	top  int
+	vis  int // entries that fit on screen (set by the renderer)
+	// curID follows the selected entry across reloads and filter changes
+	curID int
+
+	ready, busy bool
+	err         error
+	live        bool
+	updated     time.Time
+
+	showAcc, showErr bool
+	cls              [4]bool // 2xx 3xx 4xx 5xx
+	site             string
+	search           string
+	searching        bool
+	in               textinput.Model
+}
+
+type logsMsg struct {
+	es     []logs.Entry
+	err    error
+	reload bool
+}
+
+func newLogState() *logState {
+	in := textinput.New()
+	in.Prompt, in.Placeholder, in.CharLimit, in.Width = "", "type to filter", 80, 28
+	in.Cursor.SetMode(cursor.CursorStatic)
+	in.TextStyle, in.PlaceholderStyle = fg(cText), fg(cMute)
+	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8}
+}
+
+// ensureLogs starts the first load when the Logs section comes on screen.
+func (a *App) ensureLogs() tea.Cmd {
+	if a.section != secLogs || a.src.Logs == nil || a.lg != nil {
+		return nil
+	}
+	a.lg = newLogState()
+	return a.loadLogs()
+}
+
+func (a *App) loadLogs() tea.Cmd {
+	lg := a.lg
+	if lg == nil || lg.busy {
+		return nil
+	}
+	lg.busy = true
+	feed := a.src.Logs
+	return func() tea.Msg {
+		es, err := feed.Load(logWant)
+		return logsMsg{es: es, err: err, reload: true}
+	}
+}
+
+func (a *App) pollLogs() tea.Cmd {
+	lg := a.lg
+	if lg == nil || lg.busy || !lg.ready {
+		return nil
+	}
+	lg.busy = true
+	feed := a.src.Logs
+	return func() tea.Msg {
+		es, err := feed.Poll()
+		return logsMsg{es: es, err: err}
+	}
+}
+
+func (a *App) onLogs(m logsMsg) {
+	lg := a.lg
+	if lg == nil {
+		return
+	}
+	lg.busy = false
+	if m.err != nil {
+		lg.err = m.err
+		lg.ready = true
+		return
+	}
+	lg.err, lg.ready, lg.updated = nil, true, time.Now()
+	atEnd := lg.cur >= len(lg.view)-1
+	var was *lrow
+	if m.reload {
+		if !atEnd {
+			r := lg.all[lg.view[lg.cur]]
+			was = &r
+		}
+		lg.all = nil
+	}
+	disordered := false
+	for _, e := range m.es {
+		if n := len(lg.all); n > 0 && e.Time.Before(lg.all[n-1].Time) {
+			disordered = true
+		}
+		lg.next++
+		lg.all = append(lg.all, lrow{e, lg.next})
+	}
+	if disordered {
+		sort.SliceStable(lg.all, func(i, j int) bool { return lg.all[i].Time.Before(lg.all[j].Time) })
+	}
+	if n := len(lg.all) - logKeep; n > 0 {
+		lg.all = lg.all[n:]
+	}
+	if was != nil { // a reload hands out new ids: re-find the entry the reader was on
+		lg.curID = 0
+		for _, r := range lg.all {
+			if r.Time.Equal(was.Time) && r.Raw == was.Raw {
+				lg.curID = r.id
+				break
+			}
+		}
+	}
+	lg.rebuild()
+	if atEnd && len(lg.view) > 0 { // following: stay on the newest entry
+		lg.cur = len(lg.view) - 1
+		lg.curID = lg.all[lg.view[lg.cur]].id
+	}
+}
+
+func (lg *logState) keep(r lrow, q string) bool {
+	if r.Src == "access" && !lg.showAcc || r.Src == "error" && !lg.showErr {
+		return false
+	}
+	if r.Src == "access" {
+		if c := r.Status/100 - 2; c >= 0 && c < 4 && !lg.cls[c] {
+			return false
+		}
+	}
+	if lg.site != "" && r.Site != lg.site {
+		return false
+	}
+	return q == "" || strings.Contains(strings.ToLower(r.Raw), q)
+}
+
+// rebuild recomputes the filtered view and keeps the cursor on the same entry (or its neighbour).
+func (lg *logState) rebuild() {
+	q := strings.ToLower(lg.search)
+	lg.view = lg.view[:0]
+	for i, r := range lg.all {
+		if lg.keep(r, q) {
+			lg.view = append(lg.view, i)
+		}
+	}
+	pos := -1
+	for p, i := range lg.view {
+		if lg.all[i].id == lg.curID {
+			pos = p
+			break
+		}
+	}
+	if pos < 0 { // the entry was filtered out: land on the next one that's still shown
+		pos = len(lg.view) - 1
+		for p, i := range lg.view {
+			if lg.all[i].id > lg.curID {
+				pos = p
+				break
+			}
+		}
+	}
+	lg.cur = max(0, pos)
+	if len(lg.view) > 0 {
+		lg.curID = lg.all[lg.view[lg.cur]].id
+	}
+}
+
+func (lg *logState) move(to int) {
+	if len(lg.view) == 0 {
+		return
+	}
+	lg.cur = min(max(0, to), len(lg.view)-1)
+	lg.curID = lg.all[lg.view[lg.cur]].id
+}
+
+func (lg *logState) sites() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range lg.all {
+		if r.Site != "" && !seen[r.Site] {
+			seen[r.Site] = true
+			out = append(out, r.Site)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (lg *logState) hasSites() bool {
+	for _, r := range lg.all {
+		if r.Site != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) logsKey(k string) tea.Cmd {
+	lg := a.lg
+	if lg == nil || !lg.ready {
+		if k == "r" {
+			return a.loadLogs()
+		}
+		return nil
+	}
+	vis := max(1, lg.vis)
+	switch k {
+	case "up", "k":
+		lg.move(lg.cur - 1)
+	case "down", "j":
+		lg.move(lg.cur + 1)
+	case "pgup":
+		lg.move(lg.cur - vis)
+	case "pgdown", " ":
+		lg.move(lg.cur + vis)
+	case "g", "home":
+		lg.move(0)
+	case "G", "end":
+		lg.move(len(lg.view) - 1)
+	case "enter":
+		if len(lg.view) > 0 {
+			a.openLogDetail(lg.all[lg.view[lg.cur]])
+		}
+	case "r":
+		return a.loadLogs()
+	case "L":
+		lg.live = !lg.live
+		if lg.live {
+			lg.move(len(lg.view) - 1)
+			return a.pollLogs()
+		}
+	case "a":
+		lg.showAcc = !lg.showAcc
+		lg.rebuild()
+	case "e":
+		lg.showErr = !lg.showErr
+		lg.rebuild()
+	case "2", "3", "4", "5":
+		lg.cls[int(k[0]-'2')] = !lg.cls[int(k[0]-'2')]
+		lg.rebuild()
+	case "s":
+		ss := lg.sites()
+		next := ""
+		if lg.site == "" && len(ss) > 0 {
+			next = ss[0]
+		}
+		for i, s := range ss {
+			if s == lg.site && i+1 < len(ss) {
+				next = ss[i+1]
+			}
+		}
+		lg.site = next
+		lg.rebuild()
+	case "/":
+		lg.searching = true
+		lg.in.SetValue(lg.search)
+		return lg.in.Focus()
+	case "c":
+		lg.showAcc, lg.showErr, lg.cls, lg.site, lg.search = true, true, [4]bool{true, true, true, true}, "", ""
+		lg.rebuild()
+	case "H":
+		return a.askLogHost()
+	}
+	return nil
+}
+
+// logsSearchKey handles typing in the search box: enter keeps the filter, esc clears it.
+func (a *App) logsSearchKey(m tea.KeyMsg) tea.Cmd {
+	lg := a.lg
+	switch m.String() {
+	case "enter":
+		lg.searching = false
+		lg.in.Blur()
+		return nil
+	case "esc":
+		lg.searching, lg.search = false, ""
+		lg.in.Blur()
+		lg.rebuild()
+		return nil
+	}
+	var cmd tea.Cmd
+	lg.in, cmd = lg.in.Update(m)
+	if v := lg.in.Value(); v != lg.search {
+		lg.search = v
+		lg.rebuild()
+	}
+	return cmd
+}
+
+// ---- rendering ----------------------------------------------------------------------------
+
+type logCols struct {
+	site, client, msg int // widths; 0 = column hidden
+	prefix            int // width of everything left of the message
+}
+
+func logLayout(w int) logCols {
+	const base = 2 + 14 + 1 + 3 + 1 + 6 + 1 // marker, time, src, status
+	c := logCols{site: min(26, max(14, w/5)), client: 15}
+	c.msg = w - base - c.site - 1 - c.client - 1
+	if c.msg < 34 {
+		c.client = 0
+		c.msg = w - base - c.site - 1
+	}
+	if c.msg < 30 {
+		c.site = 0
+		c.msg = w - base
+	}
+	c.prefix = w - c.msg
+	return c
+}
+
+// twoLines wraps s into at most two lines of w columns; anything beyond that is cut with an ellipsis.
+func twoLines(s string, w int) (string, string) {
+	s = strings.Join(strings.Fields(s), " ")
+	cut := func(r []rune) (string, []rune) {
+		if len(r) <= w {
+			return string(r), nil
+		}
+		at := w
+		for i := w; i > w/2; i-- { // prefer to break on a space
+			if r[i] == ' ' {
+				at = i
+				break
+			}
+		}
+		return string(r[:at]), []rune(strings.TrimLeft(string(r[at:]), " "))
+	}
+	l1, rest := cut([]rune(s))
+	if rest == nil {
+		return l1, ""
+	}
+	return l1, trunc(string(rest), w)
+}
+
+func logStatusCell(e lrow) string {
+	if e.Src == "error" {
+		c := cMute
+		switch e.Level {
+		case "emerg", "alert", "crit", "error":
+			c = cRed
+		case "warn":
+			c = cAmber
+		}
+		return fg(c).Render(pad(e.Level, 6))
+	}
+	c := cGreen
+	switch {
+	case e.Status >= 500:
+		c = cRed
+	case e.Status >= 400:
+		c = cAmber
+	case e.Status >= 300:
+		c = cCyan
+	}
+	return fg(c).Render(pad(fmt.Sprintf("%d", e.Status), 6))
+}
+
+// logLines is the entry's two display lines at width w: errors wrap their message; access entries show the
+// request, then (if it left room) the referer and user agent.
+func logLines(e lrow, w int) (string, string) {
+	if e.Src == "error" {
+		t := e.Msg
+		if e.Request != "" {
+			t += "  ·  " + e.Request
+		}
+		return twoLines(t, w)
+	}
+	req := e.Path
+	if e.Method != "" {
+		req = e.Method + " " + e.Path
+	}
+	if l1, l2 := twoLines(req, w); l2 != "" {
+		return l1, l2
+	}
+	var extra []string
+	if e.Referer != "" {
+		extra = append(extra, "from "+e.Referer)
+	}
+	if e.Agent != "" {
+		extra = append(extra, e.Agent)
+	}
+	return trunc(req, w), trunc(strings.Join(extra, "  ·  "), w)
+}
+
+func chip(key, name string, on bool) string {
+	dot := fg(cDim).Render("○")
+	if on {
+		dot = fg(cGreen).Render("●")
+	}
+	return fg(cAccent).Bold(true).Render(key) + " " + fg(cText).Render(name) + " " + dot
+}
+
+func (a *App) logsLines(w, h int) []string {
+	lg := a.lg
+	switch {
+	case a.src.Logs == nil:
+		return []string{"", fg(cMute).Render("  No log source available.")}
+	case lg == nil || !lg.ready:
+		return []string{"", fg(cMute).Render("  loading…")}
+	case lg.err != nil:
+		return []string{"", fg(cRed).Render("  " + lg.err.Error()), "", fg(cMute).Render("  r to retry")}
+	}
+	live := chip("L", "live", lg.live)
+	l := []string{
+		chip("a", "access", lg.showAcc) + "  " + chip("e", "error", lg.showErr) + "    " +
+			chip("2", "2xx", lg.cls[0]) + " " + chip("3", "3xx", lg.cls[1]) + " " + chip("4", "4xx", lg.cls[2]) + " " + chip("5", "5xx", lg.cls[3]) + "    " + live,
+	}
+	site := "all"
+	if lg.site != "" {
+		site = lg.site
+	}
+	search := fg(cMute).Render("none")
+	switch {
+	case lg.searching:
+		search = lg.in.View()
+	case lg.search != "":
+		search = fg(cAmber).Render(lg.search)
+	}
+	l = append(l, fg(cAccent).Bold(true).Render("s")+" "+fg(cText).Render("site: ")+fg(cAmber).Render(site)+"    "+
+		fg(cAccent).Bold(true).Render("/")+" "+fg(cText).Render("search: ")+search+"    "+
+		fg(cMute).Render(fmt.Sprintf("%s of %s", count(len(lg.view)), count(len(lg.all)))))
+
+	c := logLayout(w)
+	head := fmt.Sprintf("  %-14s %-3s %-6s ", "TIME", "SRC", "STATUS")
+	if c.site > 0 {
+		head += pad("SITE", c.site) + " "
+	}
+	if c.client > 0 {
+		head += pad("CLIENT", c.client) + " "
+	}
+	l = append(l, fg(cMute).Bold(true).Render(head+"MESSAGE"))
+
+	rows := max(1, (h-4)/2) // filter bar x2, header, status line
+	lg.vis = rows
+	if lg.cur < lg.top {
+		lg.top = lg.cur
+	}
+	if lg.cur >= lg.top+rows {
+		lg.top = lg.cur - rows + 1
+	}
+	lg.top = max(0, min(lg.top, len(lg.view)-rows))
+	if len(lg.view) == 0 {
+		l = append(l, "", fg(cMute).Render("  No entries match these filters (c clears them)."))
+	}
+	for p := lg.top; p < len(lg.view) && p < lg.top+rows; p++ {
+		r := lg.all[lg.view[p]]
+		src := fg(cAccent).Render("acc")
+		if r.Src == "error" {
+			src = fg(cPurple).Render("err")
+		}
+		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("01-02 15:04:05"), 14)) + " " + src + " " + logStatusCell(r) + " "
+		if c.site > 0 {
+			pre += fg(cText).Render(pad(trunc(orDash(r.Site), c.site), c.site)) + " "
+		}
+		if c.client > 0 {
+			pre += fg(cMute).Render(pad(trunc(orDash(r.Client), c.client), c.client)) + " "
+		}
+		m1, m2 := logLines(r, c.msg)
+		line1 := pre + fg(cText).Render(m1)
+		line2 := a.mark(p, lg.cur) + strings.Repeat(" ", c.prefix-2) + fg(cFaint).Render(m2)
+		l = append(l, a.selRow(line1, p, lg.cur, w), a.selRow(line2, p, lg.cur, w))
+	}
+	for len(l) < h-1 {
+		l = append(l, "")
+	}
+	foot := fg(cMute).Render("updated " + lg.updated.Format("15:04:05"))
+	if lg.live {
+		foot = fg(cGreen).Render(a.spinner()+" following") + fg(cMute).Render("  "+lg.updated.Format("15:04:05"))
+	}
+	if !lg.hasSites() && len(lg.all) > 0 {
+		foot += fg(cAmber).Render("   access lines have no site yet: H adds $host to nginx's log_format")
+	}
+	return append(l[:h-1], foot)
+}
+
+func count(n int) string {
+	s := fmt.Sprintf("%d", n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// ---- detail view ---------------------------------------------------------------------------
+
+func wrapRunes(s string, w int) []string {
+	var out []string
+	r := []rune(s)
+	for len(r) > w && w > 0 {
+		at := w
+		for i := w; i > w/2; i-- {
+			if r[i] == ' ' {
+				at = i
+				break
+			}
+		}
+		out = append(out, string(r[:at]))
+		r = []rune(strings.TrimLeft(string(r[at:]), " "))
+	}
+	return append(out, string(r))
+}
+
+func (a *App) openLogDetail(e lrow) {
+	const kw = 14
+	vw := max(20, a.w-12-kw)
+	var l []string
+	add := func(k, v string) {
+		if v == "" {
+			return
+		}
+		first := true
+		for _, para := range strings.Split(v, "\n") { // PHP exceptions arrive as several lines
+			for _, part := range wrapRunes(para, vw) {
+				if first {
+					l = append(l, kv(k, fg(cText).Render(part), kw))
+					first = false
+				} else {
+					l = append(l, strings.Repeat(" ", kw)+fg(cText).Render(part))
+				}
+			}
+		}
+	}
+	add("Time", e.Time.Format("2006-01-02 15:04:05 -0700 (Mon)"))
+	if e.Src == "access" {
+		add("Log", "access")
+		add("Site", e.Site)
+		add("Client", e.Client)
+		add("Forwarded for", e.Forwarded)
+		add("Method", e.Method)
+		add("Path", e.Path)
+		add("Protocol", e.Proto)
+		st := fmt.Sprintf("%d", e.Status)
+		if t := http.StatusText(e.Status); t != "" {
+			st += " " + t
+		}
+		l = append(l, kv("Status", statusColor(e.Status).Render(st), kw))
+		add("Bytes sent", count(int(e.Bytes)))
+		add("Referer", e.Referer)
+		add("User agent", e.Agent)
+	} else {
+		add("Log", "error")
+		add("Level", e.Level)
+		add("Site", e.Site)
+		add("Client", e.Client)
+		add("Request", e.Request)
+		add("Host", e.Host)
+		add("Upstream", e.Upstream)
+		add("Referer", e.Referer)
+		add("Message", e.Msg)
+	}
+	l = append(l, "", fg(cMute).Render("Raw line"))
+	for _, para := range strings.Split(e.Raw, "\n") {
+		for _, p := range wrapRunes(para, a.w-12) {
+			l = append(l, fg(cFaint).Render(p))
+		}
+	}
+	a.pager = &pager{title: "Log entry · " + e.Src, lines: l, raw: true}
+}
+
+func statusColor(s int) lipgloss.Style {
+	switch {
+	case s >= 500:
+		return fg(cRed)
+	case s >= 400:
+		return fg(cAmber)
+	case s >= 300:
+		return fg(cCyan)
+	}
+	return fg(cGreen)
+}
+
+// ---- adding $host to the access log format ----------------------------------------------------------
+
+// askLogHost shows nginx.conf's log_format change as a diff; Apply writes it through the usual safe pipeline.
+func (a *App) askLogHost() tea.Cmd {
+	if !a.canWrite() {
+		a.note("Writes are disabled in --dry-run / fixture mode")
+		return nil
+	}
+	conf, err := a.src.ReadConfig(nginxConf)
+	if err != nil {
+		a.note("Cannot read " + nginxConf + ": " + err.Error())
+		return nil
+	}
+	if nginx.LogFormatHasHost(conf) {
+		a.note("The log format already records the host")
+		return nil
+	}
+	next, ok := nginx.AddHostToLogFormat(conf)
+	if !ok {
+		a.note("No `log_format main` found in nginx.conf: edit it by hand")
+		return nil
+	}
+	f, err := os.CreateTemp("", "tsa-*.conf")
+	if err != nil {
+		a.note(err.Error())
+		return nil
+	}
+	f.WriteString(next)
+	f.Close()
+	tmp := f.Name()
+	cleanup := func() { os.Remove(tmp) }
+	a.pager = &pager{title: "Review changes · nginx.conf (log_format)", lines: unifiedDiff(conf, next, "nginx.conf"), diff: true,
+		buttons: []string{"Apply", "Discard"}, cancel: cleanup,
+		pick: func(i int) tea.Cmd {
+			if i != 0 {
+				cleanup()
+				return nil
+			}
+			return a.run(jobSpec{title: "Update log format", target: "conf:nginx.conf", okMsg: "Updated", cleanup: cleanup,
+				script: nginx.ApplyScript(nginxConf, tmp, nginx.BackupDir),
+				show:   "write " + nginxConf + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")"})
+		}}
+	return nil
+}

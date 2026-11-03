@@ -30,13 +30,15 @@ const (
 	secOverview = iota
 	secSites
 	secCerts
+	secPHP
+	secLogs
 )
 
 var sections = []struct {
 	name, icon string
 	ready      bool
 }{
-	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "⚙", false}, {"Logs", "≣", false},
+	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "⚙", false}, {"Logs", "≣", true},
 }
 
 type statKind int
@@ -120,6 +122,7 @@ type App struct {
 	modal        *modal
 	pager        *pager
 	editor       *editor
+	lg           *logState
 	form         *form
 	selectDomain string
 	ns           *newSite // the new-site dialog
@@ -215,6 +218,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.tick%40 == 0 {
 			cmds = append(cmds, a.loadServices())
 		}
+		if a.lg != nil && a.lg.live && a.section == secLogs && a.tick%logPollEv == 0 {
+			cmds = append(cmds, a.pollLogs())
+		}
 		return a, tea.Batch(cmds...)
 	case vhostsMsg:
 		a.rows, a.rowsErr, a.rowsReady = m.rows, m.err, true
@@ -228,6 +234,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.certCur = min(a.certCur, max(0, len(a.certs)-1))
 	case servicesMsg:
 		a.services = m
+	case logsMsg:
+		a.onLogs(m)
 	case jobMsg:
 		return a, a.onJob(m.ev)
 	case editDone:
@@ -247,8 +255,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.editor != nil {
 				return a, a.editorKey(m)
 			}
+			if a.lg != nil && a.lg.searching && a.section == secLogs && a.focus == focusContent && !a.showLog {
+				return a, a.logsSearchKey(m)
+			}
 		}
-		return a, a.onKey(m.String())
+		return a, tea.Batch(a.onKey(m.String()), a.ensureLogs())
 	}
 	return a, nil
 }
@@ -326,6 +337,8 @@ func (a *App) onKey(k string) tea.Cmd {
 		}
 	case secCerts:
 		return a.certsKey(k)
+	case secLogs:
+		return a.logsKey(k)
 	}
 	return nil
 }

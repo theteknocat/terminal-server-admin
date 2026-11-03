@@ -108,4 +108,4 @@ See [`PLAN.md`](PLAN.md) for the roadmap and design decisions.
 
 ## Status
 
-Overview, sites (enable/disable/view/edit) and certificates are working. Next: per-site PHP settings and logs. The new-site wizard is built but not yet run on the real server. Real write paths are verified on the server by hand.
+Overview, sites (enable/disable/view/edit) and certificates are working. The logs screen (merged access and error logs with filters, live follow and entry details) is built and awaiting a first run on the real server. Next: per-site PHP settings. The new-site wizard is built but not yet run on the real server. Real write paths are verified on the server by hand.

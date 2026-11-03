@@ -1,0 +1,1 @@
+2026/11/02 22:29:42 [error] 1553217#1553217: *30486 directory index of "/var/www/vhosts/example/" is forbidden, client: 198.51.100.9, server: example.dev, request: "GET / HTTP/2.0", host: "example.dev"

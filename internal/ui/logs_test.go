@@ -1,0 +1,272 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"tsa/internal/logs"
+)
+
+type fakeFeed struct {
+	load, poll []logs.Entry
+}
+
+func (f *fakeFeed) Load(int) ([]logs.Entry, error) { return f.load, nil }
+func (f *fakeFeed) Poll() ([]logs.Entry, error)    { p := f.poll; f.poll = nil; return p, nil }
+
+func acc(t time.Time, site, path string, status int) logs.Entry {
+	return logs.Entry{Time: t, Src: "access", Site: site, Client: "198.51.100.7", Method: "GET", Path: path, Proto: "HTTP/2.0", Status: status,
+		Agent: "curl/8", Raw: `198.51.100.7 - - "GET ` + path + `"`}
+}
+
+func openLogs(t *testing.T, feed logs.Feed) *App {
+	t.Helper()
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	if feed != nil {
+		a.src.Logs = feed
+	}
+	a.section, a.focus = secLogs, focusContent
+	cmd := a.ensureLogs()
+	if cmd == nil {
+		t.Fatal("entering Logs should start a load")
+	}
+	a.Update(cmd())
+	if a.lg == nil || !a.lg.ready {
+		t.Fatalf("logs not loaded: %+v", a.lg)
+	}
+	return a
+}
+
+func TestLogsScreenLayout(t *testing.T) {
+	a := openLogs(t, nil)
+	if len(a.lg.view) < 50 {
+		t.Fatalf("demo should provide plenty of entries, got %d", len(a.lg.view))
+	}
+	for _, sz := range [][2]int{{72, 20}, {100, 30}, {140, 40}, {200, 55}} {
+		a.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+		checkFrame(t, a, "logs")
+	}
+	v := ansi.Strip(a.View())
+	for _, want := range []string{"access", "error", "live", "search"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("filter bar should mention %q", want)
+		}
+	}
+}
+
+func TestLogsFilters(t *testing.T) {
+	a := openLogs(t, nil)
+	lg := a.lg
+	total := len(lg.view)
+	a.onKey("e") // errors off
+	for _, i := range lg.view {
+		if lg.all[i].Src != "access" {
+			t.Fatal("error rows should be hidden")
+		}
+	}
+	a.onKey("e")
+	a.onKey("a") // access off -> only errors
+	for _, i := range lg.view {
+		if lg.all[i].Src != "error" {
+			t.Fatal("access rows should be hidden")
+		}
+	}
+	a.onKey("c")
+	if len(lg.view) != total {
+		t.Fatalf("c should clear every filter: %d != %d", len(lg.view), total)
+	}
+	a.onKey("5")
+	for _, i := range lg.view {
+		if r := lg.all[i]; r.Src == "access" && r.Status >= 500 {
+			t.Fatal("5xx should be hidden")
+		}
+	}
+	a.onKey("c")
+	a.onKey("s") // first site
+	if lg.site == "" {
+		t.Fatal("s should pick a site")
+	}
+	for _, i := range lg.view {
+		if lg.all[i].Site != lg.site {
+			t.Fatal("only the chosen site's rows should show")
+		}
+	}
+	for range lg.sites() { // cycles back to all
+		a.onKey("s")
+	}
+	if lg.site != "" {
+		t.Errorf("site filter should wrap around to all, got %q", lg.site)
+	}
+	a.onKey("c")
+	a.onKey("/") // search box: typing goes to the input, not the shortcuts
+	for _, r := range "wp-login" {
+		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	if !lg.searching || len(lg.view) == 0 || len(lg.view) >= total {
+		t.Fatalf("search should narrow the list: searching=%v %d of %d", lg.searching, len(lg.view), total)
+	}
+	for _, i := range lg.view {
+		if !strings.Contains(lg.all[i].Raw, "wp-login") {
+			t.Fatal("every shown row should match the search")
+		}
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if lg.searching || lg.search != "wp-login" {
+		t.Error("enter keeps the filter and leaves the box")
+	}
+	a.onKey("/")
+	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if lg.search != "" || len(lg.view) != total {
+		t.Error("esc clears the search")
+	}
+}
+
+func TestLogsCursorSticksToEntry(t *testing.T) {
+	a := openLogs(t, nil)
+	lg := a.lg
+	for p := len(lg.view) - 1; p > 0; p-- { // an entry the 4xx filter won't hide
+		if r := lg.all[lg.view[p]]; r.Src == "access" && r.Status/100 == 2 {
+			lg.move(p - 3)
+			break
+		}
+	}
+	for lg.all[lg.view[lg.cur]].Status/100 != 2 {
+		lg.move(lg.cur - 1)
+	}
+	id := lg.curID
+	a.onKey("4") // hide 4xx, then show again: the selected entry must survive both rebuilds
+	a.onKey("4")
+	if lg.all[lg.view[lg.cur]].id != id {
+		t.Error("cursor should stay on the same entry across filter changes")
+	}
+}
+
+func TestLogsLiveFollowsOnlyAtEnd(t *testing.T) {
+	now := time.Now()
+	f := &fakeFeed{load: []logs.Entry{acc(now.Add(-3*time.Second), "a.dev", "/1", 200), acc(now.Add(-2*time.Second), "a.dev", "/2", 200), acc(now.Add(-time.Second), "a.dev", "/3", 200)}}
+	a := openLogs(t, f)
+	lg := a.lg
+	if lg.cur != 2 {
+		t.Fatalf("starts on the newest entry, cursor %d", lg.cur)
+	}
+	cmd := a.onKey("L")
+	if !lg.live || cmd == nil {
+		t.Fatal("L turns live on and polls straight away")
+	}
+	a.Update(cmd()) // nothing new yet
+	f.poll = []logs.Entry{acc(now, "a.dev", "/4", 404)}
+	a.Update(a.pollLogs()())
+	if len(lg.view) != 4 || lg.cur != 3 {
+		t.Fatalf("at the end, live should follow: %d rows, cursor %d", len(lg.view), lg.cur)
+	}
+	a.onKey("up")
+	a.onKey("up")
+	was := lg.curID
+	f.poll = []logs.Entry{acc(now.Add(time.Second), "a.dev", "/5", 200)}
+	a.Update(a.pollLogs()())
+	if lg.curID != was || len(lg.view) != 5 {
+		t.Fatal("a reader who scrolled up must not be yanked to the end")
+	}
+	// an older entry arriving late (the other log was read later) slots in by time
+	f.poll = []logs.Entry{acc(now.Add(-2500*time.Millisecond), "a.dev", "/late", 200)}
+	a.Update(a.pollLogs()())
+	if lg.curID != was || lg.all[lg.view[1]].Path != "/late" && lg.all[lg.view[2]].Path != "/late" {
+		t.Error("late entry should be sorted into place without moving the cursor's entry")
+	}
+}
+
+func TestLogsDetail(t *testing.T) {
+	a := openLogs(t, nil)
+	a.onKey("enter")
+	if a.pager == nil || !a.pager.raw {
+		t.Fatal("enter should open the detail view")
+	}
+	body := ansi.Strip(strings.Join(a.pager.lines, "\n"))
+	for _, want := range []string{"Time", "Client", "Raw line"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("detail should have a %q label:\n%s", want, body)
+		}
+	}
+	checkFrame(t, a, "log detail")
+	a.onKey("esc")
+	if a.pager != nil {
+		t.Error("esc closes the detail view")
+	}
+	// error entries carry their own fields
+	for p, i := range a.lg.view {
+		if a.lg.all[i].Src == "error" {
+			a.lg.move(p)
+			break
+		}
+	}
+	a.onKey("enter")
+	if body = ansi.Strip(strings.Join(a.pager.lines, "\n")); !strings.Contains(body, "Level") || !strings.Contains(body, "Message") {
+		t.Errorf("error detail needs Level and Message:\n%s", body)
+	}
+}
+
+func TestTwoLines(t *testing.T) {
+	a, b := twoLines("GET /short HTTP/2.0", 40)
+	if a != "GET /short HTTP/2.0" || b != "" {
+		t.Errorf("fits on one line: %q %q", a, b)
+	}
+	long := strings.Repeat("word ", 40)
+	a, b = twoLines(long, 30)
+	if len([]rune(a)) > 30 || len([]rune(b)) > 30 || !strings.HasSuffix(b, "…") {
+		t.Errorf("two lines, the second truncated: %q / %q", a, b)
+	}
+	a, b = twoLines(strings.Repeat("x", 100), 30) // no spaces to break on
+	if len([]rune(a)) != 30 || len([]rune(b)) > 30 {
+		t.Errorf("hard cut: %d %d", len([]rune(a)), len([]rune(b)))
+	}
+}
+
+func TestLogsHostBanner(t *testing.T) {
+	now := time.Now()
+	a := openLogs(t, &fakeFeed{load: []logs.Entry{acc(now, "", "/", 200)}})
+	if !strings.Contains(ansi.Strip(a.View()), "no site yet") {
+		t.Error("access lines without a site should offer the log_format fix")
+	}
+	a.onKey("H")
+	if a.pager == nil || !a.pager.diff || !strings.Contains(strings.Join(a.pager.lines, "\n"), `+                      '"$http_user_agent" "$http_x_forwarded_for" "$host"';`) {
+		t.Fatalf("H should show the log_format diff: %+v", a.pager)
+	}
+	a.onKey("esc") // discard
+	if a.job != nil {
+		t.Error("discarding must not run anything")
+	}
+}
+
+func TestLogsReloadKeepsPlace(t *testing.T) {
+	now := time.Now()
+	es := []logs.Entry{acc(now.Add(-4*time.Second), "a.dev", "/1", 200), acc(now.Add(-3*time.Second), "a.dev", "/2", 200), acc(now.Add(-2*time.Second), "a.dev", "/3", 200), acc(now.Add(-time.Second), "a.dev", "/4", 200)}
+	a := openLogs(t, &fakeFeed{load: es})
+	a.onKey("up")
+	a.onKey("up") // on /2
+	a.Update(a.onKey("r")())
+	if got := a.lg.all[a.lg.view[a.lg.cur]].Path; got != "/2" {
+		t.Errorf("reload should keep the selected entry, on %q", got)
+	}
+}
+
+func TestLogsDetailMultiLine(t *testing.T) {
+	e := logs.Entry{Time: time.Now(), Src: "error", Level: "error", Site: "a.dev", Client: "1.2.3.4",
+		Msg: "FastCGI sent in stderr: \"PHP message: boom\nType: X\nCode: 404", Raw: "2026/11/02 22:00:00 [error] x\nType: X\nCode: 404"}
+	a := openLogs(t, &fakeFeed{load: []logs.Entry{e}})
+	a.onKey("enter")
+	body := ansi.Strip(strings.Join(a.pager.lines, "\n"))
+	if !strings.Contains(body, "Type: X") || !strings.Contains(body, "Code: 404") {
+		t.Errorf("every line of a multi-line message should show:\n%s", body)
+	}
+	for _, l := range a.pager.lines {
+		if strings.Contains(l, "\n") {
+			t.Fatal("pager lines must be single lines")
+		}
+	}
+	checkFrame(t, a, "multi-line detail")
+}

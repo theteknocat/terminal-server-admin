@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tsa/internal/certs"
+	"tsa/internal/logs"
 	"tsa/internal/nginx"
 	"tsa/internal/sys"
 )
@@ -34,6 +35,7 @@ type Source struct {
 	DirExists   func(path string) bool
 	FileExists  func(path string) bool
 	WriteConfig func(oldFile, newFile, content string) // demo only: real writes happen in the job script
+	Logs        logs.Feed
 	Runner      sys.Runner
 }
 
@@ -47,6 +49,7 @@ func newSource(o Opts) Source {
 		FileExists: func(p string) bool { _, err := os.Stat(filepath.Join(o.Root, p)); return err == nil },
 		ReadConfig: func(f string) (string, error) { b, err := os.ReadFile(f); return string(b), err },
 		Runner:     sys.Exec{},
+		Logs:       &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx")},
 		Metrics:    func(int) sys.Metrics { return sys.ReadMetrics() },
 		Vhosts: func() ([]row, error) {
 			vs, err := nginx.List(o.Root)
@@ -171,9 +174,13 @@ func demoSource() Source {
 					return files[f], nil
 				}
 			}
+			if f == nginxConf {
+				return demoNginxConf, nil
+			}
 			return "", os.ErrNotExist
 		},
 		Runner:  sys.DemoRunner{},
+		Logs:    logs.NewDemo(),
 		Metrics: sys.DemoMetrics,
 		Vhosts:  func() ([]row, error) { time.Sleep(300 * time.Millisecond); return rows, nil },
 		Certs:   func() ([]certs.Cert, error) { return append([]certs.Cert(nil), cs...), nil },
@@ -226,3 +233,12 @@ func demoConfig(r row) string {
 	b.WriteString("\n    location / {\n        try_files $uri $uri/ =404;\n    }\n}\n")
 	return b.String()
 }
+
+const demoNginxConf = `http {
+    log_format  main  '$remote_addr - $remote_user [$time_local] "$request" '
+                      '$status $body_bytes_sent "$http_referer" '
+                      '"$http_user_agent" "$http_x_forwarded_for"';
+
+    access_log  /var/log/nginx/access.log  main;
+}
+`

@@ -1,0 +1,2 @@
+203.0.113.5 - - [02/Nov/2026:22:29:43 -0600] "GET / HTTP/2.0" 403 555 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36" "-"
+198.51.100.9 - - [02/Nov/2026:22:29:43 -0600] "GET /favicon.ico HTTP/1.1" 404 555 "-" "Mozilla/5.0 (Linux; Android 16) Mobile Safari/537.36" "-"
