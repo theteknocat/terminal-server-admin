@@ -289,3 +289,11 @@ func TestLogsDetailMultiLine(t *testing.T) {
 	}
 	checkFrame(t, a, "multi-line detail")
 }
+
+func TestIsIdle(t *testing.T) {
+	for s, want := range map[string]bool{"0.0.0.0": true, "0.0.0.0:443": true, "[::]:443": true, "peter-epp.dev": false, "": false} {
+		if isIdle(s) != want {
+			t.Errorf("isIdle(%q) != %v", s, want)
+		}
+	}
+}

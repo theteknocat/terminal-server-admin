@@ -178,7 +178,7 @@ func (lg *logState) ensureSite() {
 	}
 	lg.site = siteNone
 	for _, s := range ss {
-		if s != siteIdle {
+		if !isIdle(s) {
 			lg.site = s
 			return
 		}
@@ -186,6 +186,12 @@ func (lg *logState) ensureSite() {
 	if len(ss) > 0 {
 		lg.site = ss[0]
 	}
+}
+
+// isIdle reports a listen address ("0.0.0.0:443", "[::]:443") that nginx logs as the server when a
+// connection fails before any vhost matched (TLS handshake errors); it isn't a real site.
+func isIdle(s string) bool {
+	return strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]")
 }
 
 func (lg *logState) hasNoSite() bool {
@@ -691,12 +697,14 @@ func (a *App) openSitePicker() {
 	}
 	var names, items []string
 	for _, s := range lg.sites() { // alphabetical, the catch-all after the real sites
-		if s != siteIdle {
+		if !isIdle(s) {
 			names = append(names, s)
 		}
 	}
-	if n[siteIdle] > 0 {
-		names = append(names, siteIdle)
+	for _, s := range lg.sites() {
+		if isIdle(s) {
+			names = append(names, s)
+		}
 	}
 	if n[siteNone] > 0 {
 		names = append(names, siteNone)
