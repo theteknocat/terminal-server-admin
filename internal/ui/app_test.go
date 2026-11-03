@@ -497,15 +497,16 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 	if v := a.View(); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "ctrl+s review") {
 		t.Error("error should be shown in the editor")
 	}
-	dots := func() int { return strings.Count(ansi.Strip(a.View()), "●") } // other screen furniture has dots too, so compare counts
-	flagged := dots()
-	a.onKey("down") // cursor off the line: the row must still be flagged
-	if dots() != flagged {
+	if a.editor.errRow != 6 || strings.Contains(a.View(), errMark) {
+		t.Errorf("row 6 should be flagged and the tag stripped (errRow %d)", a.editor.errRow)
+	}
+	a.onKey("down") // the flag stays on its row when the cursor moves off
+	if a.editor.errRow != 6 || a.editor.errLine != 7 {
 		t.Error("flag must not follow the cursor")
 	}
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
-	if dots() != flagged-1 {
-		t.Errorf("margin dot should clear once edited (%d -> %d)", flagged, dots())
+	if a.editor.errRow != -1 {
+		t.Error("flag should clear once edited")
 	}
 	if a.editor.errMsg != "" {
 		t.Error("editing should clear the error flag")

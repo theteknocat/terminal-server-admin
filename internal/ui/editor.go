@@ -148,7 +148,7 @@ func (a *App) startEditor() tea.Cmd {
 }
 
 func (e *editor) resize(a *App) {
-	e.ta.SetWidth(max(20, a.w-8-4-gutter))
+	e.ta.SetWidth(max(20, a.w-8-4))
 	e.h = a.logRows()
 	e.paint()
 }
@@ -201,16 +201,12 @@ func (a *App) editorView() string {
 	e.paint() // the cursor may have moved onto or off the flagged line
 	lines := strings.Split(e.ta.View(), "\n")
 	for i, l := range lines {
-		switch {
-		case strings.Contains(l, errMark):
+		if strings.Contains(l, errMark) { // the flagged row: red text on red, wherever the cursor is
 			l = strings.ReplaceAll(l, errMark, "")
-			if e.ta.Line() == e.errLine-1 { // cursor line is already red
-				lines[i] = l + lipgloss.NewStyle().Background(cErrBg).Foreground(cRed).Render(" ●")
-			} else {
-				lines[i] = lipgloss.NewStyle().Background(cErrBg).Foreground(cRed).Render(ansi.Strip(l) + " ●")
+			if e.ta.Line() != e.errLine-1 { // (the cursor line is already red)
+				l = lipgloss.NewStyle().Background(cErrBg).Foreground(cRed).Render(ansi.Strip(l))
 			}
-		default:
-			lines[i] = l + strings.Repeat(" ", gutter)
+			lines[i] = l
 		}
 	}
 	title := "Edit · " + nginx.Base(e.row.File)
