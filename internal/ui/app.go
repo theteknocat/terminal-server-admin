@@ -61,6 +61,7 @@ type job struct {
 	err           error
 	okMsg         string
 	onOK          func() tea.Cmd
+	onFail        func(lines []string)
 	cleanup       func()
 }
 
@@ -69,6 +70,7 @@ type jobSpec struct {
 	title, target, script, show, okMsg string
 	showLog                            bool
 	onOK                               func() tea.Cmd
+	onFail                             func(lines []string)
 	cleanup                            func()
 }
 
@@ -422,7 +424,7 @@ func (a *App) run(s jobSpec) tea.Cmd {
 		show = s.script
 	}
 	ch := a.src.Runner.Start(s.script)
-	a.job = &job{title: s.title, target: s.target, ch: ch, running: true, lines: []string{"$ " + show, ""}, okMsg: s.okMsg, onOK: s.onOK, cleanup: s.cleanup}
+	a.job = &job{title: s.title, target: s.target, ch: ch, running: true, lines: []string{"$ " + show, ""}, okMsg: s.okMsg, onOK: s.onOK, onFail: s.onFail, cleanup: s.cleanup}
 	a.showLog, a.follow = s.showLog, true
 	if s.target != "" {
 		a.status[s.target] = rowStat{kind: statRunning}
@@ -469,6 +471,9 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 		return nil
 	}
 	a.status[j.target] = rowStat{statFail, strings.TrimSpace(tail[len(tail)-1])}
+	if j.onFail != nil {
+		j.onFail(j.lines)
+	}
 	if !a.showLog {
 		a.modal = &modal{title: j.title + " failed", danger: true, buttons: []string{"View output", "Close"},
 			body: append([]string{ev.Err.Error(), ""}, tail...),
@@ -563,7 +568,7 @@ func (a *App) onEdited(m editDone) tea.Cmd {
 				cleanup() // back to the editor (if that's where we came from)
 				return nil
 			}
-			a.editor, a.form = nil, nil
+			a.form = nil // the editor (if any) stays open until the save succeeds
 			script := nginx.ApplyScript(r.File, m.tmp, nginx.BackupDir)
 			show := "write " + r.File + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")"
 			if m.renew != "" {
@@ -571,7 +576,13 @@ func (a *App) onEdited(m editDone) tea.Cmd {
 				show += "\n$ certbot renew --no-random-sleep-on-renew --cert-name " + m.renew + " && nginx -t && systemctl reload nginx"
 			}
 			return a.run(jobSpec{title: "Save " + name, target: "site:" + r.Domain, okMsg: "Saved", cleanup: cleanup, script: script, show: show,
+				onFail: func(lines []string) {
+					if a.editor != nil {
+						a.editor.fail(lines)
+					}
+				},
 				onOK: func() tea.Cmd {
+					a.editor = nil
 					if m.renew != "" {
 						return tea.Batch(a.afterRenew(m.renew), a.loadVhosts())
 					}

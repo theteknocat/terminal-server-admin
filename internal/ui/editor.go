@@ -2,6 +2,8 @@ package ui
 
 import (
 	"os"
+	"regexp"
+	"strconv"
 
 	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/textarea"
@@ -17,6 +19,49 @@ type editor struct {
 	ta   textarea.Model
 	row  row
 	orig string
+	// a failed save leaves the text here; errMsg is nginx's complaint, errLine (1-based, 0 = unknown) where.
+	errMsg  string
+	errLine int
+}
+
+var errAt = regexp.MustCompile(`:(\d+)\s*$`)
+
+// fail records why a save was rejected (nginx -t output) and puts the cursor on the offending line.
+func (e *editor) fail(lines []string) {
+	e.errMsg, e.errLine = "", 0
+	for _, l := range lines {
+		if t := strings.TrimSpace(l); strings.Contains(t, "[emerg]") || strings.Contains(t, "[crit]") {
+			e.errMsg = strings.TrimPrefix(t, "nginx: ")
+			if m := errAt.FindStringSubmatch(t); m != nil {
+				e.errLine, _ = strconv.Atoi(m[1])
+			}
+			break
+		}
+	}
+	if e.errMsg == "" {
+		e.errMsg = "save failed, config restored (see the job output)"
+	}
+	if e.errLine > 0 {
+		e.ta.CursorStart()
+		for i := 0; i < 100000 && e.ta.Line() > e.errLine-1; i++ {
+			e.ta.CursorUp()
+		}
+		for i := 0; i < 100000 && e.ta.Line() < e.errLine-1; i++ {
+			e.ta.CursorDown()
+		}
+		e.ta.SetCursor(0)
+	}
+	e.paint()
+}
+
+// paint colours the cursor line red while an error is showing.
+func (e *editor) paint() {
+	bg, num := cSelBg, fg(cAccent).Background(cSelBg)
+	if e.errMsg != "" {
+		bg, num = lipgloss.Color("#4a2a3a"), fg(cRed).Background(lipgloss.Color("#4a2a3a"))
+	}
+	e.ta.FocusedStyle.CursorLine = lipgloss.NewStyle().Background(bg)
+	e.ta.FocusedStyle.CursorLineNumber = num
 }
 
 func (a *App) startEditor() tea.Cmd {
@@ -89,7 +134,12 @@ func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	var cmd tea.Cmd
+	before := e.ta.Value()
 	e.ta, cmd = e.ta.Update(msg)
+	if e.errMsg != "" && e.ta.Value() != before {
+		e.errMsg, e.errLine = "", 0 // edited since the failure: stop flagging it
+		e.paint()
+	}
 	return cmd
 }
 
@@ -101,6 +151,10 @@ func (a *App) editorView() string {
 	if e.dirty() {
 		title += "  " + fg(cAmber).Render("● modified")
 	}
-	lines = append(lines, fg(cMute).Render("ctrl+s review & save   esc close   (no undo)"))
+	if e.errMsg != "" {
+		lines = append(lines, fg(cRed).Render(trunc("✖ "+e.errMsg+"  (config restored, edits kept)", ow-6)))
+	} else {
+		lines = append(lines, fg(cMute).Render("ctrl+s review & save   esc close   (no undo)"))
+	}
 	return frame(title, lines, ow, oh, cAccent, cAccent)
 }

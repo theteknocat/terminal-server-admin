@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"tsa/internal/nginx"
+	"tsa/internal/sys"
 )
 
 func loadedApp(t *testing.T) *App {
@@ -472,3 +474,62 @@ func TestCustomRoutingIsNotSwitchable(t *testing.T) {
 }
 
 func ansiStrip(s string) string { return ansi.Strip(s) }
+
+func TestEditorKeepsTextOnFailedSave(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	a.section, a.focus = secSites, focusContent
+	a.onKey("v")
+	a.onKey("e")
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("# note")})
+	want := a.editor.ta.Value()
+
+	// what the failed job reports: nginx -t cites the real file and line
+	a.editor.fail([]string{"Wrote x", "nginx: [emerg] unknown directive \"foo\" in /etc/nginx/vhosts.d/x.conf:7", "nginx -t failed"})
+	e := a.editor
+	if e.errLine != 7 || !strings.Contains(e.errMsg, "unknown directive") {
+		t.Fatalf("error not parsed: %d %q", e.errLine, e.errMsg)
+	}
+	if e.ta.Line() != 6 || e.ta.Value() != want {
+		t.Fatalf("cursor line %d / text changed", e.ta.Line())
+	}
+	checkFrame(t, a, "editor error")
+	if !strings.Contains(a.View(), "unknown directive") {
+		t.Error("error should be shown in the editor")
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	if a.editor.errMsg != "" {
+		t.Error("editing should clear the error flag")
+	}
+}
+
+func TestEditorApplyLifecycle(t *testing.T) {
+	for _, fail := range []bool{true, false} {
+		a := loadedApp(t)
+		a.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+		a.section, a.focus = secSites, focusContent
+		a.onKey("v")
+		a.onKey("e")
+		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("# note")})
+		a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+		a.onKey("enter") // Apply (first button)
+		if a.job == nil {
+			t.Skip("jobs can't run in this harness")
+		}
+		if a.editor == nil {
+			t.Fatal("editor must stay open while the save runs")
+		}
+		a.job.lines = append(a.job.lines, "nginx: [emerg] bad in /etc/nginx/vhosts.d/x.conf:3")
+		if fail {
+			a.onJob(sys.Event{Done: true, Err: errors.New("exit 1")})
+			if a.editor == nil || a.editor.errLine != 3 {
+				t.Fatal("failed save must keep the editor and flag the line")
+			}
+		} else {
+			a.onJob(sys.Event{Done: true})
+			if a.editor != nil {
+				t.Fatal("successful save should close the editor")
+			}
+		}
+	}
+}
