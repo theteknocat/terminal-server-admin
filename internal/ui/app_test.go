@@ -497,12 +497,15 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 	if v := a.View(); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "ctrl+s review") {
 		t.Error("error should be shown in the editor")
 	}
-	if !strings.Contains(ansi.Strip(a.editor.ta.View()), "✖") {
-		t.Error("margin marker missing on the error line")
+	dots := func() int { return strings.Count(ansi.Strip(a.View()), "●") } // other screen furniture has dots too, so compare counts
+	flagged := dots()
+	a.onKey("down") // cursor off the line: the row must still be flagged
+	if dots() != flagged {
+		t.Error("flag must not follow the cursor")
 	}
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
-	if strings.Contains(ansi.Strip(a.editor.ta.View()), "✖") {
-		t.Error("marker should clear once edited")
+	if dots() != flagged-1 {
+		t.Errorf("margin dot should clear once edited (%d -> %d)", flagged, dots())
 	}
 	if a.editor.errMsg != "" {
 		t.Error("editing should clear the error flag")
@@ -537,5 +540,19 @@ func TestEditorApplyLifecycle(t *testing.T) {
 				t.Fatal("successful save should close the editor")
 			}
 		}
+	}
+}
+
+func TestEditorFlagsDirectiveStart(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	a.section, a.focus = secSites, focusContent
+	a.onKey("v")
+	a.onKey("e")
+	a.editor.ta.SetValue("server {\n    foobar\n    add_header x y;\n}\n")
+	// nginx cites the line where the directive ends (3), but the typo is on line 2
+	a.editor.fail([]string{`nginx: [emerg] unknown directive "foobar" in /etc/nginx/vhosts.d/x.conf:3`})
+	if a.editor.errLine != 2 || a.editor.ta.Line() != 1 {
+		t.Fatalf("want line 2 flagged, got %d (cursor %d)", a.editor.errLine, a.editor.ta.Line())
 	}
 }
