@@ -123,6 +123,7 @@ type App struct {
 	pager        *pager
 	editor       *editor
 	lg           *logState
+	picker       *picker
 	form         *form
 	selectDomain string
 	ns           *newSite // the new-site dialog
@@ -278,6 +279,9 @@ func (a *App) onKey(k string) tea.Cmd {
 	}
 	if a.pager != nil {
 		return a.pagerKey(k)
+	}
+	if a.picker != nil {
+		return a.pickerKey(k)
 	}
 	if a.showLog {
 		a.logKey(k)

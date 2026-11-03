@@ -112,9 +112,9 @@ func helpLines(w int) []string {
 	b("Apps that key settings by domain (e.g. Drupal multisite sites/<domain>) need their own update; this app doesn't do that.")
 
 	h("Logs screen")
-	p("nginx's access and error logs (current and rotated, gzipped ones included) are merged into one list, oldest at the top and newest at the bottom, two lines per entry. Enter shows the whole entry with labelled fields and the raw line.")
-	b("a / e: show or hide the access / error log. 2 3 4 5: show or hide status classes (access entries). s: cycle through sites. /: search the raw text (enter keeps it, esc clears). c clears every filter.")
-	b("L: live updates (a new poll every 2 seconds). When the cursor is on the newest entry the list follows it; scroll up and it stays where you are. r reloads from disk, keeping your place.")
+	p("nginx's access and error logs (current and rotated, gzipped ones included) are merged into one list, newest first (scroll down to go back in time), two lines per entry, always filtered to one site. Enter shows the whole entry with labelled fields and the raw line.")
+	b("a / e: show or hide the access / error log. 2 3 4 5: show or hide status classes (access entries). s: choose the site from a list (it starts on the first one alphabetically, never the catch-all 0.0.0.0; \"(no site)\" holds access lines that predate the host field). /: search the raw text (enter keeps it, esc clears). c clears the other filters; the site stays.")
+	b("L: live updates (a new poll every 2 seconds). When the cursor is on the newest entry (the top) the list follows it; scroll back in time and your entry stays put. r reloads from disk, keeping your place.")
 	b("Site: error entries carry the site. Access entries only do once nginx's log_format records $host, which it doesn't by default. When no access line has a site, the screen says so; H shows the one-line change to nginx.conf as a diff and applies it with the usual backup, nginx -t and reload. Older lines stay without a site.")
 	b("Only the newest few thousand entries per log are loaded, and 20,000 are kept while following.")
 

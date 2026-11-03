@@ -80,6 +80,11 @@ func TestLogsFilters(t *testing.T) {
 	if len(lg.view) != total {
 		t.Fatalf("c should clear every filter: %d != %d", len(lg.view), total)
 	}
+	for i := 1; i < len(lg.view); i++ {
+		if lg.all[lg.view[i]].Time.After(lg.all[lg.view[i-1]].Time) {
+			t.Fatal("newest entries come first")
+		}
+	}
 	a.onKey("5")
 	for _, i := range lg.view {
 		if r := lg.all[i]; r.Src == "access" && r.Status >= 500 {
@@ -87,21 +92,35 @@ func TestLogsFilters(t *testing.T) {
 		}
 	}
 	a.onKey("c")
-	a.onKey("s") // first site
-	if lg.site == "" {
-		t.Fatal("s should pick a site")
+	if lg.site == "" || lg.site == siteIdle || lg.site == siteNone {
+		t.Fatalf("a real site is always selected, got %q", lg.site)
+	}
+	if first := lg.sites()[0]; lg.site != first && first != siteIdle {
+		t.Errorf("default is the first site alphabetically: %q vs %q", lg.site, first)
+	}
+	a.onKey("s") // the site list opens as a dialog
+	if a.picker == nil || len(a.picker.items) < 2 {
+		t.Fatal("s should open the site picker")
+	}
+	checkFrame(t, a, "site picker")
+	a.onKey("down")
+	a.onKey("enter")
+	if a.picker != nil || lg.site == "" {
+		t.Fatal("enter picks the highlighted site")
 	}
 	for _, i := range lg.view {
 		if lg.all[i].Site != lg.site {
 			t.Fatal("only the chosen site's rows should show")
 		}
 	}
-	for range lg.sites() { // cycles back to all
-		a.onKey("s")
+	chosen := lg.site
+	a.onKey("s")
+	a.onKey("esc")
+	a.onKey("c")
+	if lg.site != chosen {
+		t.Error("c clears filters but keeps the site")
 	}
-	if lg.site != "" {
-		t.Errorf("site filter should wrap around to all, got %q", lg.site)
-	}
+	total = len(lg.view)
 	a.onKey("c")
 	a.onKey("/") // search box: typing goes to the input, not the shortcuts
 	for _, r := range "wp-login" {
@@ -129,14 +148,9 @@ func TestLogsFilters(t *testing.T) {
 func TestLogsCursorSticksToEntry(t *testing.T) {
 	a := openLogs(t, nil)
 	lg := a.lg
-	for p := len(lg.view) - 1; p > 0; p-- { // an entry the 4xx filter won't hide
-		if r := lg.all[lg.view[p]]; r.Src == "access" && r.Status/100 == 2 {
-			lg.move(p - 3)
-			break
-		}
-	}
-	for lg.all[lg.view[lg.cur]].Status/100 != 2 {
-		lg.move(lg.cur - 1)
+	lg.move(10)
+	for lg.all[lg.view[lg.cur]].Status/100 != 2 { // an entry the 4xx filter won't hide
+		lg.move(lg.cur + 1)
 	}
 	id := lg.curID
 	a.onKey("4") // hide 4xx, then show again: the selected entry must survive both rebuilds
@@ -146,13 +160,14 @@ func TestLogsCursorSticksToEntry(t *testing.T) {
 	}
 }
 
-func TestLogsLiveFollowsOnlyAtEnd(t *testing.T) {
+func TestLogsLiveFollowsOnlyAtNewest(t *testing.T) {
 	now := time.Now()
 	f := &fakeFeed{load: []logs.Entry{acc(now.Add(-3*time.Second), "a.dev", "/1", 200), acc(now.Add(-2*time.Second), "a.dev", "/2", 200), acc(now.Add(-time.Second), "a.dev", "/3", 200)}}
 	a := openLogs(t, f)
 	lg := a.lg
-	if lg.cur != 2 {
-		t.Fatalf("starts on the newest entry, cursor %d", lg.cur)
+	path := func() string { return lg.all[lg.view[lg.cur]].Path }
+	if lg.cur != 0 || path() != "/3" {
+		t.Fatalf("starts on the newest entry at the top, cursor %d on %s", lg.cur, path())
 	}
 	cmd := a.onKey("L")
 	if !lg.live || cmd == nil {
@@ -161,22 +176,26 @@ func TestLogsLiveFollowsOnlyAtEnd(t *testing.T) {
 	a.Update(cmd()) // nothing new yet
 	f.poll = []logs.Entry{acc(now, "a.dev", "/4", 404)}
 	a.Update(a.pollLogs()())
-	if len(lg.view) != 4 || lg.cur != 3 {
-		t.Fatalf("at the end, live should follow: %d rows, cursor %d", len(lg.view), lg.cur)
+	if len(lg.view) != 4 || lg.cur != 0 || path() != "/4" {
+		t.Fatalf("on the newest, live should follow: %d rows, cursor %d on %s", len(lg.view), lg.cur, path())
 	}
-	a.onKey("up")
-	a.onKey("up")
-	was := lg.curID
+	a.onKey("down")
+	a.onKey("down") // back in time: on /2
 	f.poll = []logs.Entry{acc(now.Add(time.Second), "a.dev", "/5", 200)}
 	a.Update(a.pollLogs()())
-	if lg.curID != was || len(lg.view) != 5 {
-		t.Fatal("a reader who scrolled up must not be yanked to the end")
+	if path() != "/2" || len(lg.view) != 5 {
+		t.Fatalf("a reader who scrolled back must stay on their entry, on %s", path())
 	}
 	// an older entry arriving late (the other log was read later) slots in by time
 	f.poll = []logs.Entry{acc(now.Add(-2500*time.Millisecond), "a.dev", "/late", 200)}
 	a.Update(a.pollLogs()())
-	if lg.curID != was || lg.all[lg.view[1]].Path != "/late" && lg.all[lg.view[2]].Path != "/late" {
-		t.Error("late entry should be sorted into place without moving the cursor's entry")
+	if path() != "/2" {
+		t.Error("a late entry must not move the selection")
+	}
+	for p, i := range lg.view {
+		if lg.all[i].Path == "/late" && !(lg.all[lg.view[p-1]].Path == "/2" && lg.all[lg.view[p+1]].Path == "/1") {
+			t.Error("late entry should sit between /2 and /1 by time")
+		}
 	}
 }
 
@@ -246,8 +265,8 @@ func TestLogsReloadKeepsPlace(t *testing.T) {
 	now := time.Now()
 	es := []logs.Entry{acc(now.Add(-4*time.Second), "a.dev", "/1", 200), acc(now.Add(-3*time.Second), "a.dev", "/2", 200), acc(now.Add(-2*time.Second), "a.dev", "/3", 200), acc(now.Add(-time.Second), "a.dev", "/4", 200)}
 	a := openLogs(t, &fakeFeed{load: es})
-	a.onKey("up")
-	a.onKey("up") // on /2
+	a.onKey("down")
+	a.onKey("down") // two back in time: on /2
 	a.Update(a.onKey("r")())
 	if got := a.lg.all[a.lg.view[a.lg.cur]].Path; got != "/2" {
 		t.Errorf("reload should keep the selected entry, on %q", got)

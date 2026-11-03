@@ -17,14 +17,17 @@ import (
 	"tsa/internal/nginx"
 )
 
-// The Logs screen: nginx's access and error logs merged into one chronological list (newest at the bottom,
-// like tail), two lines per entry, with source/status/site/text filters, live following and a detail view.
+// The Logs screen: nginx's access and error logs merged into one list, newest first (scroll down to go back
+// in time), two lines per entry, always filtered to one site, with source/status/text filters, live
+// following and a detail view.
 
 const (
 	logWant   = 5000  // entries loaded per log
 	logKeep   = 20000 // entries kept in memory while following
 	logPollEv = 8     // ticks (250ms) between live polls
 	nginxConf = "/etc/nginx/nginx.conf"
+	siteNone  = "(no site)" // access lines from before log_format recorded the host
+	siteIdle  = "0.0.0.0"   // nginx's catch-all default server: never the default pick
 )
 
 type lrow struct {
@@ -116,10 +119,11 @@ func (a *App) onLogs(m logsMsg) {
 		return
 	}
 	lg.err, lg.ready, lg.updated = nil, true, time.Now()
-	atEnd := lg.cur >= len(lg.view)-1
+	atNewest := lg.cur <= 0
+	off := lg.cur - lg.top // where the selected row sits on screen: kept when new entries push it down
 	var was *lrow
 	if m.reload {
-		if !atEnd {
+		if !atNewest {
 			r := lg.all[lg.view[lg.cur]]
 			was = &r
 		}
@@ -148,11 +152,49 @@ func (a *App) onLogs(m logsMsg) {
 			}
 		}
 	}
+	lg.ensureSite()
 	lg.rebuild()
-	if atEnd && len(lg.view) > 0 { // following: stay on the newest entry
-		lg.cur = len(lg.view) - 1
-		lg.curID = lg.all[lg.view[lg.cur]].id
+	if atNewest && len(lg.view) > 0 { // following: stay on the newest entry
+		lg.cur, lg.top = 0, 0
+		lg.curID = lg.all[lg.view[0]].id
+	} else if !m.reload {
+		lg.top = max(0, lg.cur-off)
 	}
+}
+
+// ensureSite makes sure one site is always selected: the first alphabetically (not the catch-all 0.0.0.0),
+// or "(no site)" when no entry records a host.
+func (lg *logState) ensureSite() {
+	ss := lg.sites()
+	if lg.site != "" {
+		for _, s := range ss {
+			if s == lg.site {
+				return
+			}
+		}
+		if lg.site == siteNone && lg.hasNoSite() {
+			return
+		}
+	}
+	lg.site = siteNone
+	for _, s := range ss {
+		if s != siteIdle {
+			lg.site = s
+			return
+		}
+	}
+	if len(ss) > 0 {
+		lg.site = ss[0]
+	}
+}
+
+func (lg *logState) hasNoSite() bool {
+	for _, r := range lg.all {
+		if r.Site == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (lg *logState) keep(r lrow, q string) bool {
@@ -164,7 +206,7 @@ func (lg *logState) keep(r lrow, q string) bool {
 			return false
 		}
 	}
-	if lg.site != "" && r.Site != lg.site {
+	if lg.site == siteNone && r.Site != "" || lg.site != siteNone && r.Site != lg.site {
 		return false
 	}
 	return q == "" || strings.Contains(strings.ToLower(r.Raw), q)
@@ -174,8 +216,8 @@ func (lg *logState) keep(r lrow, q string) bool {
 func (lg *logState) rebuild() {
 	q := strings.ToLower(lg.search)
 	lg.view = lg.view[:0]
-	for i, r := range lg.all {
-		if lg.keep(r, q) {
+	for i := len(lg.all) - 1; i >= 0; i-- { // newest first
+		if lg.keep(lg.all[i], q) {
 			lg.view = append(lg.view, i)
 		}
 	}
@@ -186,10 +228,10 @@ func (lg *logState) rebuild() {
 			break
 		}
 	}
-	if pos < 0 { // the entry was filtered out: land on the next one that's still shown
+	if pos < 0 { // the entry was filtered out: land on the next older one that's still shown
 		pos = len(lg.view) - 1
 		for p, i := range lg.view {
-			if lg.all[i].id > lg.curID {
+			if lg.all[i].id < lg.curID {
 				pos = p
 				break
 			}
@@ -262,7 +304,7 @@ func (a *App) logsKey(k string) tea.Cmd {
 	case "L":
 		lg.live = !lg.live
 		if lg.live {
-			lg.move(len(lg.view) - 1)
+			lg.move(0) // follow from the newest entry
 			return a.pollLogs()
 		}
 	case "a":
@@ -275,24 +317,13 @@ func (a *App) logsKey(k string) tea.Cmd {
 		lg.cls[int(k[0]-'2')] = !lg.cls[int(k[0]-'2')]
 		lg.rebuild()
 	case "s":
-		ss := lg.sites()
-		next := ""
-		if lg.site == "" && len(ss) > 0 {
-			next = ss[0]
-		}
-		for i, s := range ss {
-			if s == lg.site && i+1 < len(ss) {
-				next = ss[i+1]
-			}
-		}
-		lg.site = next
-		lg.rebuild()
+		a.openSitePicker()
 	case "/":
 		lg.searching = true
 		lg.in.SetValue(lg.search)
 		return lg.in.Focus()
 	case "c":
-		lg.showAcc, lg.showErr, lg.cls, lg.site, lg.search = true, true, [4]bool{true, true, true, true}, "", ""
+		lg.showAcc, lg.showErr, lg.cls, lg.search = true, true, [4]bool{true, true, true, true}, "" // the site stays: one is always chosen
 		lg.rebuild()
 	case "H":
 		return a.askLogHost()
@@ -326,20 +357,16 @@ func (a *App) logsSearchKey(m tea.KeyMsg) tea.Cmd {
 // ---- rendering ----------------------------------------------------------------------------
 
 type logCols struct {
-	site, client, msg int // widths; 0 = column hidden
-	prefix            int // width of everything left of the message
+	client, msg int // widths; 0 = column hidden (the site is always one, shown in the filter bar)
+	prefix      int // width of everything left of the message
 }
 
 func logLayout(w int) logCols {
-	const base = 2 + 14 + 1 + 3 + 1 + 6 + 1 // marker, time, src, status
-	c := logCols{site: min(26, max(14, w/5)), client: 15}
-	c.msg = w - base - c.site - 1 - c.client - 1
+	const base = 2 + 15 + 1 + 3 + 1 + 6 + 1 // marker, time, src, status
+	c := logCols{client: 15}
+	c.msg = w - base - c.client - 1
 	if c.msg < 34 {
 		c.client = 0
-		c.msg = w - base - c.site - 1
-	}
-	if c.msg < 30 {
-		c.site = 0
 		c.msg = w - base
 	}
 	c.prefix = w - c.msg
@@ -442,10 +469,7 @@ func (a *App) logsLines(w, h int) []string {
 		chip("a", "access", lg.showAcc) + "  " + chip("e", "error", lg.showErr) + "    " +
 			chip("2", "2xx", lg.cls[0]) + " " + chip("3", "3xx", lg.cls[1]) + " " + chip("4", "4xx", lg.cls[2]) + " " + chip("5", "5xx", lg.cls[3]) + "    " + live,
 	}
-	site := "all"
-	if lg.site != "" {
-		site = lg.site
-	}
+	site := lg.site
 	search := fg(cMute).Render("none")
 	switch {
 	case lg.searching:
@@ -458,10 +482,7 @@ func (a *App) logsLines(w, h int) []string {
 		fg(cMute).Render(fmt.Sprintf("%s of %s", count(len(lg.view)), count(len(lg.all)))))
 
 	c := logLayout(w)
-	head := fmt.Sprintf("  %-14s %-3s %-6s ", "TIME", "SRC", "STATUS")
-	if c.site > 0 {
-		head += pad("SITE", c.site) + " "
-	}
+	head := fmt.Sprintf("  %-15s %-3s %-6s ", "TIME", "SRC", "STATUS")
 	if c.client > 0 {
 		head += pad("CLIENT", c.client) + " "
 	}
@@ -485,10 +506,7 @@ func (a *App) logsLines(w, h int) []string {
 		if r.Src == "error" {
 			src = fg(cPurple).Render("err")
 		}
-		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("01-02 15:04:05"), 14)) + " " + src + " " + logStatusCell(r) + " "
-		if c.site > 0 {
-			pre += fg(cText).Render(pad(trunc(orDash(r.Site), c.site), c.site)) + " "
-		}
+		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("Jan 02 15:04:05"), 15)) + " " + src + " " + logStatusCell(r) + " "
 		if c.client > 0 {
 			pre += fg(cMute).Render(pad(trunc(orDash(r.Client), c.client), c.client)) + " "
 		}
@@ -649,4 +667,105 @@ func (a *App) askLogHost() tea.Cmd {
 				show:   "write " + nginxConf + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")"})
 		}}
 	return nil
+}
+
+// ---- site picker ---------------------------------------------------------------------------------
+
+// picker is a small centred list dialog (used to choose the log site).
+type picker struct {
+	title    string
+	items    []string
+	sel, top int
+	pick     func(i int) tea.Cmd
+}
+
+func (a *App) openSitePicker() {
+	lg := a.lg
+	n := map[string]int{}
+	for _, r := range lg.all {
+		s := r.Site
+		if s == "" {
+			s = siteNone
+		}
+		n[s]++
+	}
+	var names, items []string
+	for _, s := range lg.sites() { // alphabetical, the catch-all after the real sites
+		if s != siteIdle {
+			names = append(names, s)
+		}
+	}
+	if n[siteIdle] > 0 {
+		names = append(names, siteIdle)
+	}
+	if n[siteNone] > 0 {
+		names = append(names, siteNone)
+	}
+	sel := 0
+	for i, s := range names {
+		items = append(items, fmt.Sprintf("%-28s %8s", s, count(n[s])))
+		if s == lg.site {
+			sel = i
+		}
+	}
+	a.picker = &picker{title: "Show logs for", items: items, sel: sel, pick: func(i int) tea.Cmd {
+		lg.site = names[i]
+		lg.rebuild()
+		lg.move(0)
+		lg.top = 0
+		return nil
+	}}
+}
+
+func (a *App) pickerKey(k string) tea.Cmd {
+	p := a.picker
+	n := len(p.items)
+	switch k {
+	case "up", "k":
+		p.sel = max(0, p.sel-1)
+	case "down", "j":
+		p.sel = min(n-1, p.sel+1)
+	case "pgup":
+		p.sel = max(0, p.sel-5)
+	case "pgdown":
+		p.sel = min(n-1, p.sel+5)
+	case "g", "home":
+		p.sel = 0
+	case "G", "end":
+		p.sel = n - 1
+	case "esc", "q":
+		a.picker = nil
+	case "enter":
+		a.picker = nil
+		if n > 0 {
+			return p.pick(p.sel)
+		}
+	}
+	return nil
+}
+
+func (a *App) pickerView() string {
+	p := a.picker
+	rows := max(3, min(len(p.items), a.h-12))
+	if p.sel < p.top {
+		p.top = p.sel
+	}
+	if p.sel >= p.top+rows {
+		p.top = p.sel - rows + 1
+	}
+	w := 20
+	for _, it := range p.items {
+		w = max(w, lipgloss.Width(it))
+	}
+	w += 8
+	var l []string
+	for i := p.top; i < min(len(p.items), p.top+rows); i++ {
+		line := "  " + fg(cText).Render(p.items[i])
+		if i == p.sel {
+			line = onBg(fg(cText).Bold(true).Render("▌ "+p.items[i]), w-4, cSelBg)
+		}
+		l = append(l, line)
+	}
+	l = append(l, "", fg(cMute).Render("↑/↓ choose   enter select   esc cancel"))
+	return frame(p.title, l, max(w, 40), len(l)+2, cAccent, cAccent)
 }
