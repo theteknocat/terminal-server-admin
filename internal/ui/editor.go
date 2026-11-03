@@ -22,6 +22,7 @@ type editor struct {
 	// a failed save leaves the text here; errMsg is nginx's complaint, errLine (1-based, 0 = unknown) where.
 	errMsg  string
 	errLine int
+	h       int // textarea rows available when no error row is showing
 }
 
 var errAt = regexp.MustCompile(`:(\d+)\s*$`)
@@ -62,6 +63,12 @@ func (e *editor) paint() {
 	}
 	e.ta.FocusedStyle.CursorLine = lipgloss.NewStyle().Background(bg)
 	e.ta.FocusedStyle.CursorLineNumber = num
+	// the error takes a text row, so the shortcut hints stay visible
+	if e.errMsg != "" {
+		e.ta.SetHeight(max(3, e.h-1))
+	} else {
+		e.ta.SetHeight(e.h)
+	}
 }
 
 func (a *App) startEditor() tea.Cmd {
@@ -98,7 +105,8 @@ func (a *App) startEditor() tea.Cmd {
 
 func (e *editor) resize(a *App) {
 	e.ta.SetWidth(max(20, a.w-8-4))
-	e.ta.SetHeight(a.logRows())
+	e.h = a.logRows()
+	e.paint()
 }
 
 func (e *editor) dirty() bool { return e.ta.Value() != e.orig }
@@ -153,8 +161,7 @@ func (a *App) editorView() string {
 	}
 	if e.errMsg != "" {
 		lines = append(lines, fg(cRed).Render(trunc("✖ "+e.errMsg+"  (config restored, edits kept)", ow-6)))
-	} else {
-		lines = append(lines, fg(cMute).Render("ctrl+s review & save   esc close   (no undo)"))
 	}
+	lines = append(lines, fg(cMute).Render("ctrl+s review & save   esc close   (no undo)"))
 	return frame(title, lines, ow, oh, cAccent, cAccent)
 }
