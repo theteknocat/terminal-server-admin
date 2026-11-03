@@ -51,7 +51,11 @@ const (
 type rowStat struct {
 	kind statKind
 	msg  string
+	at   int // tick when a success was recorded; it fades after okFade ticks
 }
+
+// okFade is how long a success marker stays on a row (ticks are 250ms).
+const okFade = 20
 
 type job struct {
 	title, target string
@@ -198,6 +202,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tickMsg:
 		a.tick++
+		for k, st := range a.status {
+			if st.kind == statOK && a.tick-st.at >= okFade {
+				delete(a.status, k)
+			}
+		}
 		cmds := []tea.Cmd{tickCmd()}
 		if a.tick%8 == 0 {
 			a.samples++
@@ -463,14 +472,18 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 		return nil
 	}
 	if ev.Err == nil {
-		a.status[j.target] = rowStat{statOK, j.okMsg + " " + time.Now().Format("15:04")}
+		a.status[j.target] = rowStat{statOK, j.okMsg + " " + time.Now().Format("15:04"), a.tick}
 		a.note("✔ " + j.title + " succeeded")
 		if j.onOK != nil {
 			return j.onOK()
 		}
 		return nil
 	}
-	a.status[j.target] = rowStat{statFail, strings.TrimSpace(tail[len(tail)-1])}
+	if strings.HasPrefix(j.target, "site:") {
+		delete(a.status, j.target) // a failed site change is rolled back: nothing changed, so nothing to show (the dialog says why)
+	} else {
+		a.status[j.target] = rowStat{statFail, strings.TrimSpace(tail[len(tail)-1]), a.tick}
+	}
 	if j.onFail != nil {
 		j.onFail(j.lines)
 	}

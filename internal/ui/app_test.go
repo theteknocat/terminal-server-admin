@@ -128,7 +128,7 @@ func TestToggleFlow(t *testing.T) {
 	m = a.modal
 	a.modal = nil
 	drive(a, m.pick(0))
-	if a.status["site:lechiencollars.ca"].kind != statFail || a.rows[a.siteCur].Enabled || a.modal == nil {
+	if a.status["site:lechiencollars.ca"].kind != statNone || a.rows[a.siteCur].Enabled || a.modal == nil {
 		t.Fatalf("expected failed enable + error modal; %+v", a.status["site:lechiencollars.ca"])
 	}
 	checkFrame(t, a, "failed toggle")
@@ -336,7 +336,7 @@ func TestFormRenameFailsSafely(t *testing.T) {
 	a.modal = nil
 	m.pick(0) // continue anyway -> review
 	drive(a, a.onKey("enter"))
-	if a.status["site:peter-epp.dev"].kind != statFail || siteIdx(a, "peter-epp.dev") < 0 || siteIdx(a, "bad-name.dev") >= 0 {
+	if a.status["site:peter-epp.dev"].kind != statNone || siteIdx(a, "peter-epp.dev") < 0 || siteIdx(a, "bad-name.dev") >= 0 {
 		t.Fatalf("a failed issuance must leave the site untouched: %+v", a.status["site:peter-epp.dev"])
 	}
 }
@@ -555,5 +555,20 @@ func TestEditorFlagsDirectiveStart(t *testing.T) {
 	a.editor.fail([]string{`nginx: [emerg] unknown directive "foobar" in /etc/nginx/vhosts.d/x.conf:3`})
 	if a.editor.errLine != 2 || a.editor.ta.Line() != 1 {
 		t.Fatalf("want line 2 flagged, got %d (cursor %d)", a.editor.errLine, a.editor.ta.Line())
+	}
+}
+
+func TestSuccessMarkerFades(t *testing.T) {
+	a := loadedApp(t)
+	a.status["site:peter-epp.dev"] = rowStat{statOK, "Saved", a.tick}
+	for i := 0; i < okFade-1; i++ {
+		a.Update(tickMsg{})
+	}
+	if a.status["site:peter-epp.dev"].kind != statOK {
+		t.Fatal("marker should still be showing just before it fades")
+	}
+	a.Update(tickMsg{})
+	if _, ok := a.status["site:peter-epp.dev"]; ok {
+		t.Fatal("success marker should fade after a few seconds")
 	}
 }
