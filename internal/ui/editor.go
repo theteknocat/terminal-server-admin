@@ -61,6 +61,7 @@ func (e *editor) paint() {
 	if e.errMsg != "" {
 		bg, num = lipgloss.Color("#4a2a3a"), fg(cRed).Background(lipgloss.Color("#4a2a3a"))
 	}
+	e.ta.FocusedStyle.Prompt = fg(cRed).Bold(true)
 	e.ta.FocusedStyle.CursorLine = lipgloss.NewStyle().Background(bg)
 	e.ta.FocusedStyle.CursorLineNumber = num
 	// the error takes a text row, so the shortcut hints stay visible
@@ -99,6 +100,13 @@ func (a *App) startEditor() tea.Cmd {
 	ta.SetValue(orig)
 	ta.CursorStart()
 	a.editor = &editor{ta: ta, row: r, orig: orig}
+	// margin marker: ✖ beside the line nginx rejected (set before the first resize/SetWidth)
+	a.editor.ta.SetPromptFunc(2, func(i int) string {
+		if e := a.editor; e != nil && e.errLine > 0 && i == e.errLine-1 {
+			return "✖ "
+		}
+		return "  "
+	})
 	a.editor.resize(a)
 	return a.editor.ta.Focus()
 }

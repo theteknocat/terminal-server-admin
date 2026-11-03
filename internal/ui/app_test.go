@@ -497,7 +497,13 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 	if v := a.View(); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "ctrl+s review") {
 		t.Error("error should be shown in the editor")
 	}
+	if !strings.Contains(ansi.Strip(a.editor.ta.View()), "✖") {
+		t.Error("margin marker missing on the error line")
+	}
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	if strings.Contains(ansi.Strip(a.editor.ta.View()), "✖") {
+		t.Error("marker should clear once edited")
+	}
 	if a.editor.errMsg != "" {
 		t.Error("editing should clear the error flag")
 	}
