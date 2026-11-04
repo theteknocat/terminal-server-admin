@@ -333,6 +333,10 @@ func TestLogsGroupByVhost(t *testing.T) {
 	if lg.pfx["a.ca"] != "-" || lg.pfx["www.a.ca"] != "www" || lg.pfx["api.a.ca"] != "api" {
 		t.Errorf("prefixes: %v", lg.pfx)
 	}
+	if lg.key("www.gone.com") != "gone.com" || lg.prefix("www.gone.com") != "www" || lg.prefix("gone.com") != "-" {
+		t.Error("www should group with its bare domain even without a vhost")
+	}
+	lg.seen = map[string]bool{"a.ca": true, "www.a.ca": true, "api.a.ca": true, "mail.a.ca": true}
 	lg.site = "a.ca"
 	if lg.prefixW() != 3 {
 		t.Errorf("prefixW = %d", lg.prefixW())

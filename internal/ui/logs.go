@@ -54,6 +54,7 @@ type logState struct {
 	showAcc, showErr bool
 	cls              [4]bool           // 2xx 3xx 4xx 5xx
 	site             string            // a group key: a vhost's main domain, or a host no vhost defines
+	seen             map[string]bool   // hostnames present in all
 	grp, pfx         map[string]string // host -> its vhost's main domain / the part before it ("-" = the domain itself)
 	search           string
 	searching        bool
@@ -71,7 +72,7 @@ func newLogState() *logState {
 	in.Prompt, in.Placeholder, in.CharLimit, in.Width = "", "type to filter", 80, 28
 	in.Cursor.SetMode(cursor.CursorStatic)
 	in.TextStyle, in.PlaceholderStyle = fg(cText), fg(cMute)
-	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8}
+	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8, seen: map[string]bool{}}
 }
 
 // ensureLogs starts the first load when the Logs section comes on screen.
@@ -129,7 +130,7 @@ func (a *App) onLogs(m logsMsg) {
 			r := lg.all[lg.view[lg.cur]]
 			was = &r
 		}
-		lg.all = nil
+		lg.all, lg.seen = nil, map[string]bool{}
 	}
 	disordered := false
 	for _, e := range m.es {
@@ -137,6 +138,7 @@ func (a *App) onLogs(m logsMsg) {
 			disordered = true
 		}
 		lg.next++
+		lg.seen[e.Site] = true
 		lg.all = append(lg.all, lrow{e, lg.next})
 	}
 	if disordered {
@@ -228,16 +230,30 @@ func (lg *logState) key(host string) string {
 	if g, ok := lg.grp[host]; ok {
 		return g
 	}
+	if r, ok := strings.CutPrefix(host, "www."); ok && r != "" { // www goes with its bare domain, vhost or not
+		return lg.key(r)
+	}
 	return host
+}
+
+// prefix is what precedes the main domain in a host: "-" for the domain itself, "www", "api", …
+func (lg *logState) prefix(host string) string {
+	if p, ok := lg.pfx[host]; ok {
+		return p
+	}
+	if lg.key(host) != host && strings.HasPrefix(host, "www.") {
+		return "www"
+	}
+	return "-"
 }
 
 // prefixW is the width of the host-prefix column: nonzero only when the selected site has several hostnames.
 func (lg *logState) prefixW() int {
 	w, n := 0, 0
-	for h, g := range lg.grp {
-		if g == lg.site {
+	for h := range lg.seen {
+		if h != "" && lg.key(h) == lg.site {
 			n++
-			w = max(w, len([]rune(lg.pfx[h])))
+			w = max(w, len([]rune(lg.prefix(h))))
 		}
 	}
 	if n < 2 {
@@ -576,7 +592,7 @@ func (a *App) logsLines(w, h int) []string {
 			pre += fg(cMute).Render(pad(trunc(orDash(r.Client), c.client), c.client)) + " "
 		}
 		if hw > 0 {
-			pre += fg(cAccent).Render(pad(trunc(lg.pfx[r.Site], hw), hw)) + " "
+			pre += fg(cAccent).Render(pad(trunc(lg.prefix(r.Site), hw), hw)) + " "
 		}
 		m1, m2 := logLines(r, c.msg)
 		line1 := pre + fg(cText).Render(m1)
