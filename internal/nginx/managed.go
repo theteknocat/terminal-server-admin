@@ -17,10 +17,23 @@ import (
 //   - optionally a separate HTTPS "redirect block": server_name <non-canonical name>; return 301 https://<canonical>$request_uri;
 //     (hand-written, or fenced by "# tsa:begin canonical" / "# tsa:end canonical" when the form generated it)
 //   - exactly one main HTTPS block, which may hold "upload" and "type" fences
+//   - every server block may hold a "logs" fence: the site's own access_log / error_log files
 const (
 	tagBegin = "# tsa:begin "
 	tagEnd   = "# tsa:end "
+
+	// LogDir holds nginx's logs. A site logs to <LogDir>/<domain>.access.log and <domain>.error.log, named after
+	// its current main domain (a rename moves them), so the files on disk always match the site.
+	LogDir = "/var/log/nginx"
 )
+
+// LogFiles returns the access and error log paths of a site.
+func LogFiles(domain string) (access, errLog string) {
+	return LogDir + "/" + domain + ".access.log", LogDir + "/" + domain + ".error.log"
+}
+
+// LogMove renames one log file and its rotated copies (From, From-2026…, From.1.gz …) to the To names.
+type LogMove struct{ From, To string }
 
 // headerLines are added at the top of a file the first time the form writes a fence, and removed again
 // when no fences remain (so clearing the form restores the original file exactly).
@@ -62,6 +75,8 @@ var (
 	reUploadLine = regexp.MustCompile(`^client_max_body_size\s+[0-9]+[kKmMgG]?;$`)
 	reLocRoot    = regexp.MustCompile(`^\s*location\s+(=\s*)?/\s*\{`)
 	reAcmeLoc    = regexp.MustCompile(`^\s*location\s+\^~\s+/\.well-known`)
+	reLogLine    = regexp.MustCompile(`^(access_log|error_log)\s+/var/log/nginx/([A-Za-z0-9._-]+)\.(access|error)\.log(\s+main)?\s*;$`)
+	reAnyLog     = regexp.MustCompile(`^\s*(access_log|error_log)\s`)
 )
 
 // Info is what the form can read from a vhost.
@@ -84,12 +99,16 @@ type Info struct {
 	Custom     bool   // hand-written routing (location /, fastcgi_pass, proxy_pass) outside any fence: the type isn't switchable
 	HandUpload string // a hand-written server-level client_max_body_size the form must not touch
 	MarkerErr  string // damaged/misplaced tsa markers; the form must not rewrite such a file
+	LogFence   bool   // some server block has the managed logs fence
+	LogDomain  string // the domain the fenced access_log path names ("" = none)
+	HandLogs   bool   // a hand-written access_log/error_log outside any fence: the form leaves logging alone
 }
 
 // Settings are the values the form manages. Empty fields mean "unchanged" (Canonical: "both", "apex", "www").
 type Settings struct {
 	Canonical string
 	MaxUpload string // "" = no managed upload block (nginx's default, 1m)
+	Logs      bool   // give every server block the site's own log files (kept up to date once present)
 	Type      string // one of Types
 	Domain    string // new bare domain; www.<Domain> is always served too
 	Docroot   string
@@ -161,7 +180,7 @@ func redirectShape(lines []string, b block) (bool, string) {
 			continue
 		}
 		switch {
-		case reListenAny.MatchString(c), reServerName.MatchString(c), reSSLLine.MatchString(c), reSSLInclude.MatchString(c), reHSTS.MatchString(c):
+		case reListenAny.MatchString(c), reServerName.MatchString(c), reSSLLine.MatchString(c), reSSLInclude.MatchString(c), reHSTS.MatchString(c), reAnyLog.MatchString(c):
 		case reRedirect.MatchString(c):
 			target, has = reRedirect.FindStringSubmatch(c)[1], true
 		default:
@@ -267,6 +286,8 @@ func generated(region, line string) bool {
 		return reUploadLine.MatchString(line)
 	case "type":
 		return reTypeInclude.MatchString(line)
+	case "logs":
+		return reLogLine.MatchString(line)
 	}
 	return false
 }
@@ -279,10 +300,43 @@ func checkMarkers(lines []string, l layout, main block) string {
 	for _, i := range main.direct {
 		direct[i] = true
 	}
+	directAny := map[int]int{} // line -> index of the server block it is a direct child of
+	for k, b := range l.all {
+		for _, i := range b.direct {
+			directAny[i] = k
+		}
+	}
 	open, openAt, seen := "", 0, map[string]bool{}
+	logsOpen, logsAt := false, 0
+	logsSeen := map[int]bool{}
 	for i, line := range lines {
 		t := strings.TrimSpace(line)
 		isB, isE := strings.HasPrefix(t, tagBegin), strings.HasPrefix(t, tagEnd)
+		if logsOpen && !isE {
+			if t != "" && (isB || !generated("logs", t)) {
+				return fmt.Sprintf("line %d: %q inside the \"logs\" block isn't something the form generates; custom config belongs outside the fences", i+1, trunc(t, 60))
+			}
+			continue
+		}
+		if (isB && markerName(t, tagBegin) == "logs") || (isE && markerName(t, tagEnd) == "logs") { // inside any server block, even a fenced redirect block
+			k, ok := directAny[i]
+			switch {
+			case !ok:
+				return fmt.Sprintf("line %d: the \"logs\" fence must sit directly inside a server block", i+1)
+			case isB && (logsOpen || logsSeen[k]):
+				return fmt.Sprintf("line %d: duplicate \"logs\" block", i+1)
+			case isE && !logsOpen:
+				return fmt.Sprintf("line %d: end marker \"logs\" without a begin", i+1)
+			case isE && directAny[logsAt] != k:
+				return fmt.Sprintf("line %d: the \"logs\" fence starts and ends in different server blocks", i+1)
+			}
+			if isB {
+				logsOpen, logsAt, logsSeen[k] = true, i, true
+			} else {
+				logsOpen = false
+			}
+			continue
+		}
 		if !isB && !isE {
 			if open != "" && open != "canonical" && t != "" && !generated(open, t) {
 				return fmt.Sprintf("line %d: %q inside the %q block isn't something the form generates; custom config belongs outside the fences", i+1, trunc(t, 60), open)
@@ -345,6 +399,9 @@ func checkMarkers(lines []string, l layout, main block) string {
 	if open != "" {
 		return fmt.Sprintf("%q has no end marker", open)
 	}
+	if logsOpen {
+		return "\"logs\" has no end marker"
+	}
 	return ""
 }
 
@@ -375,6 +432,7 @@ func ParseSettings(content string) Info {
 	main := l.all[l.mains[0]]
 	in.HasTLS, in.Blocks, in.Redirects = true, len(l.mains), len(l.reds)
 	in.MarkerErr = checkMarkers(lines, l, main)
+	in.LogFence, in.LogDomain, in.HandLogs = scanLogs(lines, l)
 	in.Acme = acmeRoot(lines, l)
 	in.Names = main.names
 	var all []string
@@ -450,6 +508,55 @@ func ParseSettings(content string) Info {
 	return in
 }
 
+// scanLogs finds the managed logs fence (and the domain its access_log names) and any hand-written
+// access_log/error_log directly inside a server block.
+func scanLogs(lines []string, l layout) (fence bool, domain string, hand bool) {
+	direct := map[int]bool{}
+	for _, b := range l.all {
+		for _, i := range b.direct {
+			direct[i] = true
+		}
+	}
+	in := false
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(t, tagBegin+"logs"):
+			in, fence = true, true
+		case strings.HasPrefix(t, tagEnd+"logs"):
+			in = false
+		case in:
+			if m := reLogLine.FindStringSubmatch(t); m != nil && m[1] == "access_log" && domain == "" {
+				domain = m[2]
+			}
+		case direct[i] && reAnyLog.MatchString(stripComment(line)):
+			hand = true
+		}
+	}
+	return
+}
+
+func logFence(ind, domain, note string) []string {
+	a, e := LogFiles(domain)
+	return []string{ind + tagBegin + "logs" + note, ind + "access_log " + a + " main;", ind + "error_log " + e + ";", ind + tagEnd + "logs"}
+}
+
+// dropFence marks the lines of the named fence inside block b for removal.
+func dropFence(lines []string, b block, name string, drop map[int]bool) {
+	skip := false
+	for i := b.start; i <= b.end; i++ {
+		t := strings.TrimSpace(lines[i])
+		switch {
+		case strings.HasPrefix(t, tagBegin+name):
+			skip, drop[i] = true, true
+		case skip && strings.HasPrefix(t, tagEnd+name):
+			skip, drop[i] = false, true
+		case skip:
+			drop[i] = true
+		}
+	}
+}
+
 func sameSet(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -523,6 +630,8 @@ func Guard(info Info) error {
 		return errors.New(info.CanonErr + "; edit manually")
 	case info.Apex == "":
 		return errors.New("no server_name found")
+	case info.HandLogs && info.LogFence:
+		return errors.New("hand-written access_log/error_log lines exist next to the managed logs fence; remove one of them in the editor")
 	}
 	return nil
 }
@@ -589,6 +698,7 @@ func Apply(content string, s Settings) (string, error) {
 		return "", fmt.Errorf("%s is a subdomain: it has no www name to redirect", newApex)
 	}
 	redirDirty := mode != info.Canonical || newApex != info.Apex
+	wantLogs := (s.Logs || info.LogFence) && !info.HandLogs
 	oldNames := []string{info.Apex, info.WWW}
 	canon := newApex
 	if mode == "www" {
@@ -694,6 +804,10 @@ func Apply(content string, s Settings) (string, error) {
 		before[main.end] = append(before[main.end], ind+tagBegin+"type"+note, ind+"include "+SnippetPath(wantType)+";", ind+tagEnd+"type")
 	}
 
+	logDomain := ""
+	if wantLogs {
+		logDomain = newApex
+	}
 	if redirDirty {
 		var rb *block
 		if len(l.reds) == 1 {
@@ -710,7 +824,7 @@ func Apply(content string, s Settings) (string, error) {
 			}
 		}
 		if mode != "both" {
-			gen, err := redirectBlock(lines, main, mode, newApex, newWWW, canon, note)
+			gen, err := redirectBlock(lines, main, mode, newApex, newWWW, canon, note, logDomain)
 			if err != nil {
 				return "", err
 			}
@@ -721,6 +835,24 @@ func Apply(content string, s Settings) (string, error) {
 			}
 		} else if rb != nil && de+1 < len(lines) && strings.TrimSpace(lines[de+1]) == "" {
 			drop[de+1] = true // the blank line that separated the removed block
+		}
+	}
+
+	if wantLogs || info.LogFence { // every server block that survives gets (or keeps, renamed) the site's own log files
+		for _, b := range l.all {
+			if drop[b.start] { // the redirect block is regenerated above, or removed
+				continue
+			}
+			dropFence(lines, b, "logs", drop)
+			if !wantLogs {
+				continue
+			}
+			for _, i := range b.direct {
+				if reServerName.MatchString(stripComment(lines[i])) {
+					after[i] = append(after[i], logFence(indent(lines[i]), newApex, note)...)
+					break
+				}
+			}
 		}
 	}
 
@@ -744,7 +876,7 @@ func Apply(content string, s Settings) (string, error) {
 
 // redirectBlock renders the fenced stand-alone redirect server block, reusing the main block's listen, ssl
 // and include lines (add-site.sh's alt_block).
-func redirectBlock(lines []string, main block, mode, apex, www, canon, note string) ([]string, error) {
+func redirectBlock(lines []string, main block, mode, apex, www, canon, note, logDomain string) ([]string, error) {
 	var listen, sslInc string
 	var ssl []string
 	var nameInd string
@@ -769,7 +901,11 @@ func redirectBlock(lines []string, main block, mode, apex, www, canon, note stri
 		from = apex
 	}
 	outer, in := indent(lines[main.start]), nameInd
-	g := []string{outer + tagBegin + "canonical" + note, outer + "server {", in + listen, in + "server_name " + from + ";", ""}
+	g := []string{outer + tagBegin + "canonical" + note, outer + "server {", in + listen, in + "server_name " + from + ";"}
+	if logDomain != "" {
+		g = append(g, logFence(in, logDomain, note)...)
+	}
+	g = append(g, "")
 	for _, s := range ssl {
 		g = append(g, in+s)
 	}
@@ -817,6 +953,8 @@ type Plan struct {
 	Changed       bool
 	Snippet       string // path of a snippet that doesn't exist yet and will be created ("" = none)
 	SnippetBody   string
+	LogsAdded     bool      // the site gets its own log files for the first time
+	LogMoves      []LogMove // existing log files renamed to match the new domain
 }
 
 // BuildPlan computes the save. lookup returns the domains of the certificate lineage called name (nil = none);
@@ -863,6 +1001,14 @@ func BuildPlan(orig, file string, s Settings, lookup func(name string) []string,
 			p.Snippet, p.SnippetBody = SnippetPath(t), body
 		} else {
 			return Plan{}, fmt.Errorf("snippet %s doesn't exist on this server and there is no template for it", SnippetPath(t))
+		}
+	}
+	if (s.Logs || info.LogFence) && !info.HandLogs {
+		p.LogsAdded = !info.LogFence
+		if d := info.LogDomain; d != "" && d != newApex {
+			oa, oe := LogFiles(d)
+			na, ne := LogFiles(newApex)
+			p.LogMoves = []LogMove{{oa, na}, {oe, ne}}
 		}
 	}
 	p.Changed = p.Final != orig || p.Renamed || p.NeedCert || p.Snippet != ""

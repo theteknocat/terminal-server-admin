@@ -497,11 +497,12 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 	if v := a.View(); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "ctrl+s review") {
 		t.Error("error should be shown in the editor")
 	}
-	if a.editor.errRow != 6 || strings.Contains(a.View(), errMark) {
-		t.Errorf("row 6 should be flagged and the tag stripped (errRow %d)", a.editor.errRow)
+	flagged := a.editor.errRow // a wrapped header line above can push line 7 down a screen row
+	if flagged < 6 || flagged != a.editor.screenRow(6) || strings.Contains(a.View(), errMark) {
+		t.Errorf("line 7 should be flagged and the tag stripped (errRow %d)", a.editor.errRow)
 	}
 	a.onKey("down") // the flag stays on its row when the cursor moves off
-	if a.editor.errRow != 6 || a.editor.errLine != 7 {
+	if a.editor.errRow != flagged || a.editor.errLine != 7 {
 		t.Error("flag must not follow the cursor")
 	}
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})

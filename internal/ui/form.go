@@ -116,7 +116,7 @@ func (f *form) dirty() bool { return f.state() != f.init0 }
 // settings converts the form into nginx.Settings; unchanged domain/docroot are left empty.
 func (f *form) settings() nginx.Settings {
 	st := f.state()
-	s := nginx.Settings{MaxUpload: st.upload, Domain: st.domain, Docroot: st.docroot}
+	s := nginx.Settings{MaxUpload: st.upload, Domain: st.domain, Docroot: st.docroot, Logs: true}
 	if f.www() && st.canon != f.init0.canon {
 		s.Canonical = canonMode(st.canon)
 	}
@@ -485,6 +485,13 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 	if p.Renamed {
 		steps = append(steps, "Rename "+name+" to "+nginx.Base(p.NewFile))
 	}
+	if p.LogsAdded {
+		a, e := nginx.LogFiles(newLogDomain(p, f))
+		steps = append(steps, "Give the site its own log files, "+a+" and "+e+" (old entries stay in the main logs)")
+	}
+	for _, m := range p.LogMoves {
+		steps = append(steps, "Move "+m.From+" (and its rotated copies) to "+m.To)
+	}
 	steps = append(steps, "Write the new config, run nginx -t, reload nginx (any failure restores the backup)")
 	var lines []string
 	lines = append(lines, "# Plan")
@@ -545,6 +552,13 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 	return nil
 }
 
+func newLogDomain(p nginx.Plan, f *form) string {
+	if d := f.settings().Domain; d != "" {
+		return d
+	}
+	return f.info.Apex
+}
+
 func stageNames(p nginx.Plan) []string {
 	var s []string
 	if p.NeedCert {
@@ -555,6 +569,9 @@ func stageNames(p nginx.Plan) []string {
 	}
 	if p.Renamed {
 		s = append(s, "rename")
+	}
+	if len(p.LogMoves) > 0 {
+		s = append(s, "move logs")
 	}
 	return append(s, "write")
 }
@@ -738,8 +755,11 @@ func (a *App) formView() string {
 	suffix := ""
 	if perr == nil {
 		file = plan.NewFile
-		if plan.Renamed {
+		switch {
+		case plan.Renamed:
 			suffix = "  " + fg(cAmber).Render("← renamed on save")
+		case plan.LogsAdded:
+			suffix = "  " + fg(cAmber).Render("← adds its own log files")
 		}
 	}
 	msgRow := "" // the blank row under the buttons: messages go here so the dialog never changes height

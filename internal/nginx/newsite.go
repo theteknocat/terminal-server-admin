@@ -40,7 +40,7 @@ func BuildNewSite(s NewSpec, vhostsDir string, exists func(path string) bool) (N
 	if !has(Types, s.Type) {
 		return NewPlan{}, fmt.Errorf("unknown site type %q", s.Type)
 	}
-	st := Settings{Type: s.Type, MaxUpload: s.MaxUpload}
+	st := Settings{Type: s.Type, MaxUpload: s.MaxUpload, Logs: true}
 	if err := validate(st); err != nil {
 		return NewPlan{}, err
 	}

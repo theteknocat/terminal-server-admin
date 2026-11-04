@@ -208,7 +208,20 @@ var demoIncludes = map[string]string{"ai-for-dummies.info": "static", "old-site.
 // demoRedirects: demo sites laid out like the real server (separate hand-written www -> bare redirect block).
 var demoRedirects = map[string]bool{"peter-epp.dev": true, "mementopoodles.ca": true, "ai-for-dummies.info": true}
 
+// demoNoLogs: demo sites that still log to the shared nginx logs (the form offers them their own log files on save).
+var demoNoLogs = map[string]bool{"misc.peter-epp.dev": true}
+
 func demoConfig(r row) string {
+	raw := demoRawConfig(r)
+	if !demoNoLogs[r.Domain] {
+		if out, err := nginx.Apply(raw, nginx.Settings{Logs: true}); err == nil {
+			return out
+		}
+	}
+	return raw
+}
+
+func demoRawConfig(r row) string {
 	names := strings.Join(r.Names, " ")
 	target, mainNames := "$host", names
 	if demoRedirects[r.Domain] {

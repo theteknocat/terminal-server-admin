@@ -59,6 +59,7 @@ func helpLines(w int) []string {
 	b("the server-level root and the ssl_certificate paths")
 	b("canonical: a separate HTTPS server block that 301s the non-canonical name (fenced; a hand-written one is recognised and only replaced when you change the mode)")
 	b("fenced lines inside the main HTTPS block: upload (client_max_body_size) and type (one include of a routing snippet)")
+	b("logs: a fenced access_log/error_log pair in every server block, so the site logs to /var/log/nginx/<domain>.access.log and <domain>.error.log. Saving a site that doesn't have it yet adds it (old entries stay in the main logs); a domain change renames the files, rotated copies included, so the names always match the site. A hand-written access_log/error_log in the file is left alone and nothing is added.")
 	p("The fences look like this, and the app adds an explanatory comment at the top of the file the first time it writes one:")
 	code("# tsa:begin upload (managed by Terminal Server Admin; ...)",
 		"client_max_body_size 64M;",
@@ -107,7 +108,7 @@ func helpLines(w int) []string {
 	p("To convert a site with hand-written routing: delete its own location / (and the PHP/proxy locations) in the editor, then pick a type. Laravel needs the docroot to end in /public. SPA + PHP API expects the API at <docroot>/../api/public/index.php.")
 
 	h("Changing the domain or docroot")
-	b("Domain: the config file is renamed to <domain>.conf, a new certificate for the domain and www.<domain> is issued (a dry run first), and the old certificate is left in place. DNS for both names must point at this server.")
+	b("Domain: the config file is renamed to <domain>.conf, the site's log files are renamed to match, a new certificate for the domain and www.<domain> is issued (a dry run first), and the old certificate is left in place. DNS for both names must point at this server.")
 	b("Docroot: only server-level root directives that equal the old docroot change. Other lines that mention it (alias, fastcgi paths, ...) are listed as a warning and left alone. Files are not moved.")
 	b("Apps that key settings by domain (e.g. Drupal multisite sites/<domain>) need their own update; this app doesn't do that.")
 
@@ -119,6 +120,7 @@ func helpLines(w int) []string {
 	b("Navigation: ctrl+up / ctrl+down (or PgUp / PgDn) move a page; ctrl+left / ctrl+right (or g / G, Home / End) jump to the newest / oldest entry. Terminals can't send the Mac Cmd key, so on a Mac use ctrl+arrows if the system keeps them (Mission Control may), otherwise PgUp/PgDn (fn+up/down) work.")
 	b("L: live updates (a new poll every 2 seconds). When the cursor is on the newest entry (the top) the list follows it; scroll back in time and your entry stays put. r reloads from disk, keeping your place.")
 	b("Site: error entries carry the site. Access entries only do once nginx's log_format records $host, which it doesn't by default. When no access line has a site, the screen says so; H shows the one-line change to nginx.conf as a diff and applies it with the usual backup, nginx -t and reload. Older lines stay without a site.")
+	b("Per-site logs: each <domain>.access.log / <domain>.error.log in /var/log/nginx is read too. Entries from them belong to that site whatever hostname they recorded, so history survives a rename; the HOST column then shows an old name in full. The main logs keep whatever no vhost handled.")
 	b("Only the newest few thousand entries per log are loaded, and 20,000 are kept while following.")
 
 	h("Keys")

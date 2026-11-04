@@ -64,6 +64,26 @@ echo "Wrote $F"
 // Base is the file name without directory, for display.
 func Base(file string) string { return filepath.Base(file) }
 
+// logMoveFuncs defines mvlogs OLD NEW (move OLD and its rotated copies to the NEW names, refusing to overwrite a
+// non-empty file: `nginx -t` creates the new, empty files first) and unmove (undo what mvlogs moved).
+const logMoveFuncs = `mvlogs() {
+  for f in "$1"*; do
+    [ -e "$f" ] || continue
+    t="$2${f#"$1"}"
+    if [ -s "$t" ]; then echo "refusing to move $f: $t already exists and isn't empty"; return 1; fi
+    mv -f "$f" "$t" || return 1
+    MOVED="$MOVED$f|$t
+"
+    echo "Moved log $f -> $t"
+  done
+}
+unmove() {
+  [ -n "$MOVED" ] || return 0
+  printf '%s' "$MOVED" | while IFS='|' read -r f t; do [ -n "$f" ] && mv -f "$t" "$f"; done || true
+  MOVED=
+}
+`
+
 // SaveScript runs a Plan as one transaction, modelled on add-site.sh:
 //
 //	backup -> (HTTP-only stage -> nginx -t -> reload -> certbot dry run -> certbot issue)
@@ -74,7 +94,8 @@ func Base(file string) string { return filepath.Base(file) }
 func SaveScript(p Plan, finalTmp, stageTmp, snippetTmp, backupDir string) string {
 	var b strings.Builder
 	b.WriteString("set -e\nB=" + sq(backupDir) + "\nF=" + sq(p.File) + "\nT=" + sq(p.NewFile) + "\nN=" + sq(finalTmp) + "\n")
-	b.WriteString("SN=" + sq(p.Snippet) + "\nSNT=" + sq(snippetTmp) + "\nCREATED=\n")
+	b.WriteString("SN=" + sq(p.Snippet) + "\nSNT=" + sq(snippetTmp) + "\nCREATED=\nMOVED=\n")
+	b.WriteString(logMoveFuncs)
 	b.WriteString(`mkdir -p -m 700 "$B"
 if [ "$T" != "$F" ] && [ -e "$T" ]; then echo "refusing: $T already exists"; exit 1; fi
 BK="$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
@@ -82,6 +103,7 @@ cp -p "$F" "$BK"
 echo "Backed up $F to $BK"
 restore() {
   echo "Restoring the previous configuration"
+  unmove
   if [ "$T" != "$F" ]; then rm -f "$T"; fi
   if [ -n "$CREATED" ]; then rm -f "$SN"; fi
   cp -p "$BK" "$F"
@@ -114,7 +136,13 @@ if ! ` + cb + `; then echo "Certificate issuance failed"; restore; exit 1; fi
 if [ "$T" != "$F" ]; then mv "$F" "$T"; echo "Renamed $F -> $T"; fi
 cat "$N" > "$T"
 echo "Wrote $T"
-if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; restore; exit 1; fi
+if nginx -t; then
+`)
+	for _, m := range p.LogMoves { // nginx keeps writing to the renamed file until the reload reopens it by the new path
+		b.WriteString("  mvlogs " + sq(m.From) + " " + sq(m.To) + ` || { restore; exit 1; }` + "\n")
+	}
+	b.WriteString(`  systemctl reload nginx && echo "nginx reloaded"
+else echo "nginx -t failed"; restore; exit 1; fi
 `)
 	return b.String()
 }

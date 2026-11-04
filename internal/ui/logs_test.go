@@ -110,7 +110,7 @@ func TestLogsFilters(t *testing.T) {
 		t.Fatal("enter picks the highlighted site")
 	}
 	for _, i := range lg.view {
-		if lg.all[i].Site != lg.site {
+		if lg.group(lg.all[i].Entry) != lg.site {
 			t.Fatal("only the chosen site's rows should show")
 		}
 	}
@@ -341,11 +341,11 @@ func TestLogsGroupByVhost(t *testing.T) {
 		}
 	}
 	for host, want := range map[string]string{"a.ca": "-", "www.a.ca": "www", "remote.a.ca": "remote", "mail.gone.com": "mail.gone.com"} {
-		if got := lg.prefix(host); got != want {
+		if got := prefix(host, lg.key(host)); got != want {
 			t.Errorf("prefix(%q) = %q, want %q", host, got, want)
 		}
 	}
-	lg.seen = map[string]bool{"a.ca": true, "www.a.ca": true, "remote.a.ca": true, "mail.gone.com": true}
+	lg.seen = map[[2]string]bool{{"", "a.ca"}: true, {"", "www.a.ca"}: true, {"", "remote.a.ca"}: true, {"", "mail.gone.com"}: true}
 	lg.site = "a.ca"
 	if lg.prefixW() != 6 {
 		t.Errorf("prefixW = %d", lg.prefixW())
@@ -368,5 +368,23 @@ func TestLogs444Toggle(t *testing.T) {
 	a.onKey("c")
 	if !lg.show444 {
 		t.Error("c should restore 444s")
+	}
+}
+
+func TestLogsPerSiteFileGroupsRenamedHosts(t *testing.T) {
+	lg := newLogState()
+	lg.setVhosts([]row{{Vhost: nginx.Vhost{Domain: "www.new.ca", Names: []string{"www.new.ca"}}}})
+	old := logs.Entry{Log: "new.ca", Site: "old.ca"} // written before a rename, still in the site's own file
+	if lg.group(old) != "new.ca" {
+		t.Error("an entry belongs to the site of the file it is in, whatever hostname it recorded")
+	}
+	if lg.group(logs.Entry{Site: "old.ca"}) != siteOther {
+		t.Error("the same host in the main log has no vhost")
+	}
+	if prefix("old.ca", "new.ca") != "old.ca" || prefix("www.new.ca", "new.ca") != "www" || prefix("new.ca", "new.ca") != "-" {
+		t.Error("prefixes")
+	}
+	if lg.key("www.new.ca") != "new.ca" {
+		t.Error("a vhost whose main name is www groups under the bare domain")
 	}
 }

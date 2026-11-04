@@ -61,7 +61,7 @@ Later (not MVP): SELinux denial viewer (`ausearch -m avc`, root), firewall view 
 `firewall-cmd --list-all`), fail2ban bans, DB list/backup freshness, Umami compose status
 (`docker` needs root), btop launcher.
 
-## Per-site log files (planned, not started)
+## Per-site log files (BUILT 2026-11-03, UNVERIFIED on the server)
 
 Why: today every vhost logs into the one `access.log` / `error.log`. The Logs screen has to guess the site from
 `$host` and group names (www, subdomains, strays) to cope, and a vhost rename splits its history across two
@@ -78,7 +78,14 @@ Decisions (user, 2026-11-03):
   from `api` inside one site.
 - No second copy into the main log (it would double the writes on a small box).
 
-Pieces:
+As built: saving a site in the settings form (ctrl+s; the save button is enabled because the config text changes) adds the
+fences, or renames them and moves the files when the domain changes. The new-site wizard writes them from the start.
+The Logs screen reads every `<domain>.access.log` / `<domain>.error.log` and groups its entries by the file's site, so a
+renamed site keeps its history (older hostnames show whole, in amber, in the HOST column). A hand-written
+`access_log`/`error_log` in a vhost makes the form leave logging alone. Not built: a way to switch it off again, and
+cleanup of a deleted site's logs.
+
+Pieces (the original plan):
 
 1. Managed fence `# tsa:begin logs` / `# tsa:end logs` in EVERY server block of a vhost (port-80 ACME block, redirect
    block, main block), holding the two directives. Same engine as the canonical/upload/type fences; damaged or
@@ -102,8 +109,9 @@ Pieces:
 
 To verify first (read-only, then on a throwaway vhost with the user present):
 
-- Does logrotate's rule cover `/var/log/nginx/*.log` (so the new files rotate)? If not, the app must add its own
-  drop-in. Rotated names are assumed to be dateext (`access.log-YYYYMMDD[.gz]`); unconfirmed.
+- CONFIRMED (read-only, 2026-11-03): `/etc/logrotate.d/nginx` rotates `/var/log/nginx/*.log` (daily, 10 kept,
+  compressed, `create 0640 nginx root`, USR1 to nginx), so the per-site files rotate with no extra config. The rotated
+  naming (`-YYYYMMDD` or `.1`) is unconfirmed; the reader and the rename script handle both.
 - Does `nginx -t` create the files, and what SELinux label do new files in `/var/log/nginx` get (nginx must be able
   to write them)?
 - A server-level `access_log` replaces the inherited one, `error_log` is allowed per server block: confirm on nginx

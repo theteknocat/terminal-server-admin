@@ -53,12 +53,12 @@ type logState struct {
 	updated     time.Time
 
 	showAcc, showErr bool
-	show444          bool              // nginx's 444: the connection was dropped on purpose (probes)
-	own              []string          // the vhosts' main domains, longest first
-	cls              [4]bool           // 2xx 3xx 4xx 5xx
-	site             string            // a group key: a vhost's main domain, or a host no vhost defines
-	seen             map[string]bool   // hostnames present in all
-	grp, pfx         map[string]string // host -> its vhost's main domain / the part before it ("-" = the domain itself)
+	show444          bool               // nginx's 444: the connection was dropped on purpose (probes)
+	own              []string           // the vhosts' main domains, longest first
+	cls              [4]bool            // 2xx 3xx 4xx 5xx
+	site             string             // a group key: a vhost's main domain, or a host no vhost defines
+	seen             map[[2]string]bool // (per-site log, hostname) pairs present in all
+	grp              map[string]string  // host -> its vhost's main domain
 	search           string
 	searching        bool
 	in               textinput.Model
@@ -75,7 +75,7 @@ func newLogState() *logState {
 	in.Prompt, in.Placeholder, in.CharLimit, in.Width = "", "type to filter", 80, 28
 	in.Cursor.SetMode(cursor.CursorStatic)
 	in.TextStyle, in.PlaceholderStyle = fg(cText), fg(cMute)
-	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8, show444: true, seen: map[string]bool{}}
+	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8, show444: true, seen: map[[2]string]bool{}}
 }
 
 // ensureLogs starts the first load when the Logs section comes on screen.
@@ -133,7 +133,7 @@ func (a *App) onLogs(m logsMsg) {
 			r := lg.all[lg.view[lg.cur]]
 			was = &r
 		}
-		lg.all, lg.seen = nil, map[string]bool{}
+		lg.all, lg.seen = nil, map[[2]string]bool{}
 	}
 	disordered := false
 	for _, e := range m.es {
@@ -141,7 +141,7 @@ func (a *App) onLogs(m logsMsg) {
 			disordered = true
 		}
 		lg.next++
-		lg.seen[e.Site] = true
+		lg.seen[[2]string{e.Log, e.Site}] = true
 		lg.all = append(lg.all, lrow{e, lg.next})
 	}
 	if disordered {
@@ -204,26 +204,18 @@ func isIdle(s string) bool {
 }
 
 // setVhosts learns which hostnames belong together: every server_name of a vhost maps to that vhost's main
-// domain. Hosts no vhost defines (mail.example.com probes, typos) stay separate, which is the point.
+// domain (without a leading www). Hosts no vhost defines (mail.example.com probes, typos) stay separate, which is the point.
 func (lg *logState) setVhosts(rows []row) {
-	lg.grp, lg.pfx, lg.own = map[string]string{}, map[string]string{}, nil
+	lg.grp, lg.own = map[string]string{}, nil
 	for _, r := range rows {
 		if r.Default || r.Domain == "" {
 			continue
 		}
-		lg.own = append(lg.own, r.Domain)
+		dom := strings.TrimPrefix(r.Domain, "www.")
+		lg.own = append(lg.own, dom)
 		for _, n := range r.Names {
-			if n == "_" || strings.ContainsAny(n, "*~") {
-				continue
-			}
-			lg.grp[n] = r.Domain
-			switch {
-			case n == r.Domain:
-				lg.pfx[n] = "-"
-			case strings.HasSuffix(n, "."+r.Domain):
-				lg.pfx[n] = strings.TrimSuffix(n, "."+r.Domain)
-			default:
-				lg.pfx[n] = n
+			if n != "_" && !strings.ContainsAny(n, "*~") {
+				lg.grp[n] = dom
 			}
 		}
 	}
@@ -248,28 +240,37 @@ func (lg *logState) key(host string) string {
 	return siteOther
 }
 
-// prefix is what precedes the main domain in a host: "-" for the domain itself, "www", "api", …
-func (lg *logState) prefix(host string) string {
-	if p, ok := lg.pfx[host]; ok {
-		return p
+// group is the site an entry belongs to: the per-site log file it came from (so a renamed site keeps its
+// history), else the group of its hostname. "" = no site recorded.
+func (lg *logState) group(e logs.Entry) string {
+	if e.Log != "" {
+		return e.Log
 	}
-	k := lg.key(host)
-	if k == host {
+	if e.Site == "" {
+		return ""
+	}
+	return lg.key(e.Site)
+}
+
+// prefix is what precedes the group's domain in a host: "-" for the domain itself, "www", "api", …;
+// a name that isn't under the domain (an old name before a rename) shows whole.
+func prefix(host, group string) string {
+	switch {
+	case host == group:
 		return "-"
+	case group != siteOther && strings.HasSuffix(host, "."+group):
+		return strings.TrimSuffix(host, "."+group)
 	}
-	if k == siteOther {
-		return host
-	}
-	return strings.TrimSuffix(host, "."+k)
+	return host
 }
 
 // prefixW is the width of the host-prefix column: nonzero only when the selected site has several hostnames.
 func (lg *logState) prefixW() int {
 	w, n := 0, 0
-	for h := range lg.seen {
-		if h != "" && lg.key(h) == lg.site {
+	for k := range lg.seen {
+		if k[1] != "" && lg.group(logs.Entry{Log: k[0], Site: k[1]}) == lg.site {
 			n++
-			w = max(w, len([]rune(lg.prefix(h))))
+			w = max(w, len([]rune(prefix(k[1], lg.site))))
 		}
 	}
 	if lg.site == siteOther {
@@ -283,7 +284,7 @@ func (lg *logState) prefixW() int {
 
 func (lg *logState) hasNoSite() bool {
 	for _, r := range lg.all {
-		if r.Site == "" {
+		if lg.group(r.Entry) == "" {
 			return true
 		}
 	}
@@ -302,7 +303,7 @@ func (lg *logState) keep(r lrow, q string) bool {
 	if r.Src == "access" && r.Status == 444 && !lg.show444 {
 		return false
 	}
-	if lg.site == siteNone && r.Site != "" || lg.site != siteNone && lg.key(r.Site) != lg.site {
+	if g := lg.group(r.Entry); lg.site == siteNone && g != "" || lg.site != siteNone && g != lg.site {
 		return false
 	}
 	return q == "" || strings.Contains(strings.ToLower(r.Raw), q)
@@ -351,7 +352,7 @@ func (lg *logState) sites() []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, r := range lg.all {
-		if k := lg.key(r.Site); r.Site != "" && !seen[k] {
+		if k := lg.group(r.Entry); k != "" && !seen[k] {
 			seen[k] = true
 			out = append(out, k)
 		}
@@ -362,7 +363,7 @@ func (lg *logState) sites() []string {
 
 func (lg *logState) hasSites() bool {
 	for _, r := range lg.all {
-		if r.Site != "" {
+		if lg.group(r.Entry) != "" {
 			return true
 		}
 	}
@@ -621,7 +622,7 @@ func (a *App) logsLines(w, h int) []string {
 			if _, ok := lg.grp[r.Site]; !ok {
 				col = fg(cAmber)
 			}
-			pre += col.Render(pad(trunc(lg.prefix(r.Site), hw), hw)) + " "
+			pre += col.Render(pad(trunc(prefix(r.Site, lg.site), hw), hw)) + " "
 		}
 		m1, m2 := logLines(r, c.msg)
 		line1 := pre + fg(cText).Render(m1)
@@ -796,8 +797,8 @@ func (a *App) openSitePicker() {
 	lg := a.lg
 	n := map[string]int{}
 	for _, r := range lg.all {
-		s := lg.key(r.Site)
-		if r.Site == "" {
+		s := lg.group(r.Entry)
+		if s == "" {
 			s = siteNone
 		}
 		n[s]++

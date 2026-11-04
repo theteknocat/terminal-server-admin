@@ -136,3 +136,36 @@ func TestMultiLineErrorEntry(t *testing.T) {
 		t.Errorf("message/raw should span all the lines: %q", e.Msg)
 	}
 }
+
+func TestPerSiteLogs(t *testing.T) {
+	dir := t.TempDir()
+	w := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := func(ip, path, host string) string {
+		return ip + ` - - [03/Nov/2026:10:00:00 -0600] "GET ` + path + ` HTTP/1.1" 200 5 "-" "ua" "-" "` + host + `"` + "\n"
+	}
+	w("access.log", line("1.1.1.1", "/main", "x.test"))
+	w("a.example.access.log", line("2.2.2.2", "/site", "a.example"))
+	w("a.example.access.log-20261102", line("2.2.2.2", "/rotated", "old.example"))
+	f := &Files{Dir: dir}
+	es, err := f.Load(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, e := range es {
+		got[e.Path] = e.Log
+	}
+	if len(es) != 3 || got["/main"] != "" || got["/site"] != "a.example" || got["/rotated"] != "a.example" {
+		t.Fatalf("entries should be tagged with the site of their file: %v", got)
+	}
+	// a site that starts logging later is picked up from its first byte
+	w("b.example.access.log", line("3.3.3.3", "/new", "b.example"))
+	more, _ := f.Poll()
+	if len(more) != 1 || more[0].Log != "b.example" || more[0].Path != "/new" {
+		t.Fatalf("a new per-site file should be polled: %+v", more)
+	}
+}

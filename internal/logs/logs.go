@@ -18,6 +18,7 @@ import (
 type Entry struct {
 	Time   time.Time
 	Src    string // "access" or "error"
+	Log    string // the site a per-site log file belongs to (from its name, e.g. example.com.access.log); "" = the main log
 	Site   string // access: $host (only if the log_format has it); error: server:
 	Client string
 	Raw    string
@@ -114,10 +115,37 @@ type Files struct {
 	off map[string]int64 // current files: how far Poll has read
 }
 
-var sources = []struct {
-	name  string
+type source struct {
+	name  string // file name without ".log": "access", "error", "example.com.access"
+	site  string // "" for the main logs
 	parse func(string) (Entry, bool)
-}{{"access", ParseAccess}, {"error", ParseError}}
+}
+
+// sources are the main access/error logs plus every per-site <domain>.access.log / <domain>.error.log.
+// It is looked up each time, so a site that starts logging while the screen is open is picked up.
+func (f *Files) sources() []source {
+	out := []source{{"access", "", ParseAccess}, {"error", "", ParseError}}
+	for _, k := range []struct {
+		kind  string
+		parse func(string) (Entry, bool)
+	}{{"access", ParseAccess}, {"error", ParseError}} {
+		m, _ := filepath.Glob(filepath.Join(f.Dir, "*."+k.kind+".log"))
+		sort.Strings(m)
+		for _, p := range m {
+			name := strings.TrimSuffix(filepath.Base(p), ".log")
+			out = append(out, source{name, strings.TrimSuffix(name, "."+k.kind), k.parse})
+		}
+	}
+	return out
+}
+
+// tag marks entries with the site of the per-site file they came from.
+func tag(es []Entry, site string) []Entry {
+	for i := range es {
+		es[i].Log = site
+	}
+	return es
+}
 
 // maxTail caps how much of one file is read, so a huge log can't swamp a small server.
 const maxTail = 8 << 20
@@ -129,7 +157,7 @@ func (f *Files) Load(want int) ([]Entry, error) {
 	var all []Entry
 	var firstErr error
 	found := false
-	for _, s := range sources {
+	for _, s := range f.sources() {
 		files := f.files(s.name)
 		var got []Entry
 		for i, p := range files {
@@ -144,7 +172,7 @@ func (f *Files) Load(want int) ([]Entry, error) {
 			if i == 0 {
 				f.off[p] = end
 			}
-			got = append(parseLines(lines, s.parse), got...)
+			got = append(tag(parseLines(lines, s.parse), s.site), got...)
 			if len(got) >= want {
 				break
 			}
@@ -167,7 +195,7 @@ func (f *Files) Poll() ([]Entry, error) {
 		f.off = map[string]int64{}
 	}
 	var all []Entry
-	for _, s := range sources {
+	for _, s := range f.sources() {
 		p := filepath.Join(f.Dir, s.name+".log")
 		st, err := os.Stat(p)
 		if err != nil {
@@ -193,7 +221,7 @@ func (f *Files) Poll() ([]Entry, error) {
 			continue
 		}
 		f.off[p] = off + int64(len(data))
-		all = append(all, parseLines(strings.Split(strings.TrimRight(string(data), "\n"), "\n"), s.parse)...)
+		all = append(all, tag(parseLines(strings.Split(strings.TrimRight(string(data), "\n"), "\n"), s.parse), s.site)...)
 	}
 	sortByTime(all)
 	return all, nil
