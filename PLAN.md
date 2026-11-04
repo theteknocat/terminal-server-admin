@@ -82,8 +82,8 @@ As built: saving a site in the settings form (ctrl+s; the save button is enabled
 fences, or renames them and moves the files when the domain changes. The new-site wizard writes them from the start.
 The Logs screen reads every `<domain>.access.log` / `<domain>.error.log` and groups its entries by the file's site, so a
 renamed site keeps its history (older hostnames show whole, in amber, in the HOST column). A hand-written
-`access_log`/`error_log` in a vhost makes the form leave logging alone. Not built: a way to switch it off again, and
-cleanup of a deleted site's logs.
+`access_log`/`error_log` in a vhost makes the form leave logging alone. There is deliberately no way to switch per-site
+logs off again (user decision, 2026-11-03).
 
 Pieces (the original plan):
 
@@ -104,8 +104,7 @@ Pieces (the original plan):
 5. Existing vhosts: a per-site action ("Give this site its own logs": diff, apply, reload). Old lines stay in the main
    log; only new traffic goes to the new files. `ai-for-dummies.info` belongs to a separate project session: leave it
    alone unless asked.
-6. Delete/disable: disabling keeps the logs. There is no site delete yet; when there is, ask what to do with the
-   logs rather than deleting them.
+6. Disable keeps the logs. Deleting a site (not built yet, see Future refinements) deletes its logs with it.
 
 To verify first (read-only, then on a throwaway vhost with the user present):
 
@@ -237,5 +236,13 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
 
 ## Future refinements
 
-- Per-site log files (section above), then php-fpm and certbot logs in the Logs screen.
+- Per-site log files: verify on the server (section above), then php-fpm and certbot logs in the Logs screen.
+- Site deletion (never built, not in the original plan; user wants it, 2026-11-03). Proposed: a destructive action on
+  a site, behind a confirmation that makes you type the domain. It backs the vhost up to `/var/backups/tsa`, removes the
+  vhost file, deletes the site's `<domain>.access.log` / `<domain>.error.log` and their rotated copies (decided), then
+  `nginx -t` and reload, restoring the vhost if the test fails. To decide before building: whether to also offer
+  `certbot delete --cert-name` (the rename flow leaves old certs behind, so likely yes, as a separate unticked option) and
+  the webroot, which defaults to being kept because mementopoodles.ca and lechiencollars.ca share one docroot and the
+  files may hold the only copy of a site. Snippets are never deleted: other sites may include them. Disabled vhosts
+  (`.conf.disabled`) and the leftover `foobar` test cert/webroot are the first things it would clean up.
 - Mouse support alongside the keyboard: click sidebar items, rows, form fields, radios and buttons; wheel scrolling in lists, pager and editor (Bubble Tea `tea.WithMouseCellMotion`). Keyboard stays fully functional (SSH terminals vary).
