@@ -290,6 +290,12 @@ func TestLogsDetailMultiLine(t *testing.T) {
 	checkFrame(t, a, "multi-line detail")
 }
 
+func TestSiteLabel(t *testing.T) {
+	if siteLabel("0.0.0.0:443") != "(no vhost) 0.0.0.0:443" || siteLabel("a.dev") != "a.dev" {
+		t.Error("siteLabel")
+	}
+}
+
 func TestIsIdle(t *testing.T) {
 	for s, want := range map[string]bool{"0.0.0.0": true, "0.0.0.0:443": true, "[::]:443": true, "peter-epp.dev": false, "": false} {
 		if isIdle(s) != want {

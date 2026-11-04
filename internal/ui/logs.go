@@ -475,7 +475,7 @@ func (a *App) logsLines(w, h int) []string {
 		chip("a", "access", lg.showAcc) + "  " + chip("e", "error", lg.showErr) + "    " +
 			chip("2", "2xx", lg.cls[0]) + " " + chip("3", "3xx", lg.cls[1]) + " " + chip("4", "4xx", lg.cls[2]) + " " + chip("5", "5xx", lg.cls[3]) + "    " + live,
 	}
-	site := lg.site
+	site := siteLabel(lg.site)
 	search := fg(cMute).Render("none")
 	switch {
 	case lg.searching:
@@ -711,7 +711,7 @@ func (a *App) openSitePicker() {
 	}
 	sel := 0
 	for i, s := range names {
-		items = append(items, fmt.Sprintf("%-28s %8s", s, count(n[s])))
+		items = append(items, fmt.Sprintf("%-28s %8s", siteLabel(s), count(n[s])))
 		if s == lg.site {
 			sel = i
 		}
@@ -776,4 +776,12 @@ func (a *App) pickerView() string {
 	}
 	l = append(l, "", fg(cMute).Render("↑/↓ choose   enter select   esc cancel"))
 	return frame(p.title, l, max(w, 40), len(l)+2, cAccent, cAccent)
+}
+
+// siteLabel is how a site is shown; the stored value stays the raw address.
+func siteLabel(s string) string {
+	if isIdle(s) {
+		return "(no vhost) " + s
+	}
+	return s
 }
