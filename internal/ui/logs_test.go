@@ -297,3 +297,22 @@ func TestIsIdle(t *testing.T) {
 		}
 	}
 }
+
+func TestLogsCtrlArrowNavigation(t *testing.T) {
+	a := openLogs(t, nil)
+	lg := a.lg
+	key := func(t tea.KeyType) { a.Update(tea.KeyMsg{Type: t, Alt: false}) }
+	key(tea.KeyCtrlRight)
+	if lg.cur != len(lg.view)-1 {
+		t.Fatalf("ctrl+right should reach the oldest entry, cur=%d", lg.cur)
+	}
+	key(tea.KeyCtrlUp)
+	if lg.cur >= len(lg.view)-1 {
+		t.Error("ctrl+up should page toward the newest")
+	}
+	key(tea.KeyCtrlDown)
+	key(tea.KeyCtrlLeft)
+	if lg.cur != 0 {
+		t.Errorf("ctrl+left should reach the newest entry, cur=%d", lg.cur)
+	}
+}

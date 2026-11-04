@@ -293,13 +293,13 @@ func (a *App) logsKey(k string) tea.Cmd {
 		lg.move(lg.cur - 1)
 	case "down", "j":
 		lg.move(lg.cur + 1)
-	case "pgup":
+	case "pgup", "ctrl+up":
 		lg.move(lg.cur - vis)
-	case "pgdown", " ":
+	case "pgdown", " ", "ctrl+down":
 		lg.move(lg.cur + vis)
-	case "g", "home":
+	case "g", "home", "ctrl+home", "ctrl+left":
 		lg.move(0)
-	case "G", "end":
+	case "G", "end", "ctrl+end", "ctrl+right":
 		lg.move(len(lg.view) - 1)
 	case "enter":
 		if len(lg.view) > 0 {
