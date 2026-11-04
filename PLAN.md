@@ -6,10 +6,9 @@ Not a Webmin replacement.
 
 ## Decisions to confirm with the user at session start
 
-1. **Language: Go + Bubble Tea / Lip Gloss / Bubbles** (recommended). One static binary, cross-compiled
-   here and `scp`'d to the server: no runtime or deps on a 765 MB box with full swap and Python 3.9.
-   Go isn't installed on this workstation (`brew install go`; linuxbrew is present). Alternative: Python
-   Textual — faster to write, but needs a venv + pip on the server.
+1. **Language: Go + Bubble Tea / Lip Gloss / Bubbles.** DECIDED and in use (Go 1.27, Bubble Tea v1). One static
+   binary, cross-compiled here and `scp`'d to the server: no runtime or deps on a 765 MB box with full swap and
+   Python 3.9.
 2. **Runs on the server as root** (`sudo tsa`, one interactive password at launch, in an SSH tty). Binary is
    installed system-wide at `/usr/local/bin/tsa` (root:root 755). Full management TUI, not a status viewer.
    Refuses to start unless euid 0, except with `--dry-run` or `--root DIR` (fixture mode).
@@ -53,12 +52,62 @@ Not a Webmin replacement.
    - Do NOT run `certbot --nginx` (this setup is `certonly --webroot`; the nginx plugin would rewrite
      hand-edited configs).
 4. **PHP settings** (the part you asked about — see next section).
-5. **Logs** — tail nginx access/error (`sudo tail` is allowlisted for `/var/log/nginx/*`), php-fpm
-   `/var/log/php-fpm/www-error.log` and `www-slow.log` (check read perms), with a text filter.
+5. **Logs** — BUILT for nginx access + error: merged newest-first list, two lines per entry, always filtered to one
+   site (grouped by vhost, see Status), source/status/444/text filters, live follow, detail view. Still to do:
+   php-fpm `/var/log/php-fpm/www-error.log` and `www-slow.log` and certbot's log (root-only; not inspected yet), and
+   per-site log files (next section).
 
 Later (not MVP): SELinux denial viewer (`ausearch -m avc`, root), firewall view (allowlisted
 `firewall-cmd --list-all`), fail2ban bans, DB list/backup freshness, Umami compose status
 (`docker` needs root), btop launcher.
+
+## Per-site log files (planned, not started)
+
+Why: today every vhost logs into the one `access.log` / `error.log`. The Logs screen has to guess the site from
+`$host` and group names (www, subdomains, strays) to cope, and a vhost rename splits its history across two
+hostnames. Giving each vhost its own files makes the site the file, and a rename keeps the history together.
+
+Decisions (user, 2026-11-03):
+
+- Each vhost logs to `/var/log/nginx/<domain>.access.log` and `<domain>.error.log`, where `<domain>` is the vhost's
+  CURRENT main domain. A rename changes the directives AND renames the files, so the names on disk always match the
+  site and nobody reading the server directly is confused. More code is accepted for that clarity.
+- The main `access.log` / `error.log` stay as they are and keep `$host` in `log_format main`: they receive whatever
+  no vhost handles (default server, failed TLS handshakes, probes for names no vhost serves).
+- Per-site files use the same `main` format (with `$host`) so the Logs screen's HOST column still tells `www`
+  from `api` inside one site.
+- No second copy into the main log (it would double the writes on a small box).
+
+Pieces:
+
+1. Managed fence `# tsa:begin logs` / `# tsa:end logs` in EVERY server block of a vhost (port-80 ACME block, redirect
+   block, main block), holding the two directives. Same engine as the canonical/upload/type fences; damaged or
+   multi-block files stay refused.
+2. New-site wizard and its templates write the fence from the start. The wizard's failure cleanup must not leave
+   stray log files.
+3. Rename: rewrite the fence, then move the files. Order matters because nginx holds the old files open and `nginx -t`
+   creates missing log files: write conf -> `nginx -t` -> move current + rotated files (`<old>.access.log`,
+   `.log-YYYYMMDD`, `.log.N`, `.gz`) to the new names, replacing a target only if it is empty (otherwise stop and
+   say so) -> reload. nginx keeps writing to the renamed inode until the reload reopens by the new path, so nothing
+   is lost. A failed reload or `nginx -t` restores the conf and moves the files back. Goes through the staged
+   `SaveScript` like the cert re-issue already does.
+4. Logs reader: `Feed` loads many files. A file's site comes from the vhost that names it in `access_log` /
+   `error_log` (so a hand-edited path still works); the main log keeps the host-based grouping. Rotated copies use the
+   same `.log-*` / `.log.N` globbing, per file name. The site picker lists vhosts by main domain as now.
+5. Existing vhosts: a per-site action ("Give this site its own logs": diff, apply, reload). Old lines stay in the main
+   log; only new traffic goes to the new files. `ai-for-dummies.info` belongs to a separate project session: leave it
+   alone unless asked.
+6. Delete/disable: disabling keeps the logs. There is no site delete yet; when there is, ask what to do with the
+   logs rather than deleting them.
+
+To verify first (read-only, then on a throwaway vhost with the user present):
+
+- Does logrotate's rule cover `/var/log/nginx/*.log` (so the new files rotate)? If not, the app must add its own
+  drop-in. Rotated names are assumed to be dateext (`access.log-YYYYMMDD[.gz]`); unconfirmed.
+- Does `nginx -t` create the files, and what SELinux label do new files in `/var/log/nginx` get (nginx must be able
+  to write them)?
+- A server-level `access_log` replaces the inherited one, `error_log` is allowed per server block: confirm on nginx
+  1.20.1.
 
 ## Per-site PHP settings — is it a big change? No.
 
@@ -105,31 +154,36 @@ Mechanism (VERIFY FIRST, then rely on it): per-vhost overrides without touching 
 Global defaults screen: edit a drop-in `/etc/php.d/99-tsa.ini` (root write) for server-wide values +
 `sudo systemctl reload php-fpm`. Show effective value, source (global / site override) per setting.
 
-## Suggested structure (Go)
+## Structure (Go, as built)
 
 ```text
-cmd/tsa/main.go            flags: --root DIR (fixture), --dry-run, --version
-internal/sys/              run commands, sudo wrapper, file read/write-with-backup, dry-run switch
-internal/nginx/            vhost parse (lightweight: server_name, root, listen, php?, proxy_pass, cert path,
-                           tsa-managed blocks), render (port of add-site.sh templates), test/reload
-internal/certs/            probe expiry, parse `certbot certificates`, renew
-internal/php/              read effective ini, managed PHP_VALUE block, global drop-in
-internal/ui/               bubbletea models per screen, shared lipgloss theme
-testdata/                  fixture vhosts copied from the server (strip nothing secret — vhosts have none)
+cmd/tsa/main.go     flags: --demo, --root DIR (fixtures), --dry-run; refuses non-root otherwise
+internal/sys/       command runner (streamed), metrics, DNS check, demo runner
+internal/nginx/     vhost.go parser; managed.go (fences, names/root/cert rewrites, BuildPlan); snippets.go (site-type
+                    snippets + templates); ops.go (safe write, staged SaveScript); newsite.go (BuildNewSite,
+                    NewSiteScript); logfmt.go (adds $host to log_format)
+internal/certs/     expiry probe, `certbot certificates` parser
+internal/logs/      access/error parsers, file + rotation + tail reader (Feed), demo feed
+internal/ui/        app.go (model, keys, jobs), view.go, screens.go, form.go (site settings), newsite.go (wizard),
+                    editor.go (built-in editor with flagged error line), pager.go, logs.go (Logs screen),
+                    help.go, source.go (real / fixture / demo data), theme.go
+testdata/           fixture vhosts and logs copied from the server
 ```
 
-Keep the nginx parser tiny (line/regex-based over this repo's own known patterns), not a full nginx
-grammar. Unknown constructs -> show raw, don't rewrite.
+Not created: `internal/php` (PHP settings are deferred). The nginx parser stays tiny (line/regex-based over this
+repo's own patterns), not a full grammar. Unknown constructs are shown raw, never rewritten.
 
 ## Build order
 
-1. Skeleton + dashboard, read-only against fixtures, then against the live server (read paths only).
-2. Certs screen (read + dry-run renew).
-3. Vhost enable/disable + safe-write pipeline (user runs it for the first time themselves).
-4. PHP settings + `client_max_body_size` pairing, verified on a throwaway test vhost first.
-5. Add-site wizard (port of `add-site.sh`; keep the script as the reference until parity).
-6. Logs screen, polish, `Makefile` (`make deploy` = cross-compile + `scp` to `peter:/tmp/tsa`; user then
-   runs `sudo install -m755 -o root -g root /tmp/tsa /usr/local/bin/tsa` themselves).
+1. DONE: skeleton, Overview, read-only against fixtures and the live server.
+2. DONE: Certs screen (list, renew, dry-run).
+3. DONE: enable/disable, safe-write pipeline, manual edit, per-site settings form, user-verified on the server.
+4. DEFERRED: PHP settings + `client_max_body_size` pairing, verified on a throwaway vhost first.
+5. DONE: new-site wizard (port of `add-site.sh`; the script remains the reference; the app's www handling is a
+   deliberate variation and must not be changed).
+6. DONE for nginx: Logs screen. NEXT: per-site log files, then php-fpm and certbot logs. Deploy is manual: `go build`,
+   `scp` to `peter:/tmp/tsaNN` (a new name each time, `scp` cannot overwrite a running binary), then the user runs
+   `sudo /tmp/tsaNN` or installs it to `/usr/local/bin/tsa` themselves. There is no Makefile.
 
 ## Testing
 
@@ -143,16 +197,30 @@ grammar. Unknown constructs -> show raw, don't rewrite.
 - Does anything intentionally rely on the 1 MB nginx body limit? (Unlikely, but check before raising.)
 - Wanted: color theme preference, and whether `btop` should be launchable from inside the app.
 
-## Status (2026-11-02)
+## Status (2026-11-03)
 
 Verified on the real server (by the user): sites settings form (upload fence set/clear, enable/disable, forced and dry-run
-cert renewal), the new-site wizard (`n` on Sites; subdomain create with cert issue), and subdomain rename with cert issue.
-Manual vhost edit in the TUI (HSTS fix on peter-epp.dev) also worked.
+cert renewal), the new-site wizard (`n` on Sites; subdomain create with cert issue), subdomain rename with cert issue,
+manual vhost edit (HSTS fix on peter-epp.dev), the editor's failed-save handling (text kept, offending line flagged in
+red, nginx's error shown above the hints), and the Logs screen including `H`, which added `$host` to `log_format main`
+through the diff + safe-write pipeline (access lines now carry the site).
+
+Logs screen, as built: newest first; always one site selected (default: first alphabetically, never an address or
+catch-all); `s` opens a site picker; `L` live follow (poll every 2 s), `r` reload; filters for access/error, 2xx-5xx, `d`
+for 444 (connection dropped on purpose), text search; ctrl+arrows page and jump (terminals can't send the Mac Cmd key);
+Enter opens labelled details. Grouping: a vhost's names and any other subdomain of its main domain sit under that
+domain, with a HOST column (`-`, `www`, `api`, ...) that is amber when no vhost defines the hostname; hosts under domains
+no vhost covers merge into `(other hosts)`; `_` shows as `(malformed requests)`, `0.0.0.0:443` as `(no vhost)`, bare IPs
+as `(by IP)`. Status markers on the site list fade after a few seconds; failed cert renewals persist.
+
+Findings: `peter-epp.dev`, `mementopoodles.ca` and `princessfarms.com` all have wildcard DNS A records pointing at the
+server, so scanners reach any made-up subdomain (those hit the default server and get a 444). `princessfarms.com` is no
+longer hosted but its DNS still points here: remove its records at name.com (user's call).
 
 Still UNVERIFIED on the server: canonical redirect blocks on an apex domain, the wizard's failure/cleanup paths, and the
 spa-api and laravel templates on a real nginx 1.20.1 (try on a throwaway vhost first).
 Deferred: PHP ini values via PHP_VALUE (verify mechanism on a throwaway vhost first), custom-block include file.
-Logs screen (nginx access + error merged; filters, live follow, detail view) is built, UNVERIFIED on the server. php-fpm and certbot logs are not included yet (their files need root to read and weren't inspected).
+Left on the server from testing, untouched until the user asks: the `foobaz` site and cert, the `foobar` cert and webroot.
 
 Site types are snippets (static/drupal/laravel/php/spa-api in /etc/nginx/snippets). drupal.conf is the user's own and is never
 generated or overwritten.
@@ -161,4 +229,5 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
 
 ## Future refinements
 
+- Per-site log files (section above), then php-fpm and certbot logs in the Logs screen.
 - Mouse support alongside the keyboard: click sidebar items, rows, form fields, radios and buttons; wheel scrolling in lists, pager and editor (Bubble Tea `tea.WithMouseCellMotion`). Keyboard stays fully functional (SSH terminals vary).
