@@ -32,18 +32,18 @@ Not a Webmin replacement.
 
 ## MVP screens
 
-1. **Dashboard** — table of vhosts: domain, enabled/disabled, type (static / PHP / proxy / redirect),
-   cert days-left (colour-coded, <30d amber, <14d red), webroot exists?. Header strip: nginx, php-fpm,
-   mariadb, docker, fail2ban, `certbot-renew.timer` active/inactive; latest backup file age
-   (`/var/backups/db`, incl. `umami/`). Keybinds on a selected site open the screens below.
+1. **Overview** — BUILT as four cards (Health, Usage, System information, Sites & certificates). Health lists
+   service states (nginx, php-fpm, mariadb, docker, fail2ban, `certbot-renew.timer`), certs expiring under 30 days,
+   unreadable vhosts and missing webroots. Sites shows domain, enabled state, type and cert days-left (colour-coded).
+   The latest-backup-age idea was not built.
 2. **Vhosts**
    - Add site: port the logic of `/var/home/peter/Server Management/add-site.sh` (domain validation, www
      handling 1/2/3, DNS pre-check, HTTP-only vhost -> certbot webroot -> full vhost, PHP yes/no). That
      script is the spec; keep its behaviour, drop its `read` prompts for TUI forms.
    - Enable/disable (rename + `nginx -t` + reload), view config (read-only pager), edit in the built-in
      editor, then diff review + validate+reload through the safe-write flow.
-   - Handle unreadable files (`stats.peter-epp.dev.conf` is 600 root): show "needs sudo" and read via
-     `sudo cat` on request.
+   - Unreadable files (`stats.peter-epp.dev.conf` is 600 root) only matter off-server: the app runs as root, so it
+     reads them directly, and unreadable ones show as a per-site error instead of crashing.
 3. **Certs**
    - List: from served-cert probe (no root) and/or `sudo certbot certificates` (allowlisted, passwordless).
    - Actions: dry-run renew (`sudo certbot renew --dry-run`), renew one (`sudo certbot renew --cert-name X`
