@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"sort"
@@ -51,8 +52,9 @@ type logState struct {
 	updated     time.Time
 
 	showAcc, showErr bool
-	cls              [4]bool // 2xx 3xx 4xx 5xx
-	site             string
+	cls              [4]bool           // 2xx 3xx 4xx 5xx
+	site             string            // a group key: a vhost's main domain, or a host no vhost defines
+	grp, pfx         map[string]string // host -> its vhost's main domain / the part before it ("-" = the domain itself)
 	search           string
 	searching        bool
 	in               textinput.Model
@@ -152,6 +154,7 @@ func (a *App) onLogs(m logsMsg) {
 			}
 		}
 	}
+	lg.setVhosts(a.rows)
 	lg.ensureSite()
 	lg.rebuild()
 	if atNewest && len(lg.view) > 0 { // following: stay on the newest entry
@@ -188,10 +191,59 @@ func (lg *logState) ensureSite() {
 	}
 }
 
-// isIdle reports a listen address ("0.0.0.0:443", "[::]:443") that nginx logs as the server when a
-// connection fails before any vhost matched (TLS handshake errors); it isn't a real site.
+// isIdle reports a "host" that is not a site: a listen address ("0.0.0.0:443", "[::]:443") that nginx logs
+// when a connection fails before any vhost matched, "_" (the catch-all's name, logged for requests too
+// malformed to carry a Host), or a bare IP (someone reaching the server by address).
 func isIdle(s string) bool {
-	return strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]")
+	return s == "_" || strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]") || net.ParseIP(s) != nil
+}
+
+// setVhosts learns which hostnames belong together: every server_name of a vhost maps to that vhost's main
+// domain. Hosts no vhost defines (mail.example.com probes, typos) stay separate, which is the point.
+func (lg *logState) setVhosts(rows []row) {
+	lg.grp, lg.pfx = map[string]string{}, map[string]string{}
+	for _, r := range rows {
+		if r.Default || r.Domain == "" {
+			continue
+		}
+		for _, n := range r.Names {
+			if n == "_" || strings.ContainsAny(n, "*~") {
+				continue
+			}
+			lg.grp[n] = r.Domain
+			switch {
+			case n == r.Domain:
+				lg.pfx[n] = "-"
+			case strings.HasSuffix(n, "."+r.Domain):
+				lg.pfx[n] = strings.TrimSuffix(n, "."+r.Domain)
+			default:
+				lg.pfx[n] = n
+			}
+		}
+	}
+}
+
+// key is the filter group a host belongs to.
+func (lg *logState) key(host string) string {
+	if g, ok := lg.grp[host]; ok {
+		return g
+	}
+	return host
+}
+
+// prefixW is the width of the host-prefix column: nonzero only when the selected site has several hostnames.
+func (lg *logState) prefixW() int {
+	w, n := 0, 0
+	for h, g := range lg.grp {
+		if g == lg.site {
+			n++
+			w = max(w, len([]rune(lg.pfx[h])))
+		}
+	}
+	if n < 2 {
+		return 0
+	}
+	return min(w, 12)
 }
 
 func (lg *logState) hasNoSite() bool {
@@ -212,7 +264,7 @@ func (lg *logState) keep(r lrow, q string) bool {
 			return false
 		}
 	}
-	if lg.site == siteNone && r.Site != "" || lg.site != siteNone && r.Site != lg.site {
+	if lg.site == siteNone && r.Site != "" || lg.site != siteNone && lg.key(r.Site) != lg.site {
 		return false
 	}
 	return q == "" || strings.Contains(strings.ToLower(r.Raw), q)
@@ -261,9 +313,9 @@ func (lg *logState) sites() []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, r := range lg.all {
-		if r.Site != "" && !seen[r.Site] {
-			seen[r.Site] = true
-			out = append(out, r.Site)
+		if k := lg.key(r.Site); r.Site != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
 		}
 	}
 	sort.Strings(out)
@@ -367,8 +419,11 @@ type logCols struct {
 	prefix      int // width of everything left of the message
 }
 
-func logLayout(w int) logCols {
-	const base = 2 + 15 + 1 + 3 + 1 + 6 + 1 // marker, time, src, status
+func logLayout(w, host int) logCols {
+	base := 2 + 15 + 1 + 3 + 1 + 6 + 1 // marker, time, src, status
+	if host > 0 {
+		base += host + 1
+	}
 	c := logCols{client: 15}
 	c.msg = w - base - c.client - 1
 	if c.msg < 34 {
@@ -487,10 +542,14 @@ func (a *App) logsLines(w, h int) []string {
 		fg(cAccent).Bold(true).Render("/")+" "+fg(cText).Render("search: ")+search+"    "+
 		fg(cMute).Render(fmt.Sprintf("%s of %s", count(len(lg.view)), count(len(lg.all)))))
 
-	c := logLayout(w)
+	hw := lg.prefixW()
+	c := logLayout(w, hw)
 	head := fmt.Sprintf("  %-15s %-3s %-6s ", "TIME", "SRC", "STATUS")
 	if c.client > 0 {
 		head += pad("CLIENT", c.client) + " "
+	}
+	if hw > 0 {
+		head += pad("HOST", hw) + " "
 	}
 	l = append(l, fg(cMute).Bold(true).Render(head+"MESSAGE"))
 
@@ -515,6 +574,9 @@ func (a *App) logsLines(w, h int) []string {
 		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("Jan 02 15:04:05"), 15)) + " " + src + " " + logStatusCell(r) + " "
 		if c.client > 0 {
 			pre += fg(cMute).Render(pad(trunc(orDash(r.Client), c.client), c.client)) + " "
+		}
+		if hw > 0 {
+			pre += fg(cAccent).Render(pad(trunc(lg.pfx[r.Site], hw), hw)) + " "
 		}
 		m1, m2 := logLines(r, c.msg)
 		line1 := pre + fg(cText).Render(m1)
@@ -689,8 +751,8 @@ func (a *App) openSitePicker() {
 	lg := a.lg
 	n := map[string]int{}
 	for _, r := range lg.all {
-		s := r.Site
-		if s == "" {
+		s := lg.key(r.Site)
+		if r.Site == "" {
 			s = siteNone
 		}
 		n[s]++
@@ -780,8 +842,13 @@ func (a *App) pickerView() string {
 
 // siteLabel is how a site is shown; the stored value stays the raw address.
 func siteLabel(s string) string {
-	if isIdle(s) {
+	switch {
+	case s == "_":
+		return "(malformed requests)"
+	case strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]"):
 		return "(no vhost) " + s
+	case isIdle(s):
+		return "(by IP) " + s
 	}
 	return s
 }

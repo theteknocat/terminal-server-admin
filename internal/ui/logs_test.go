@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/logs"
+	"tsa/internal/nginx"
 )
 
 type fakeFeed struct {
@@ -291,13 +292,13 @@ func TestLogsDetailMultiLine(t *testing.T) {
 }
 
 func TestSiteLabel(t *testing.T) {
-	if siteLabel("0.0.0.0:443") != "(no vhost) 0.0.0.0:443" || siteLabel("a.dev") != "a.dev" {
+	if siteLabel("0.0.0.0:443") != "(no vhost) 0.0.0.0:443" || siteLabel("a.dev") != "a.dev" || siteLabel("_") != "(malformed requests)" || siteLabel("1.2.3.4") != "(by IP) 1.2.3.4" {
 		t.Error("siteLabel")
 	}
 }
 
 func TestIsIdle(t *testing.T) {
-	for s, want := range map[string]bool{"0.0.0.0": true, "0.0.0.0:443": true, "[::]:443": true, "peter-epp.dev": false, "": false} {
+	for s, want := range map[string]bool{"0.0.0.0": true, "0.0.0.0:443": true, "[::]:443": true, "_": true, "1.2.3.4": true, "peter-epp.dev": false, "": false} {
 		if isIdle(s) != want {
 			t.Errorf("isIdle(%q) != %v", s, want)
 		}
@@ -320,5 +321,24 @@ func TestLogsCtrlArrowNavigation(t *testing.T) {
 	key(tea.KeyCtrlLeft)
 	if lg.cur != 0 {
 		t.Errorf("ctrl+left should reach the newest entry, cur=%d", lg.cur)
+	}
+}
+
+func TestLogsGroupByVhost(t *testing.T) {
+	lg := newLogState()
+	lg.setVhosts([]row{{Vhost: nginx.Vhost{Domain: "a.ca", Names: []string{"a.ca", "www.a.ca", "api.a.ca"}}}})
+	if lg.key("www.a.ca") != "a.ca" || lg.key("a.ca") != "a.ca" || lg.key("mail.a.ca") != "mail.a.ca" {
+		t.Error("only hosts a vhost defines should group")
+	}
+	if lg.pfx["a.ca"] != "-" || lg.pfx["www.a.ca"] != "www" || lg.pfx["api.a.ca"] != "api" {
+		t.Errorf("prefixes: %v", lg.pfx)
+	}
+	lg.site = "a.ca"
+	if lg.prefixW() != 3 {
+		t.Errorf("prefixW = %d", lg.prefixW())
+	}
+	lg.site = "mail.a.ca"
+	if lg.prefixW() != 0 {
+		t.Error("an ungrouped host needs no prefix column")
 	}
 }

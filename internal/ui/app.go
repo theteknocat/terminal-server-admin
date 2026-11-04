@@ -225,6 +225,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(cmds...)
 	case vhostsMsg:
 		a.rows, a.rowsErr, a.rowsReady = m.rows, m.err, true
+		if a.lg != nil {
+			a.lg.setVhosts(a.rows)
+			a.lg.ensureSite()
+			a.lg.rebuild()
+		}
 		a.siteCur = min(a.siteCur, max(0, len(a.rows)-1))
 		if a.selectDomain != "" {
 			a.siteCur = siteIndex(a.rows, a.selectDomain, a.siteCur)
