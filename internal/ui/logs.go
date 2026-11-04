@@ -27,8 +27,9 @@ const (
 	logKeep   = 20000 // entries kept in memory while following
 	logPollEv = 8     // ticks (250ms) between live polls
 	nginxConf = "/etc/nginx/nginx.conf"
-	siteNone  = "(no site)" // access lines from before log_format recorded the host
-	siteIdle  = "0.0.0.0"   // nginx's catch-all default server: never the default pick
+	siteNone  = "(no site)"     // access lines from before log_format recorded the host
+	siteOther = "(other hosts)" // hosts that are neither a vhost's names nor under one of its domains
+	siteIdle  = "0.0.0.0"       // nginx's catch-all default server: never the default pick
 )
 
 type lrow struct {
@@ -52,6 +53,8 @@ type logState struct {
 	updated     time.Time
 
 	showAcc, showErr bool
+	show444          bool              // nginx's 444: the connection was dropped on purpose (probes)
+	own              []string          // the vhosts' main domains, longest first
 	cls              [4]bool           // 2xx 3xx 4xx 5xx
 	site             string            // a group key: a vhost's main domain, or a host no vhost defines
 	seen             map[string]bool   // hostnames present in all
@@ -72,7 +75,7 @@ func newLogState() *logState {
 	in.Prompt, in.Placeholder, in.CharLimit, in.Width = "", "type to filter", 80, 28
 	in.Cursor.SetMode(cursor.CursorStatic)
 	in.TextStyle, in.PlaceholderStyle = fg(cText), fg(cMute)
-	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8, seen: map[string]bool{}}
+	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8, show444: true, seen: map[string]bool{}}
 }
 
 // ensureLogs starts the first load when the Logs section comes on screen.
@@ -197,17 +200,18 @@ func (lg *logState) ensureSite() {
 // when a connection fails before any vhost matched, "_" (the catch-all's name, logged for requests too
 // malformed to carry a Host), or a bare IP (someone reaching the server by address).
 func isIdle(s string) bool {
-	return s == "_" || strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]") || net.ParseIP(s) != nil
+	return s == "_" || s == siteOther || strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]") || net.ParseIP(s) != nil
 }
 
 // setVhosts learns which hostnames belong together: every server_name of a vhost maps to that vhost's main
 // domain. Hosts no vhost defines (mail.example.com probes, typos) stay separate, which is the point.
 func (lg *logState) setVhosts(rows []row) {
-	lg.grp, lg.pfx = map[string]string{}, map[string]string{}
+	lg.grp, lg.pfx, lg.own = map[string]string{}, map[string]string{}, nil
 	for _, r := range rows {
 		if r.Default || r.Domain == "" {
 			continue
 		}
+		lg.own = append(lg.own, r.Domain)
 		for _, n := range r.Names {
 			if n == "_" || strings.ContainsAny(n, "*~") {
 				continue
@@ -223,17 +227,25 @@ func (lg *logState) setVhosts(rows []row) {
 			}
 		}
 	}
+	sort.Slice(lg.own, func(i, j int) bool { return len(lg.own[i]) > len(lg.own[j]) }) // longest suffix wins
 }
 
-// key is the filter group a host belongs to.
+// key is the filter group a host belongs to: a vhost's name -> its main domain; any other subdomain of a main
+// domain -> that domain (probes like remote.example.com); everything else -> siteOther.
+// Addresses and "_" stay as they are.
 func (lg *logState) key(host string) string {
 	if g, ok := lg.grp[host]; ok {
 		return g
 	}
-	if r, ok := strings.CutPrefix(host, "www."); ok && r != "" { // www goes with its bare domain, vhost or not
-		return lg.key(r)
+	if host == "" || isIdle(host) {
+		return host
 	}
-	return host
+	for _, d := range lg.own {
+		if strings.HasSuffix(host, "."+d) {
+			return d
+		}
+	}
+	return siteOther
 }
 
 // prefix is what precedes the main domain in a host: "-" for the domain itself, "www", "api", …
@@ -241,10 +253,14 @@ func (lg *logState) prefix(host string) string {
 	if p, ok := lg.pfx[host]; ok {
 		return p
 	}
-	if lg.key(host) != host && strings.HasPrefix(host, "www.") {
-		return "www"
+	k := lg.key(host)
+	if k == host {
+		return "-"
 	}
-	return "-"
+	if k == siteOther {
+		return host
+	}
+	return strings.TrimSuffix(host, "."+k)
 }
 
 // prefixW is the width of the host-prefix column: nonzero only when the selected site has several hostnames.
@@ -255,6 +271,9 @@ func (lg *logState) prefixW() int {
 			n++
 			w = max(w, len([]rune(lg.prefix(h))))
 		}
+	}
+	if lg.site == siteOther {
+		return min(w, 26) // full hostnames
 	}
 	if n < 2 {
 		return 0
@@ -279,6 +298,9 @@ func (lg *logState) keep(r lrow, q string) bool {
 		if c := r.Status/100 - 2; c >= 0 && c < 4 && !lg.cls[c] {
 			return false
 		}
+	}
+	if r.Src == "access" && r.Status == 444 && !lg.show444 {
+		return false
 	}
 	if lg.site == siteNone && r.Site != "" || lg.site != siteNone && lg.key(r.Site) != lg.site {
 		return false
@@ -387,6 +409,9 @@ func (a *App) logsKey(k string) tea.Cmd {
 	case "e":
 		lg.showErr = !lg.showErr
 		lg.rebuild()
+	case "d":
+		lg.show444 = !lg.show444
+		lg.rebuild()
 	case "2", "3", "4", "5":
 		lg.cls[int(k[0]-'2')] = !lg.cls[int(k[0]-'2')]
 		lg.rebuild()
@@ -397,7 +422,7 @@ func (a *App) logsKey(k string) tea.Cmd {
 		lg.in.SetValue(lg.search)
 		return lg.in.Focus()
 	case "c":
-		lg.showAcc, lg.showErr, lg.cls, lg.search = true, true, [4]bool{true, true, true, true}, "" // the site stays: one is always chosen
+		lg.showAcc, lg.showErr, lg.show444, lg.cls, lg.search = true, true, true, [4]bool{true, true, true, true}, "" // the site stays: one is always chosen
 		lg.rebuild()
 	case "H":
 		return a.askLogHost()
@@ -544,7 +569,7 @@ func (a *App) logsLines(w, h int) []string {
 	live := chip("L", "live", lg.live)
 	l := []string{
 		chip("a", "access", lg.showAcc) + "  " + chip("e", "error", lg.showErr) + "    " +
-			chip("2", "2xx", lg.cls[0]) + " " + chip("3", "3xx", lg.cls[1]) + " " + chip("4", "4xx", lg.cls[2]) + " " + chip("5", "5xx", lg.cls[3]) + "    " + live,
+			chip("d", "444", lg.show444) + " " + chip("2", "2xx", lg.cls[0]) + " " + chip("3", "3xx", lg.cls[1]) + " " + chip("4", "4xx", lg.cls[2]) + " " + chip("5", "5xx", lg.cls[3]) + "    " + live,
 	}
 	site := siteLabel(lg.site)
 	search := fg(cMute).Render("none")
@@ -591,8 +616,12 @@ func (a *App) logsLines(w, h int) []string {
 		if c.client > 0 {
 			pre += fg(cMute).Render(pad(trunc(orDash(r.Client), c.client), c.client)) + " "
 		}
-		if hw > 0 {
-			pre += fg(cAccent).Render(pad(trunc(lg.prefix(r.Site), hw), hw)) + " "
+		if hw > 0 { // amber when no vhost defines this hostname
+			col := fg(cAccent)
+			if _, ok := lg.grp[r.Site]; !ok {
+				col = fg(cAmber)
+			}
+			pre += col.Render(pad(trunc(lg.prefix(r.Site), hw), hw)) + " "
 		}
 		m1, m2 := logLines(r, c.msg)
 		line1 := pre + fg(cText).Render(m1)
@@ -859,6 +888,8 @@ func (a *App) pickerView() string {
 // siteLabel is how a site is shown; the stored value stays the raw address.
 func siteLabel(s string) string {
 	switch {
+	case s == siteOther:
+		return s
 	case s == "_":
 		return "(malformed requests)"
 	case strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]"):

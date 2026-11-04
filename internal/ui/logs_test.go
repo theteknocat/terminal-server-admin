@@ -326,23 +326,47 @@ func TestLogsCtrlArrowNavigation(t *testing.T) {
 
 func TestLogsGroupByVhost(t *testing.T) {
 	lg := newLogState()
-	lg.setVhosts([]row{{Vhost: nginx.Vhost{Domain: "a.ca", Names: []string{"a.ca", "www.a.ca", "api.a.ca"}}}})
-	if lg.key("www.a.ca") != "a.ca" || lg.key("a.ca") != "a.ca" || lg.key("mail.a.ca") != "mail.a.ca" {
-		t.Error("only hosts a vhost defines should group")
+	lg.setVhosts([]row{
+		{Vhost: nginx.Vhost{Domain: "a.ca", Names: []string{"a.ca", "www.a.ca", "api.a.ca"}}},
+		{Vhost: nginx.Vhost{Domain: "m.a.ca", Names: []string{"m.a.ca"}}},
+	})
+	for host, want := range map[string]string{
+		"www.a.ca": "a.ca", "a.ca": "a.ca", "remote.a.ca": "a.ca", // a vhost name, or any subdomain of its domain
+		"x.m.a.ca": "m.a.ca", "m.a.ca": "m.a.ca", // the longest domain wins
+		"mail.gone.com": siteOther, "www.gone.com": siteOther, "gone.com": siteOther,
+		"1.2.3.4": "1.2.3.4", "_": "_", "0.0.0.0:443": "0.0.0.0:443",
+	} {
+		if got := lg.key(host); got != want {
+			t.Errorf("key(%q) = %q, want %q", host, got, want)
+		}
 	}
-	if lg.pfx["a.ca"] != "-" || lg.pfx["www.a.ca"] != "www" || lg.pfx["api.a.ca"] != "api" {
-		t.Errorf("prefixes: %v", lg.pfx)
+	for host, want := range map[string]string{"a.ca": "-", "www.a.ca": "www", "remote.a.ca": "remote", "mail.gone.com": "mail.gone.com"} {
+		if got := lg.prefix(host); got != want {
+			t.Errorf("prefix(%q) = %q, want %q", host, got, want)
+		}
 	}
-	if lg.key("www.gone.com") != "gone.com" || lg.prefix("www.gone.com") != "www" || lg.prefix("gone.com") != "-" {
-		t.Error("www should group with its bare domain even without a vhost")
-	}
-	lg.seen = map[string]bool{"a.ca": true, "www.a.ca": true, "api.a.ca": true, "mail.a.ca": true}
+	lg.seen = map[string]bool{"a.ca": true, "www.a.ca": true, "remote.a.ca": true, "mail.gone.com": true}
 	lg.site = "a.ca"
-	if lg.prefixW() != 3 {
+	if lg.prefixW() != 6 {
 		t.Errorf("prefixW = %d", lg.prefixW())
 	}
-	lg.site = "mail.a.ca"
-	if lg.prefixW() != 0 {
-		t.Error("an ungrouped host needs no prefix column")
+	lg.site = siteOther
+	if lg.prefixW() != len("mail.gone.com") {
+		t.Errorf("other hosts show full names, got %d", lg.prefixW())
+	}
+}
+
+func TestLogs444Toggle(t *testing.T) {
+	a := openLogs(t, nil)
+	lg := a.lg
+	lg.rebuild()
+	all := len(lg.view)
+	a.onKey("d")
+	if lg.show444 || len(lg.view) > all {
+		t.Error("d should hide 444s")
+	}
+	a.onKey("c")
+	if !lg.show444 {
+		t.Error("c should restore 444s")
 	}
 }
