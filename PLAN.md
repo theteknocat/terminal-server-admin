@@ -51,7 +51,13 @@ Not a Webmin replacement.
      next run (`systemctl list-timers certbot-renew.timer`), reload nginx after.
    - Do NOT run `certbot --nginx` (this setup is `certonly --webroot`; the nginx plugin would rewrite
      hand-edited configs).
-4. **PHP settings** (the part you asked about — see next section).
+4. **PHP Settings** — BUILT as a read-only overview of the installed PHP (version, key php.ini values with PHP's own
+   default shown when a key is unset, loaded extensions). `e` opens a small form for the common server-wide defaults
+   (memory, upload and input size, execution and input time, input vars, max file uploads, timezone, display errors); only
+   fields you change are edited in `/etc/php.ini` (the commented line is activated, else the value is appended). Its
+   "Edit php.ini" button opens the whole file in the built-in editor. Every save is a diff review, then backup, write, a
+   check (the file must not add PHP startup errors; `php-fpm -t`), then a graceful `systemctl reload php-fpm`, restoring
+   the backup on any failure. Per-site overrides are in the next section.
 5. **Logs** — BUILT for nginx access + error: merged newest-first list, two lines per entry, always filtered to one
    site (grouped by vhost, see Status), source/status/444/text filters, live follow, detail view. Still to do:
    php-fpm `/var/log/php-fpm/www-error.log` and `www-slow.log` and certbot's log (root-only; not inspected yet), and
@@ -171,8 +177,9 @@ UI (design): the site form becomes tabs across the top of the modal so it is sma
 (the settings above, only for PHP-capable sites), Certificate. No "Advanced" tab until there is nginx config to put in it.
 A legacy `upload` fence (client_max_body_size only) is read as the input size.
 
-Global defaults (later): a drop-in `/etc/php.d/99-tsa.ini` for server-wide values + `systemctl reload php-fpm`, showing the
-effective value and its source per setting.
+Global defaults (BUILT, user-tested): see screen 4 above. Decision: edit `/etc/php.ini` itself rather than a `99-tsa.ini` drop-in,
+so the whole file stays visible and editable in one place. Per-site `max_file_uploads` is also a PHP_INI_PERDIR value and works
+through the same PHP_VALUE fence.
 
 ## Structure (Go, as built)
 
@@ -185,12 +192,14 @@ internal/nginx/     vhost.go parser; managed.go (fences, names/root/cert rewrite
 internal/certs/     expiry probe, `certbot certificates` parser
 internal/logs/      access/error parsers, file + rotation + tail reader (Feed), demo feed
 internal/ui/        app.go (model, keys, jobs), view.go, screens.go, form.go (site settings), newsite.go (wizard),
-                    editor.go (built-in editor with flagged error line), pager.go, logs.go (Logs screen),
-                    help.go, source.go (real / fixture / demo data), theme.go
+                    editor.go + editbuf.go + editfind.go (built-in editor: own line buffer that draws only visible
+                    rows, nginx/ini colouring, find/replace, flagged error line), pager.go, logs.go (Logs screen),
+                    phpscreen.go + phpform.go (PHP Settings screen and its defaults form), icons.go (Nerd Font
+                    icon choice), help.go, source.go (real / fixture / demo data), theme.go
 testdata/           fixture vhosts and logs copied from the server
 ```
 
-Not created: `internal/php` (PHP settings are deferred). The nginx parser stays tiny (line/regex-based over this
+Not created: `internal/php` (php.ini parsing lives in `internal/nginx/phpini.go`). The nginx parser stays tiny (line/regex-based over this
 repo's own patterns), not a full grammar. Unknown constructs are shown raw, never rewritten.
 
 ## Build order
@@ -198,12 +207,16 @@ repo's own patterns), not a full grammar. Unknown constructs are shown raw, neve
 1. DONE: skeleton, Overview, read-only against fixtures and the live server.
 2. DONE: Certs screen (list, renew, dry-run).
 3. DONE: enable/disable, safe-write pipeline, manual edit, per-site settings form, user-verified on the server.
-4. DEFERRED: PHP settings + `client_max_body_size` pairing, verified on a throwaway vhost first.
+4. DONE: per-site PHP settings + `client_max_body_size` pairing (verified on a throwaway vhost), and the global PHP Settings screen.
 5. DONE: new-site wizard (port of `add-site.sh`; the script remains the reference; the app's www handling is a
    deliberate variation and must not be changed).
-6. DONE for nginx: Logs screen. NEXT: per-site log files, then php-fpm and certbot logs. Deploy is manual: `go build`,
-   `scp` to `peter:/tmp/tsaNN` (a new name each time, `scp` cannot overwrite a running binary), then the user runs
-   `sudo /tmp/tsaNN` or installs it to `/usr/local/bin/tsa` themselves. There is no Makefile.
+6. DONE: Logs screen (nginx access + error, per-site log files). NEXT: mouse support, then php-fpm and certbot logs, then
+   site deletion. Deploy is manual: `go build`, `scp` to the one fixed name `peter:/tmp/tsa-test` (overwritten each time;
+   the old numbered copies were deleted at the user's request), then the user runs `sudo /tmp/tsa-test` or installs it to
+   `/usr/local/bin/tsa` themselves. There is no Makefile.
+7. DONE: UI polish pass: redundant help text removed, docroot's `/var/www/vhosts/` shown as a fixed prefix, framework
+   docroot warnings (Laravel `/public`, Drupal `/web` or `/docroot`), aligned fields, optional Nerd Font icons
+   (`I` in the menu, kept in `/etc/tsa/config`).
 
 ## Testing
 
@@ -217,7 +230,7 @@ repo's own patterns), not a full grammar. Unknown constructs are shown raw, neve
 - Does anything intentionally rely on the 1 MB nginx body limit? (Unlikely, but check before raising.)
 - Wanted: color theme preference, and whether `btop` should be launchable from inside the app.
 
-## Status (2026-11-03)
+## Status (2026-11-03; later work is in the sections above)
 
 Verified on the real server (by the user): sites settings form (upload fence set/clear, enable/disable, forced and dry-run
 cert renewal), the new-site wizard (`n` on Sites; subdomain create with cert issue), subdomain rename with cert issue,
