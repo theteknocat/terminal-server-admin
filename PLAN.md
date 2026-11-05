@@ -271,7 +271,7 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
 ## Future refinements
 
 - Per-site log files: user-verified on all vhosts (2026-11-03). php-fpm and certbot logs: built as picker entries (see Logs above); certbot lines inside a site's own view are not built.
-- Site deletion: BUILT (`D` on Sites), UNVERIFIED on the server. A dialog lists what will happen, with a red warning that the
+- Site deletion: BUILT (`D` on Sites), user-verified on a throwaway subdomain (2026-11-05). Open question, left as is for now: the backup of the vhost it keeps in `/var/backups/tsa` (never pruned). A dialog lists what will happen, with a red warning that the
   certificate will be DELETED and a green note that the files will NOT be deleted. Decisions: the vhost is moved into
   `/var/backups/tsa` as `<file>.deleted-<time>` (that is the backup), then `nginx -t` + reload, and if the test fails the vhost
   goes straight back and nothing else is touched; only after that are the site's own `<domain>.access.log*` / `.error.log*`
