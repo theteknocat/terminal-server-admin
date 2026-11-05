@@ -36,3 +36,27 @@ func TestRealVhostsAcceptLogs(t *testing.T) {
 		}
 	}
 }
+
+// TestRealSnippetGetsTheLine: set TSA_REAL_VHOSTS to a directory holding a copy of snippets/drupal.conf as drupal.snippet.
+func TestRealSnippetGetsTheLine(t *testing.T) {
+	dir := os.Getenv("TSA_REAL_VHOSTS")
+	if dir == "" {
+		t.Skip("TSA_REAL_VHOSTS not set")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "drupal.snippet"))
+	if err != nil {
+		t.Skip("no drupal.snippet copy")
+	}
+	out, ok := AddPHPParam(string(b))
+	if !ok {
+		t.Fatal("expected the real drupal snippet to need the line")
+	}
+	for i, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "PHP_VALUE") {
+			t.Logf("line %d: %s", i+1, l)
+		}
+	}
+	if strings.Count(out, phpParam) != 1 {
+		t.Errorf("want exactly one insertion, got %d", strings.Count(out, phpParam))
+	}
+}

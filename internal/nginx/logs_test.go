@@ -235,8 +235,8 @@ func TestPHPAdoptsHandWrittenBodyLimit(t *testing.T) {
 	if ParseSettings(orig).HandUpload != "64M" {
 		t.Fatal("test setup: expected a hand-written limit")
 	}
-	if kept := mustApply(t, orig, Settings{PHP: &PHPValues{}}); !strings.Contains(kept, "    client_max_body_size 64M;\n") || strings.Contains(kept, "tsa:begin upload") {
-		t.Fatalf("with no size set the hand-written limit stays:\n%s", kept)
+	if blank := mustApply(t, orig, Settings{PHP: &PHPValues{}}); strings.Contains(blank, "client_max_body_size") {
+		t.Fatalf("cleared values fall back to the server default: the hand-written limit goes too:\n%s", blank)
 	}
 	out := mustApply(t, orig, Settings{PHP: &PHPValues{Post: "64"}})
 	if strings.Count(out, "client_max_body_size") != 1 || !strings.Contains(out, "tsa:begin upload") || ParseSettings(out).HandUpload != "" {
@@ -244,5 +244,84 @@ func TestPHPAdoptsHandWrittenBodyLimit(t *testing.T) {
 	}
 	if again := mustApply(t, out, Settings{PHP: &PHPValues{Post: "64"}}); again != out {
 		t.Fatal("not idempotent")
+	}
+}
+
+func TestPHPIniDefaultsAndFile(t *testing.T) {
+	v := ParsePHPIni("; comment\nupload_max_filesize = 64M\npost_max_size = 72M\nmemory_limit=256M\nmax_execution_time = 30\n", "memory_limit = 512M\n")
+	if v.Upload != "64M" || v.Post != "72M" || v.Memory != "512M" || v.Exec != "30" || v.Vars != "1000" || v.PostMB() != "72" {
+		t.Fatalf("%+v", v)
+	}
+	if ParsePHPIni().Post != "8M" {
+		t.Error("PHP's own defaults apply when no file sets a value")
+	}
+	if !strings.Contains(DefaultsFile("72"), "client_max_body_size 72M;") || DefaultsFile("") != "" {
+		t.Error("DefaultsFile")
+	}
+	var p Plan
+	p.NeedDefaults("", false, "72")
+	if p.DefaultsBody == "" || !p.Changed {
+		t.Fatal("a missing defaults file must be written")
+	}
+	p = Plan{}
+	p.NeedDefaults(DefaultsFile("72"), true, "72")
+	if p.DefaultsBody != "" || p.Changed {
+		t.Fatal("an up-to-date defaults file is left alone")
+	}
+	p.NeedDefaults(DefaultsFile("72"), true, "100")
+	if !strings.Contains(p.DefaultsBody, "100M") {
+		t.Fatal("a changed php.ini value updates the file")
+	}
+}
+
+func TestPHPParamInsertion(t *testing.T) {
+	// a hand-written PHP location in the vhost gets the line once
+	out := mustApply(t, fixture(t, "peter-epp.dev.conf"), Settings{PHP: &PHPValues{}})
+	if n := strings.Count(out, phpParam); n != 1 || !strings.Contains(out, "fastcgi_pass unix:/run/php-fpm/www.sock;\n        "+phpParam) {
+		t.Fatalf("want the param once, right after fastcgi_pass, got %d:\n%s", n, out)
+	}
+	if again := mustApply(t, out, Settings{PHP: &PHPValues{Upload: "10"}}); strings.Count(again, phpParam) != 1 {
+		t.Fatal("must not add the line twice")
+	}
+	if untouched := mustApply(t, fixture(t, "peter-epp.dev.conf"), Settings{}); strings.Contains(untouched, phpParam) {
+		t.Fatal("a form that passes no PHP values must not touch the locations")
+	}
+	// snippets
+	snip := "location ~ \\.php$ {\n    include fastcgi_params;\n    fastcgi_pass unix:/run/php-fpm/www.sock;\n}\n\nlocation / {\n    try_files $uri =404;\n}\n"
+	if !LacksPHPParam(snip) {
+		t.Fatal("snippet lacks the param")
+	}
+	got, ok := AddPHPParam(snip)
+	if !ok || strings.Count(got, phpParam) != 1 || !strings.Contains(got, "fastcgi_pass unix:/run/php-fpm/www.sock;\n    "+phpParam) || LacksPHPParam(got) {
+		t.Fatalf("snippet edit:\n%s", got)
+	}
+	if again, ok := AddPHPParam(got); ok || again != got {
+		t.Fatal("snippet edit must be idempotent")
+	}
+	if _, ok := AddPHPParam("location / {\n    try_files $uri =404;\n}\n"); ok {
+		t.Fatal("a snippet with no PHP location needs nothing")
+	}
+}
+
+func TestExtrasScript(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	dir := t.TempDir()
+	df, se := filepath.Join(dir, "tsa-php.conf"), filepath.Join(dir, "drupal.conf")
+	os.WriteFile(se, []byte("location ~ \\.php$ {\n    fastcgi_pass x;\n}\n"), 0o644)
+	body, _ := AddPHPParam("location ~ \\.php$ {\n    fastcgi_pass x;\n}\n")
+	script := "set -e\nB=" + sq(filepath.Join(dir, "bak")) + "\nDF=" + sq(df) + "\nSE=" + sq(se) + "\nDFNEW=\nDFBK=\nSEBK=\n" + extrasScript(DefaultsFile("72"), body)
+	if out, err := exec.Command("bash", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(df); string(b) != DefaultsFile("72") {
+		t.Errorf("defaults file: %q", b)
+	}
+	if b, _ := os.ReadFile(se); string(b) != body+"" && string(b) != body {
+		t.Errorf("snippet: %q want %q", b, body)
+	}
+	if bk, _ := filepath.Glob(filepath.Join(dir, "bak", "drupal.conf.bak-*")); len(bk) != 1 {
+		t.Errorf("the snippet must be backed up first: %v", bk)
 	}
 }

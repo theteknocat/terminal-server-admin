@@ -64,6 +64,34 @@ echo "Wrote $F"
 // Base is the file name without directory, for display.
 func Base(file string) string { return filepath.Base(file) }
 
+// heredoc embeds text literally in a script (quoted delimiter: no expansion), ending in a newline.
+func heredoc(delim, text string) string {
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	return "<<'" + delim + "'\n" + text + delim + "\n"
+}
+
+// extrasScript writes the managed defaults file ($DF) and edits an existing snippet ($SE), keeping backups so the
+// caller's restore/cleanup can undo both. Both go in before nginx -t validates the new config.
+func extrasScript(defaultsBody, editBody string) string {
+	var b strings.Builder
+	if defaultsBody != "" {
+		b.WriteString(`mkdir -p -m 700 "$B"
+if [ -e "$DF" ]; then DFBK="$B/$(basename "$DF").bak-$(date +%Y%m%d-%H%M%S)"; cp -p "$DF" "$DFBK"; else DFNEW=1; fi
+cat > "$DF" ` + heredoc("TSA_DEFAULTS_EOF", defaultsBody) + `chmod 644 "$DF"
+echo "Wrote $DF (nginx's default request body limit follows php.ini)"
+`)
+	}
+	if editBody != "" {
+		b.WriteString(`SEBK="$B/$(basename "$SE").bak-$(date +%Y%m%d-%H%M%S)"
+cp -p "$SE" "$SEBK"
+cat > "$SE" ` + heredoc("TSA_SNIPPET_EOF", editBody) + `echo "Added the PHP_VALUE line to $SE (backup $SEBK)"
+`)
+	}
+	return b.String()
+}
+
 // logMoveFuncs defines mvlogs OLD NEW (move OLD and its rotated copies to the NEW names, refusing to overwrite a
 // non-empty file: `nginx -t` creates the new, empty files first) and unmove (undo what mvlogs moved).
 const logMoveFuncs = `mvlogs() {
@@ -94,7 +122,7 @@ unmove() {
 func SaveScript(p Plan, finalTmp, stageTmp, snippetTmp, backupDir string) string {
 	var b strings.Builder
 	b.WriteString("set -e\nB=" + sq(backupDir) + "\nF=" + sq(p.File) + "\nT=" + sq(p.NewFile) + "\nN=" + sq(finalTmp) + "\n")
-	b.WriteString("SN=" + sq(p.Snippet) + "\nSNT=" + sq(snippetTmp) + "\nCREATED=\nMOVED=\n")
+	b.WriteString("SN=" + sq(p.Snippet) + "\nSNT=" + sq(snippetTmp) + "\nCREATED=\nMOVED=\nDFNEW=\nDFBK=\nSEBK=\nDF=" + sq(DefaultsPath) + "\nSE=" + sq(p.EditPath) + "\n")
 	b.WriteString(logMoveFuncs)
 	b.WriteString(`mkdir -p -m 700 "$B"
 if [ "$T" != "$F" ] && [ -e "$T" ]; then echo "refusing: $T already exists"; exit 1; fi
@@ -106,6 +134,8 @@ restore() {
   unmove
   if [ "$T" != "$F" ]; then rm -f "$T"; fi
   if [ -n "$CREATED" ]; then rm -f "$SN"; fi
+  if [ -n "$DFNEW" ]; then rm -f "$DF"; elif [ -n "$DFBK" ]; then cp -p "$DFBK" "$DF"; fi
+  if [ -n "$SEBK" ]; then cp -p "$SEBK" "$SE"; fi
   cp -p "$BK" "$F"
   if nginx -t; then systemctl reload nginx; fi
   echo "Restored"
@@ -132,6 +162,7 @@ echo "Issuing the certificate"
 if ! ` + cb + `; then echo "Certificate issuance failed"; restore; exit 1; fi
 `)
 	}
+	b.WriteString(extrasScript(p.DefaultsBody, p.EditBody))
 	b.WriteString(`if [ -n "$SN" ] && [ ! -e "$SN" ]; then cat "$SNT" > "$SN"; chmod 644 "$SN"; CREATED=1; echo "Created snippet $SN"; fi
 if [ "$T" != "$F" ]; then mv "$F" "$T"; echo "Renamed $F -> $T"; fi
 cat "$N" > "$T"

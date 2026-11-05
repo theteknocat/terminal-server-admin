@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,7 +32,9 @@ type Source struct {
 	Metrics     func(n int) sys.Metrics
 	Info        func() [][2]string
 	ReadConfig  func(file string) (string, error)
-	DNS         func(names []string) []string // warnings; empty = fine
+	ReadFile    func(path string) (string, error) // snippets, the nginx defaults file, php.ini (under --root in fixture mode)
+	PHPIni      func() nginx.PHPIni               // the server-wide PHP values sites fall back to
+	DNS         func(names []string) []string     // warnings; empty = fine
 	DirExists   func(path string) bool
 	FileExists  func(path string) bool
 	WriteConfig func(oldFile, newFile, content string) // demo only: real writes happen in the job script
@@ -48,9 +51,27 @@ func newSource(o Opts) Source {
 		DirExists:  func(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() },
 		FileExists: func(p string) bool { _, err := os.Stat(filepath.Join(o.Root, p)); return err == nil },
 		ReadConfig: func(f string) (string, error) { b, err := os.ReadFile(f); return string(b), err },
-		Runner:     sys.Exec{},
-		Logs:       &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx")},
-		Metrics:    func(int) sys.Metrics { return sys.ReadMetrics() },
+		ReadFile:   func(p string) (string, error) { b, err := os.ReadFile(filepath.Join(o.Root, p)); return string(b), err },
+		PHPIni: func() nginx.PHPIni {
+			var texts []string
+			read := func(p string) {
+				if b, err := os.ReadFile(filepath.Join(o.Root, p)); err == nil {
+					texts = append(texts, string(b))
+				}
+			}
+			read("/etc/php.ini")
+			extra, _ := filepath.Glob(filepath.Join(o.Root, "/etc/php.d/*.ini"))
+			sort.Strings(extra)
+			for _, f := range extra {
+				if b, err := os.ReadFile(f); err == nil {
+					texts = append(texts, string(b))
+				}
+			}
+			return nginx.ParsePHPIni(texts...)
+		},
+		Runner:  sys.Exec{},
+		Logs:    &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx")},
+		Metrics: func(int) sys.Metrics { return sys.ReadMetrics() },
 		Vhosts: func() ([]row, error) {
 			vs, err := nginx.List(o.Root)
 			if err != nil {
@@ -164,6 +185,21 @@ func demoSource() Source {
 			return p == nginx.SnippetPath("static") || p == nginx.SnippetPath("drupal")
 		},
 		WriteConfig: func(oldF, newF, c string) { delete(files, oldF); files[newF] = c },
+		ReadFile: func(p string) (string, error) {
+			if c, ok := files[p]; ok {
+				return c, nil
+			}
+			switch p {
+			case nginx.SnippetPath("drupal"):
+				return demoDrupalSnippet, nil
+			case nginx.DefaultsPath:
+				return nginx.DefaultsFile("72"), nil
+			}
+			return "", os.ErrNotExist
+		},
+		PHPIni: func() nginx.PHPIni {
+			return nginx.ParsePHPIni("upload_max_filesize = 64M\npost_max_size = 72M\nmemory_limit = 256M\nmax_execution_time = 30\n")
+		},
 		ReadConfig: func(f string) (string, error) {
 			if c, ok := files[f]; ok {
 				return c, nil
@@ -246,6 +282,15 @@ func demoRawConfig(r row) string {
 	b.WriteString("\n    location / {\n        try_files $uri $uri/ =404;\n    }\n}\n")
 	return b.String()
 }
+
+// demoDrupalSnippet: the demo's snippet already passes the per-site settings on.
+const demoDrupalSnippet = `location ~ '\.php$|^/update.php' {
+    fastcgi_split_path_info ^(.+?\.php)(|/.*)$;
+    include fastcgi_params;
+    fastcgi_pass unix:/run/php-fpm/www.sock;
+    fastcgi_param PHP_VALUE $site_php_value;
+}
+`
 
 const demoNginxConf = `http {
     log_format  main  '$remote_addr - $remote_user [$time_local] "$request" '

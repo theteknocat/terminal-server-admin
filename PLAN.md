@@ -160,6 +160,13 @@ the input size and replaced by the managed one. A static site has no PHP tab con
 once the PHP location passes `PHP_VALUE` (the generated snippets do; drupal.conf and peter-epp.dev's `@api` need the line by hand,
 after every PHP vhost has been re-saved). Verified: foobaz.peter-epp.dev (Custom PHP, generated php.conf) served `upload_max_filesize=100M`, `post_max_size=108M` from `ini_get` against server-wide 64M/72M, so PHP_VALUE with the `\n` string reaches PHP-FPM. Still to do: the drupal.conf and peter-epp @api lines, by hand.
 
+Follow-ups (2026-11-05, built, unverified): saving a PHP site also (1) adds the `fastcgi_param PHP_VALUE` line itself (comment-marked) to
+hand-written PHP locations in the vhost and to the snippet its type includes, the shared snippet only once every vhost that
+includes it has the php fence; (2) manages `/etc/nginx/conf.d/tsa-php.conf` = `client_max_body_size <php.ini post_max_size>`
+so only a site that overrides the input size carries its own limit (a hand-written or cleared limit is replaced/removed); (3) the form's placeholders
+are the real php.ini values (read from /etc/php.ini + /etc/php.d, since the CLI's max_execution_time is 0 where FPM's is 30). Clearing
+all fields leaves an empty fence and falls back to the defaults; the snippet line is never removed automatically.
+
 UI (design): the site form becomes tabs across the top of the modal so it is smaller: Site (domain, docroot, type, canonical), PHP
 (the settings above, only for PHP-capable sites), Certificate. No "Advanced" tab until there is nginx config to put in it.
 A legacy `upload` fence (client_max_body_size only) is read as the input size.

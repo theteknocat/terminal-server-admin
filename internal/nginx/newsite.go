@@ -25,6 +25,7 @@ type NewPlan struct {
 	Stage, Final        string   // HTTP-only vhost, then the full vhost
 	Snippet             string   // snippet to create from a template ("" = none needed)
 	SnippetBody         string
+	DefaultsBody        string // content for DefaultsPath when a PHP site needs nginx's default body limit file ("" = none)
 }
 
 // BuildNewSite produces the vhost for a new site. The final config is a plain skeleton run through Apply,
@@ -94,7 +95,7 @@ func BuildNewSite(s NewSpec, vhostsDir string, exists func(path string) bool) (N
 func NewSiteScript(p NewPlan, finalTmp, stageTmp, snippetTmp string) string {
 	var b strings.Builder
 	b.WriteString("set -e\nF=" + sq(p.File) + "\nR=" + sq(p.Docroot) + "\nA=" + sq(p.Acme) + "\nS=" + sq(stageTmp) + "\nN=" + sq(finalTmp) + "\n")
-	b.WriteString("SN=" + sq(p.Snippet) + "\nSNT=" + sq(snippetTmp) + "\nCREATED=\n")
+	b.WriteString("SN=" + sq(p.Snippet) + "\nSNT=" + sq(snippetTmp) + "\nCREATED=\nB=" + sq(BackupDir) + "\nDF=" + sq(DefaultsPath) + "\nDFNEW=\nDFBK=\n")
 	d := ""
 	for _, n := range p.Names {
 		d += " -d " + sq(n)
@@ -105,6 +106,7 @@ cleanup() {
   echo "Removing the new vhost"
   rm -f "$F"
   if [ -n "$CREATED" ]; then rm -f "$SN"; fi
+  if [ -n "$DFNEW" ]; then rm -f "$DF"; elif [ -n "$DFBK" ]; then cp -p "$DFBK" "$DF"; fi
   if nginx -t; then systemctl reload nginx; fi
   echo "Cleaned up (webroot directories, if any were created, are left in place)"
 }
@@ -118,7 +120,7 @@ if ! ` + cb + ` --dry-run; then echo "Dry run failed: no certificate was issued"
 echo "Issuing the certificate"
 if ! ` + cb + `; then echo "Certificate issuance failed"; cleanup; exit 1; fi
 if [ -n "$SN" ] && [ ! -e "$SN" ]; then cat "$SNT" > "$SN"; chmod 644 "$SN"; CREATED=1; echo "Created snippet $SN"; fi
-cat "$N" > "$F"
+` + extrasScript(p.DefaultsBody, "") + `cat "$N" > "$F"
 echo "Wrote the full vhost $F"
 if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; cleanup; exit 1; fi
 `)

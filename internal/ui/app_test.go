@@ -632,3 +632,41 @@ func TestFormTabs(t *testing.T) {
 	}
 	checkFrame(t, a, "php tab static")
 }
+
+func TestPHPFormPlaceholdersAndSnippetEdit(t *testing.T) {
+	a := loadedApp(t)
+	// the shared drupal snippet doesn't pass the settings on yet
+	bare := "location ~ \\.php$ {\n    include fastcgi_params;\n    fastcgi_pass unix:/run/php-fpm/www.sock;\n}\n"
+	read := a.src.ReadFile
+	a.src.ReadFile = func(p string) (string, error) {
+		if p == nginx.SnippetPath("drupal") {
+			return bare, nil
+		}
+		return read(p)
+	}
+	openFormFor(t, a, "mementopoodles.ca")
+	f := a.form
+	if f.pUpload.Placeholder != "64" || f.pPost.Placeholder != "72" || f.pMem.Placeholder != "256" || f.pExec.Placeholder != "30" {
+		t.Errorf("placeholders should be the php.ini values: %q %q %q %q", f.pUpload.Placeholder, f.pPost.Placeholder, f.pMem.Placeholder, f.pExec.Placeholder)
+	}
+	if strings.Contains(ansiStrip(a.formView()), "1 MB") {
+		t.Error("no note about nginx's body limit on the form")
+	}
+	plan, err := a.formPlan()
+	if err != nil || plan.EditPath != nginx.SnippetPath("drupal") || !strings.Contains(plan.EditBody, "PHP_VALUE $site_php_value;") || !plan.Changed {
+		t.Fatalf("the snippet should get the line when every including vhost has the fence: %+v %v", plan, err)
+	}
+	// lechiencollars.ca includes the same snippet: without its fence the snippet must wait
+	r := a.rows[siteIdx(a, "lechiencollars.ca")]
+	c, _ := a.src.ReadConfig(r.File)
+	i, j := strings.Index(c, "    # tsa:begin php"), strings.Index(c, "    # tsa:end php\n")
+	if i < 0 || j < 0 {
+		t.Fatal("demo config should have a php fence")
+	}
+	a.src.WriteConfig(r.File, r.File, c[:i]+c[j+len("    # tsa:end php\n"):])
+	f.planOK = false
+	plan, _ = a.formPlan()
+	if plan.EditPath != "" || !strings.Contains(plan.EditDeferred, "lechiencollars.ca") {
+		t.Fatalf("the snippet edit must wait for lechiencollars.ca: %+v", plan)
+	}
+}

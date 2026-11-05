@@ -930,7 +930,7 @@ func Apply(content string, s Settings) (string, error) {
 			}
 		}
 	}
-	if wantPHP && body != "" && info.HandUpload != "" { // the managed limit replaces a hand-written one (the review shows the removal)
+	if wantPHP && s.PHP != nil && info.HandUpload != "" { // the managed limit (or the server default, when blank) replaces a hand-written one; the review shows the removal
 		for _, i := range main.direct {
 			if !drop[i] && reBodySize.MatchString(stripComment(lines[i])) {
 				drop[i] = true
@@ -954,6 +954,13 @@ func Apply(content string, s Settings) (string, error) {
 	}
 	if wantPHP {
 		after[nameLine] = append(after[nameLine], ind+tagBegin+"php"+note, ind+vals.setLine(), ind+tagEnd+"php")
+	}
+	if wantPHP && s.PHP != nil { // hand-written PHP locations (not the snippets') pass the settings on too
+		for _, i := range phpParamSpots(lines, main.start+1, main.end-1) {
+			if !drop[i] {
+				after[i] = append(after[i], indent(lines[i])+phpParam+phpParamNote)
+			}
+		}
 	}
 	if wantType != "" && (wantType != cur || info.Type != "") { // keep an existing fence; add one on a change
 		if strings.TrimSpace(lines[main.end]) != "}" {
@@ -1111,6 +1118,10 @@ type Plan struct {
 	Changed       bool
 	Snippet       string // path of a snippet that doesn't exist yet and will be created ("" = none)
 	SnippetBody   string
+	DefaultsBody  string // content for DefaultsPath, when that file must be (re)written ("" = leave it)
+	EditPath      string // an existing snippet that gets the PHP_VALUE line ("" = none)
+	EditBody      string
+	EditDeferred  string    // why the snippet couldn't be edited yet (another site that includes it has no php fence)
 	LogsAdded     bool      // the site gets its own log files for the first time
 	LogMoves      []LogMove // existing log files renamed to match the new domain
 }
@@ -1196,3 +1207,17 @@ func ValidDomain(d string) bool { return reDomain.MatchString(d) }
 
 // Quote single-quotes s for safe use in a shell script.
 func Quote(s string) string { return sq(s) }
+
+// NeedDefaults marks the managed defaults file for writing when it is missing or out of date.
+func (p *Plan) NeedDefaults(cur string, exists bool, post string) {
+	if want := DefaultsFile(post); want != "" && (!exists || cur != want) {
+		p.DefaultsBody, p.Changed = want, true
+	}
+}
+
+// NeedSnippetEdit marks an existing snippet for the PHP_VALUE line if its PHP locations lack it.
+func (p *Plan) NeedSnippetEdit(path, cur string) {
+	if body, ok := AddPHPParam(cur); ok {
+		p.EditPath, p.EditBody, p.Changed = path, body, true
+	}
+}

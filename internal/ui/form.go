@@ -69,6 +69,10 @@ type form struct {
 	pUpload, pPost, pMem textinput.Model // PHP tab: MB, MB, MB
 	pExec, pVars         textinput.Model // seconds, count
 	postManual           bool            // the input size was typed over; otherwise it follows the upload size
+	plan                 nginx.Plan      // cache for formPlan
+	planErr              error
+	planKey              formState
+	planOK               bool
 	tab                  int
 	canon                int
 	typ                  int  // index into nginx.Types, -1 = none
@@ -307,7 +311,13 @@ func (a *App) openForm() tea.Cmd {
 		val string
 	}{{&f.pUpload, php.Upload}, {&f.pPost, php.Post}, {&f.pMem, php.Memory}, {&f.pExec, php.Exec}, {&f.pVars, php.Vars}} {
 		*in.m = newInput(in.val, 8, 7)
-		in.m.Placeholder = "default"
+	}
+	ini := a.phpIni()
+	for m, raw := range map[*textinput.Model]string{&f.pUpload: ini.Upload, &f.pPost: ini.Post, &f.pMem: ini.Memory, &f.pExec: ini.Exec, &f.pVars: ini.Vars} {
+		m.Placeholder = raw
+		if mb := nginx.SizeToMB(raw); mb != "" && m != &f.pExec && m != &f.pVars {
+			m.Placeholder = mb
+		}
 	}
 	if !f.postManual {
 		f.syncPost()
@@ -470,9 +480,17 @@ func (a *App) nothingToSave() bool {
 	return err == nil && !plan.Changed && !(f.renew && f.due)
 }
 
+// formPlan is cached per form state: building it reads other files (snippets, the other vhosts).
 func (a *App) formPlan() (nginx.Plan, error) {
 	f := a.form
-	return nginx.BuildPlan(f.orig, f.row.File, f.settings(), a.certLookup, a.src.FileExists)
+	if st := f.state(); !f.planOK || f.planKey != st {
+		p, err := nginx.BuildPlan(f.orig, f.row.File, f.settings(), a.certLookup, a.src.FileExists)
+		if err == nil {
+			a.phpExtras(f, &p)
+		}
+		f.plan, f.planErr, f.planKey, f.planOK = p, err, st, true
+	}
+	return f.plan, f.planErr
 }
 
 func (a *App) formSave() tea.Cmd {
@@ -598,6 +616,12 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 	if p.Renamed {
 		steps = append(steps, "Rename "+name+" to "+nginx.Base(p.NewFile))
 	}
+	if p.DefaultsBody != "" {
+		steps = append(steps, "Write "+nginx.DefaultsPath+" so nginx's default request body limit follows php.ini")
+	}
+	if p.EditPath != "" {
+		steps = append(steps, "Add the PHP_VALUE line to the PHP location(s) in "+p.EditPath+" (backup kept)")
+	}
 	if p.LogsAdded {
 		a, e := nginx.LogFiles(newLogDomain(p, f))
 		steps = append(steps, "Give the site its own log files, "+a+" and "+e+" (old entries stay in the main logs)")
@@ -628,6 +652,21 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 		for _, l := range strings.Split(strings.TrimRight(p.SnippetBody, "\n"), "\n") {
 			lines = append(lines, "+"+l)
 		}
+	}
+	if p.DefaultsBody != "" {
+		lines = append(lines, "", "# Managed file: "+nginx.DefaultsPath)
+		for _, l := range strings.Split(strings.TrimRight(p.DefaultsBody, "\n"), "\n") {
+			lines = append(lines, "+"+l)
+		}
+	}
+	if p.EditPath != "" {
+		cur, _ := a.src.ReadFile(p.EditPath)
+		lines = append(lines, "")
+		lines = append(lines, unifiedDiff(cur, p.EditBody, nginx.Base(p.EditPath))...)
+	}
+	if p.EditDeferred != "" {
+		lines = append(lines, "", "# The PHP_VALUE line is NOT added to the shared snippet yet: these sites include it without the php fence,",
+			"# so nginx -t would fail for them. Save them from the form first ("+p.EditDeferred+").")
 	}
 
 	script := nginx.SaveScript(p, finTmp, stgTmp, snpTmp, nginx.BackupDir)
@@ -719,6 +758,12 @@ func (a *App) demoApplySave(p nginx.Plan, v nginx.Settings, old row) {
 		a.src.WriteConfig(old.File, p.NewFile, p.Final)
 		if p.Snippet != "" {
 			a.src.WriteConfig("", p.Snippet, p.SnippetBody)
+		}
+		if p.DefaultsBody != "" {
+			a.src.WriteConfig("", nginx.DefaultsPath, p.DefaultsBody)
+		}
+		if p.EditPath != "" {
+			a.src.WriteConfig("", p.EditPath, p.EditBody)
 		}
 	}
 	sort.Slice(a.rows, func(x, y int) bool { return a.rows[x].Domain < a.rows[y].Domain })
@@ -838,13 +883,7 @@ func (a *App) formView() string {
 		l = append(l,
 			row(stopPHPUpload, fg(cFaint).Render(pad("Max upload size", 19))+in(f.pUpload, 8)+" MB  "+fg(cMute).Render("largest single file")),
 			row(stopPHPPost, fg(cFaint).Render(pad("Max input size", 19))+in(f.pPost, 8)+" MB"+auto))
-		l = append(l, lbl("", fg(cMute).Render("The whole request: also sets nginx's body limit.")))
-		switch {
-		case f.info.HandUpload != "":
-			l = append(l, lbl("", fg(cAmber).Render("The hand-written client_max_body_size "+f.info.HandUpload+" is replaced when saved.")))
-		case st.php.Upload == "" && st.php.EffectivePost() == "":
-			l = append(l, lbl("", fg(cAmber).Render("nginx rejects request bodies over 1 MB until an input size is set.")))
-		}
+		l = append(l, lbl("", fg(cMute).Render("Placeholders show the server-wide php.ini values.")))
 		l = append(l, "", head("Resources"),
 			row(stopPHPMem, fg(cFaint).Render(pad("Memory limit", 19))+in(f.pMem, 8)+" MB"),
 			row(stopPHPExec, fg(cFaint).Render(pad("Max execution time", 19))+in(f.pExec, 8)+" seconds  "+fg(cMute).Render("0 = no limit")),

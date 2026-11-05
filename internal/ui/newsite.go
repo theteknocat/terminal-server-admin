@@ -225,6 +225,12 @@ func (a *App) newSiteReview() tea.Cmd {
 		n.msg = err.Error()
 		return nil
 	}
+	if nginx.PHPType(spec.Type) { // a PHP site relies on the managed default body limit
+		var d nginx.Plan
+		cur, err := a.src.ReadFile(nginx.DefaultsPath)
+		d.NeedDefaults(cur, err == nil, a.phpIni().PostMB())
+		plan.DefaultsBody = d.DefaultsBody
+	}
 	warn := a.src.DNS(plan.Names)
 	if len(warn) == 0 {
 		return a.openNewReview(plan)
@@ -281,6 +287,9 @@ func (a *App) openNewReview(p nginx.NewPlan) tea.Cmd {
 	)
 	if p.Snippet != "" {
 		steps = append(steps, "Create the snippet "+p.Snippet+" from a template (only because it doesn't exist yet)")
+	}
+	if p.DefaultsBody != "" {
+		steps = append(steps, "Write "+nginx.DefaultsPath+" so nginx's default request body limit follows php.ini")
 	}
 	steps = append(steps, "Write the full vhost, run nginx -t, reload nginx (any failure removes the new vhost)")
 	lines := []string{"# Plan"}
