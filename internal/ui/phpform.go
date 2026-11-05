@@ -261,7 +261,7 @@ func (a *App) pfEdit() tea.Cmd {
 	}
 	orig := a.pf.text
 	a.pf = nil
-	e := &editor{orig: orig, title: "php.ini"}
+	e := &editor{orig: orig, title: "php.ini", kind: "ini"}
 	e.save = func(text string) tea.Cmd {
 		if text == orig {
 			a.note("No changes")

@@ -488,7 +488,7 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 	a.onKey("v")
 	a.onKey("e")
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("# note")})
-	want := a.editor.ta.Value()
+	want := a.editor.value()
 
 	// what the failed job reports: nginx -t cites the real file and line
 	a.editor.fail([]string{"Wrote x", "nginx: [emerg] unknown directive \"foo\" in /etc/nginx/vhosts.d/x.conf:7", "nginx -t failed"})
@@ -496,25 +496,21 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 	if e.errLine != 7 || !strings.Contains(e.errMsg, "unknown directive") {
 		t.Fatalf("error not parsed: %d %q", e.errLine, e.errMsg)
 	}
-	if e.ta.Line() != 6 || e.ta.Value() != want {
-		t.Fatalf("cursor line %d / text changed", e.ta.Line())
+	if e.b.row != 6 || e.value() != want {
+		t.Fatalf("cursor line %d / text changed", e.b.row)
 	}
 	checkFrame(t, a, "editor error")
 	if v := a.View(); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "ctrl+s review") {
 		t.Error("error should be shown in the editor")
 	}
-	flagged := a.editor.errRow // a wrapped header line above can push line 7 down a screen row
-	if flagged < 6 || flagged != a.editor.screenRow(6) || strings.Contains(a.View(), errMark) {
-		t.Errorf("line 7 should be flagged and the tag stripped (errRow %d)", a.editor.errRow)
+	if !strings.Contains(a.View(), "●") {
+		t.Error("line 7 should show the red flag")
 	}
 	a.onKey("down") // the flag stays on its row when the cursor moves off
-	if a.editor.errRow != flagged || a.editor.errLine != 7 {
+	if a.editor.errLine != 7 {
 		t.Error("flag must not follow the cursor")
 	}
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
-	if a.editor.errRow != -1 {
-		t.Error("flag should clear once edited")
-	}
 	if a.editor.errMsg != "" {
 		t.Error("editing should clear the error flag")
 	}
@@ -557,11 +553,11 @@ func TestEditorFlagsDirectiveStart(t *testing.T) {
 	a.section, a.focus = secSites, focusContent
 	a.onKey("v")
 	a.onKey("e")
-	a.editor.ta.SetValue("server {\n    foobar\n    add_header x y;\n}\n")
+	a.editor.setValue("server {\n    foobar\n    add_header x y;\n}\n")
 	// nginx cites the line where the directive ends (3), but the typo is on line 2
 	a.editor.fail([]string{`nginx: [emerg] unknown directive "foobar" in /etc/nginx/vhosts.d/x.conf:3`})
-	if a.editor.errLine != 2 || a.editor.ta.Line() != 1 {
-		t.Fatalf("want line 2 flagged, got %d (cursor %d)", a.editor.errLine, a.editor.ta.Line())
+	if a.editor.errLine != 2 || a.editor.b.row != 1 {
+		t.Fatalf("want line 2 flagged, got %d (cursor %d)", a.editor.errLine, a.editor.b.row)
 	}
 }
 

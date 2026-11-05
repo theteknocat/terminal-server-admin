@@ -47,22 +47,6 @@ func (b *findBar) view() []string {
 	return l
 }
 
-// cursorPos is the cursor as (line, column in runes) of the logical text.
-func (e *editor) cursorPos() (int, int) {
-	li := e.ta.LineInfo()
-	return e.ta.Line(), li.StartColumn + li.ColumnOffset
-}
-
-func (e *editor) goTo(line, col int) {
-	for i := 0; i < 200000 && e.ta.Line() > line; i++ {
-		e.ta.CursorUp()
-	}
-	for i := 0; i < 200000 && e.ta.Line() < line; i++ {
-		e.ta.CursorDown()
-	}
-	e.ta.SetCursor(col)
-}
-
 type pos struct{ line, col int }
 
 // allMatches lists every match of q (ignoring case) in reading order.
@@ -89,7 +73,7 @@ func allMatches(text, q string) []pos {
 // jump moves to the next (or previous) match from the cursor, wrapping round; inclusive keeps a match under the cursor.
 func (e *editor) jump(fwd, inclusive bool) {
 	b := e.find
-	ms := allMatches(e.ta.Value(), b.q.Value())
+	ms := allMatches(e.value(), b.q.Value())
 	if len(ms) == 0 {
 		b.msg = "no match"
 		if b.q.Value() == "" {
@@ -129,12 +113,13 @@ func (e *editor) replaceOne() {
 	b := e.find
 	l, c := e.cursorPos()
 	q := []rune(b.q.Value())
-	lines := strings.Split(e.ta.Value(), "\n")
+	lines := strings.Split(e.value(), "\n")
 	if len(q) > 0 && l < len(lines) {
 		r := []rune(lines[l])
 		if c+len(q) <= len(r) && strings.EqualFold(string(r[c:c+len(q)]), string(q)) {
 			lines[l] = string(r[:c]) + b.r.Value() + string(r[c+len(q):])
-			e.ta.SetValue(strings.Join(lines, "\n"))
+			e.b.lines = lines
+			e.edited()
 			e.goTo(l, c+utf8.RuneCountInString(b.r.Value()))
 		}
 	}
@@ -143,13 +128,13 @@ func (e *editor) replaceOne() {
 
 func (e *editor) replaceAll() {
 	b := e.find
-	n := len(allMatches(e.ta.Value(), b.q.Value()))
+	n := len(allMatches(e.value(), b.q.Value()))
 	if n == 0 {
 		return
 	}
 	re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(b.q.Value()))
-	e.ta.SetValue(re.ReplaceAllLiteralString(e.ta.Value(), b.r.Value()))
-	e.top()
+	e.b.set(re.ReplaceAllLiteralString(e.value(), b.r.Value()))
+	e.edited()
 	b.msg = "replaced " + strconv.Itoa(n)
 }
 
@@ -159,7 +144,6 @@ func (e *editor) findKey(msg tea.KeyMsg) (handled bool, cmd tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		e.find = nil
-		e.paint()
 		return true, nil
 	case "enter", "down":
 		e.jump(true, false)
@@ -170,7 +154,6 @@ func (e *editor) findKey(msg tea.KeyMsg) (handled bool, cmd tea.Cmd) {
 	case "ctrl+r":
 		if !b.repl {
 			b.repl = true
-			e.paint()
 		} else {
 			e.replaceOne()
 		}

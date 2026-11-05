@@ -77,7 +77,7 @@ func TestEditorFindReplace(t *testing.T) {
 		t.Errorf("should wrap to line 1, got %d", l)
 	}
 	press(a, "ctrl+r", "tab", "b", "a", "r", "ctrl+a")
-	if v := e.ta.Value(); v != "alpha\nbeta bar\ngamma\nbar again\n" {
+	if v := e.value(); v != "alpha\nbeta bar\ngamma\nbar again\n" {
 		t.Errorf("replace all: %q", v)
 	}
 	press(a, "esc")
