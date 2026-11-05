@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -665,7 +666,7 @@ func TestLogsLevelNamesFitTheStatusColumn(t *testing.T) {
 	if col < 0 {
 		t.Fatal("no messages on screen")
 	}
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "warn   first") || strings.Contains(v, "warning") {
+	if v := ansi.Strip(a.View()); !regexp.MustCompile(`warn +first`).MatchString(v) || strings.Contains(v, "warning") {
 		t.Error("the level shows as warn so it fits the six-column status field")
 	}
 }

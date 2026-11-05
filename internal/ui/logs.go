@@ -23,6 +23,10 @@ import (
 // in time), two lines per entry, always filtered to one site, with source/status/text filters, live
 // following and a detail view.
 
+const logGap = 2 // spaces between the list's columns
+
+var logSep = strings.Repeat(" ", logGap)
+
 const (
 	logPage   = 200   // entries fetched at a time; more load as you scroll down
 	logAhead  = 20    // start fetching when the cursor is this close to the end of what's loaded
@@ -684,15 +688,15 @@ type logCols struct {
 }
 
 func logLayout(w, host int, noClient bool) logCols {
-	base := 2 + 15 + 1 + 3 + 1 + 6 + 1 // marker, time, src, status
+	base := 2 + 15 + logGap + 3 + logGap + 6 + logGap // marker, time, src, status, each followed by a gap
 	if host > 0 {
-		base += host + 1
+		base += host + logGap
 	}
 	c := logCols{client: 15}
 	if noClient { // php-fpm and certbot lines have no client
 		c.client = 0
 	}
-	c.msg = w - base - c.client - 1
+	c.msg = w - base - c.client - logGap
 	if c.msg < 34 && c.client > 0 {
 		c.client = 0
 		c.msg = w - base
@@ -870,12 +874,12 @@ func (a *App) logsLines(w, h int) []string {
 
 	hw := lg.prefixW()
 	c := logLayout(w, hw, kindOf(lg.site) != "")
-	head := fmt.Sprintf("  %-15s %-3s %-6s ", "TIME", "SRC", "STATUS")
+	head := "  " + pad("TIME", 15) + logSep + pad("SRC", 3) + logSep + pad("STATUS", 6) + logSep
 	if c.client > 0 {
-		head += pad("CLIENT", c.client) + " "
+		head += pad("CLIENT", c.client) + logSep
 	}
 	if hw > 0 {
-		head += pad("HOST", hw) + " "
+		head += pad("HOST", hw) + logSep
 	}
 	l = append(l, fg(cMute).Bold(true).Render(head+"MESSAGE"))
 
@@ -939,16 +943,16 @@ func (a *App) logsLines(w, h int) []string {
 		case logs.KindCertbot:
 			src = fg(cCyan).Render("cb ")
 		}
-		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("Jan 02 15:04:05"), 15)) + " " + src + " " + logStatusCell(r) + " "
+		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("Jan 02 15:04:05"), 15)) + logSep + src + logSep + logStatusCell(r) + logSep
 		if c.client > 0 {
-			pre += fg(cMute).Render(pad(trunc(orDash(r.Client), c.client), c.client)) + " "
+			pre += fg(cMute).Render(pad(trunc(orDash(r.Client), c.client), c.client)) + logSep
 		}
 		if hw > 0 { // amber when no vhost defines this hostname
 			col := fg(cAccent)
 			if _, ok := lg.grp[r.Site]; !ok {
 				col = fg(cAmber)
 			}
-			pre += col.Render(pad(trunc(prefix(r.Site, lg.site), hw), hw)) + " "
+			pre += col.Render(pad(trunc(prefix(r.Site, lg.site), hw), hw)) + logSep
 		}
 		l = append(l, a.selRow(pre+fg(cText).Render(m1), p, lg.cur, w))
 		if hh == 2 {
