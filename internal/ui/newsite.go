@@ -77,13 +77,28 @@ func (n *newSite) www() bool { return strings.Count(n.dom(), ".") == 1 }
 
 // root is the docroot to use: the typed one (relative paths anchored under /var/www/vhosts, like add-site.sh),
 // or the default for the domain.
+// defRoot is the docroot used when none is typed: the site's directory, plus the web directory its framework serves from.
+func (n *newSite) defRoot() string {
+	if n.dom() == "" {
+		return ""
+	}
+	r := vhostsRoot + "/" + n.dom()
+	switch nginx.Types[n.typ] {
+	case "laravel":
+		r += "/public"
+	case "drupal":
+		r += "/web"
+	}
+	return r
+}
+
 func (n *newSite) root() string {
 	r := strings.TrimSpace(n.docroot.Value())
 	if r == "" {
 		if n.dom() == "" {
 			return ""
 		}
-		return vhostsRoot + "/" + n.dom()
+		return n.defRoot()
 	}
 	if !strings.HasPrefix(r, "/") {
 		r = vhostsRoot + "/" + r
@@ -160,10 +175,6 @@ func (a *App) newSiteKey(msg tea.KeyMsg) tea.Cmd {
 			n.docTouched = in.Value() != ""
 		}
 		if c == stopDomain && in.Value() != before {
-			n.docroot.Placeholder = n.root() // the default follows the domain until a docroot is typed
-			if n.docroot.Placeholder == "" {
-				n.docroot.Placeholder = vhostsRoot + "/<domain>"
-			}
 		}
 		return cmd
 	case stopCanon0, stopCanon1, stopCanon2:
@@ -376,6 +387,9 @@ func (a *App) newSiteView() string {
 		l = append(l, lbl(fg(cRed).Render("Not a valid domain name.")))
 	}
 	root := n.root()
+	if n.docroot.Placeholder = n.defRoot(); n.docroot.Placeholder == "" { // the default follows the domain and type until a docroot is typed
+		n.docroot.Placeholder = vhostsRoot + "/<domain>"
+	}
 	drow := "[" + pad(n.docroot.View(), 52) + "]"
 	l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+drow))
 	if root != "" {
@@ -383,6 +397,9 @@ func (a *App) newSiteView() string {
 			l = append(l, lbl(fg(cMute).Render("Exists: used as is (only a missing acme-challenge folder is created).")))
 		} else {
 			l = append(l, lbl(fg(cMute).Render("Will be created (owned by webuser, mode 755).")))
+		}
+		if w := nginx.DocrootWarning(nginx.Types[n.typ], root); w != "" {
+			l = append(l, lbl(fg(cAmber).Render("⚠ "+w)))
 		}
 	}
 	l = append(l, "", head("Site type"))
