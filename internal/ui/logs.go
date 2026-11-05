@@ -837,7 +837,8 @@ func (a *App) logsLines(w, h int) []string {
 		lg.top = lg.cur - rows + 1
 	}
 	lg.top = max(0, min(lg.top, len(lg.view)-rows))
-	l[1] += fg(cMute).Render(lg.rangeText(rows))
+	rt := lg.rangeText(rows)
+	l[1] += strings.Repeat(" ", max(2, w-lipgloss.Width(l[1])-lipgloss.Width(rt))) + fg(cMute).Render(rt) // right-aligned
 	if len(lg.view) == 0 {
 		l = append(l, "", fg(cMute).Render("  No entries match these filters (c clears them)."))
 	}

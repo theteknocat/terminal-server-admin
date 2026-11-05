@@ -502,6 +502,14 @@ func TestLogsHeaderShowsRangeOfTotal(t *testing.T) {
 		t.Fatal("the total should be counted once the first page is in")
 	}
 	v := ansi.Strip(a.View())
+	for _, line := range strings.Split(v, "\n") {
+		if strings.Contains(line, "of 700") {
+			body := strings.TrimRight(strings.TrimSuffix(strings.TrimSpace(line), "│"), " ")
+			if !strings.HasSuffix(body, "of 700") || strings.Index(body, "1-") < len(body)-14 {
+				t.Errorf("the range should sit at the right edge: %q", line)
+			}
+		}
+	}
 	if !strings.Contains(v, "of 700") || !strings.Contains(v, "1-") {
 		t.Errorf("header should read N-M of 700 while only %d are loaded:\n%s", len(lg.all), v)
 	}
