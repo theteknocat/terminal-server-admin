@@ -38,7 +38,7 @@ var sections = []struct {
 	name, icon string
 	ready      bool
 }{
-	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "◉", true}, {"Logs", "▥", true},
+	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "◇", true}, {"Logs", "▥", true},
 }
 
 type statKind int
