@@ -880,9 +880,10 @@ func (a *App) pickerView() string {
 		if i == p.sel {
 			line = onBg(fg(cText).Bold(true).Render("▌ "+p.items[i]), w-4, cSelBg)
 		}
-		l = append(l, line)
+		l = append(l, tag(i)+line)
 	}
 	l = append(l, "", fg(cMute).Render("↑/↓ choose   enter select   esc cancel"))
+	l, a.dz = harvest(l)
 	return frame(p.title, l, max(w, 40), len(l)+2, cAccent, cAccent)
 }
 

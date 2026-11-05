@@ -819,9 +819,9 @@ func (a *App) formView() string {
 	focused := func(s stop) bool { return f.cur() == s }
 	row := func(s stop, text string) string {
 		if focused(s) {
-			return onBg(fg(cAccent).Render("▌ ")+text, iw, cSelBg)
+			return tag(int(s)) + onBg(fg(cAccent).Render("▌ ")+text, iw, cSelBg)
 		}
-		return "  " + text
+		return tag(int(s)) + "  " + text
 	}
 	lbl := func(k, v string) string { return "  " + fg(cFaint).Render(pad(k, 15)) + v }
 	head := func(s string) string { return fg(cAccent).Bold(true).Render("  " + s) }
@@ -1002,6 +1002,7 @@ func (a *App) formView() string {
 	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow,
 		"  "+fg(cMute).Render("File  "+trunc(file, iw-30))+suffix,
 		fg(cMute).Render("  ↑/↓ move   ←/→ tabs   space select   ctrl+s review & save   F1 help   esc cancel"))
+	l, a.dz = harvest(l)
 	return frame("Site settings · "+f.row.Domain, l, w, len(l)+2, cAccent, cAccent)
 }
 

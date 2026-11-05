@@ -37,9 +37,9 @@ func (a *App) mark(i, cur int) string {
 
 func (a *App) selRow(line string, i, cur, w int) string {
 	if i == cur && a.focus == focusContent {
-		return onBg(line, w, cSelBg)
+		return tag(i) + onBg(line, w, cSelBg)
 	}
-	return line
+	return tag(i) + line
 }
 
 // ---- Overview ----------------------------------------------------------------------------

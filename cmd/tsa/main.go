@@ -31,7 +31,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "tsa must run as root (sudo tsa), or use --dry-run / --root DIR / --demo")
 		os.Exit(1)
 	}
-	if _, err := tea.NewProgram(ui.NewApp(ui.Opts{Root: *root, DryRun: *dry, Demo: *demo}), tea.WithAltScreen()).Run(); err != nil {
+	if _, err := tea.NewProgram(ui.NewApp(ui.Opts{Root: *root, DryRun: *dry, Demo: *demo}), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

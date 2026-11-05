@@ -21,31 +21,43 @@ func (a *App) View() string {
 	bh := a.h - 4 // header + 2 status rows + footer
 	cw := a.w - sidebarW
 	side := pane("Menu", a.sideLines(bh-2), sidebarW, bh, a.focus == focusMenu)
-	content := pane(sections[a.section].name, a.contentLines(cw-4, bh-2), cw, bh, a.focus == focusContent)
+	clines, zones := harvest(a.contentLines(cw-4, bh-2))
+	a.zones, a.dlg, a.dz = zones, nil, nil
+	content := pane(sections[a.section].name, clines, cw, bh, a.focus == focusContent)
 	screen := a.nm(strings.Join([]string{a.header(), a.strip(), lipgloss.JoinHorizontal(lipgloss.Top, side, content), a.footer()}, "\n"))
+	place := func(top string) { // draws a dialog and remembers where it is, for the mouse
+		screen = overlay(screen, top, a.w, a.h)
+		lines := plainLines(top)
+		tw := 0
+		for _, l := range lines {
+			tw = max(tw, len([]rune(l)))
+		}
+		a.dlg = &dlg{x: max(0, (a.w-tw)/2), y: max(0, (a.h-len(lines))/2), lines: lines, zones: a.dz}
+		a.dz = nil
+	}
 	if a.showLog {
-		screen = overlay(screen, a.logView(), a.w, a.h)
+		place(a.logView())
 	}
 	if a.form != nil {
-		screen = overlay(screen, a.nm(a.formView()), a.w, a.h)
+		place(a.nm(a.formView()))
 	}
 	if a.pf != nil {
-		screen = overlay(screen, a.pfView(), a.w, a.h)
+		place(a.pfView())
 	}
 	if a.ns != nil {
-		screen = overlay(screen, a.nm(a.newSiteView()), a.w, a.h)
+		place(a.nm(a.newSiteView()))
 	}
 	if a.editor != nil {
-		screen = overlay(screen, a.editorView(), a.w, a.h)
+		place(a.editorView())
 	}
 	if a.pager != nil {
-		screen = overlay(screen, a.pagerView(), a.w, a.h)
+		place(a.pagerView())
 	}
 	if a.picker != nil {
-		screen = overlay(screen, a.pickerView(), a.w, a.h)
+		place(a.pickerView())
 	}
 	if a.modal != nil {
-		screen = overlay(screen, a.nm(a.modalView()), a.w, a.h)
+		place(a.nm(a.modalView()))
 	}
 	return screen
 }

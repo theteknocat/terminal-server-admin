@@ -111,7 +111,10 @@ type App struct {
 	siteCur   int
 	php       *phpData
 	pf        *phpForm
-	nerd      bool // Nerd Font icons in the menu
+	nerd      bool        // Nerd Font icons in the menu
+	zones     map[int]int // content-pane screen line -> row index, from the last render (for clicks)
+	dz        map[int]int // the dialog being drawn: its clickable lines
+	dlg       *dlg        // where the top-most dialog was drawn
 	phpScroll int
 
 	certs        []certs.Cert
@@ -251,6 +254,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.onJob(m.ev)
 	case editDone:
 		return a, a.onEdited(m)
+	case tea.MouseMsg:
+		return a, a.onMouse(m)
 	case tea.KeyMsg:
 		if m.String() == "f1" && a.modal == nil && a.pager == nil {
 			a.openHelp()

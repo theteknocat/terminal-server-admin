@@ -210,7 +210,8 @@ repo's own patterns), not a full grammar. Unknown constructs are shown raw, neve
 4. DONE: per-site PHP settings + `client_max_body_size` pairing (verified on a throwaway vhost), and the global PHP Settings screen.
 5. DONE: new-site wizard (port of `add-site.sh`; the script remains the reference; the app's www handling is a
    deliberate variation and must not be changed).
-6. DONE: Logs screen (nginx access + error, per-site log files). NEXT: mouse support, then php-fpm and certbot logs, then
+6. DONE: Logs screen (nginx access + error, per-site log files); mouse support (wheel, clicks, double-click opens; verify on
+   the server). NEXT: php-fpm and certbot logs, then
    site deletion. Deploy is manual: `go build`, `scp` to the one fixed name `peter:/tmp/tsa-test` (overwritten each time;
    the old numbered copies were deleted at the user's request), then the user runs `sudo /tmp/tsa-test` or installs it to
    `/usr/local/bin/tsa` themselves. There is no Makefile.

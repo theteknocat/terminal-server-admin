@@ -331,9 +331,9 @@ func (a *App) pfView() string {
 			}
 		}
 		if i == f.sel {
-			l = append(l, onBg(fg(cAccent).Render("▌ ")+txt, iw, cSelBg))
+			l = append(l, tag(i)+onBg(fg(cAccent).Render("▌ ")+txt, iw, cSelBg))
 		} else {
-			l = append(l, "  "+txt)
+			l = append(l, tag(i)+"  "+txt)
 		}
 	}
 	var btns []string
@@ -352,5 +352,6 @@ func (a *App) pfView() string {
 	}
 	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg,
 		fg(cMute).Render("  ↑/↓ move   space toggle   ctrl+s review & save   esc cancel"))
+	l, a.dz = harvest(l)
 	return frame("PHP defaults", l, w, len(l)+2, cAccent, cAccent)
 }

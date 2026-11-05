@@ -371,9 +371,9 @@ func (a *App) newSiteView() string {
 	focused := func(s stop) bool { return n.cur() == s }
 	row := func(s stop, text string) string {
 		if focused(s) {
-			return onBg(fg(cAccent).Render("▌ ")+text, iw, cSelBg)
+			return tag(int(s)) + onBg(fg(cAccent).Render("▌ ")+text, iw, cSelBg)
 		}
-		return "  " + text
+		return tag(int(s)) + "  " + text
 	}
 	lbl := func(v string) string { return "  " + strings.Repeat(" ", 16) + v }
 	head := func(s string) string { return fg(cAccent).Bold(true).Render("  " + s) }
@@ -442,5 +442,6 @@ func (a *App) newSiteView() string {
 	}
 	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow,
 		fg(cMute).Render("  ↑/↓ move   space select   ctrl+s review & create   esc cancel"))
+	l, a.dz = harvest(l)
 	return frame("New site", l, w, len(l)+2, cAccent, cAccent)
 }
