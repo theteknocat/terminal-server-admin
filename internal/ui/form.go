@@ -66,6 +66,7 @@ type form struct {
 	orig                 string
 	info                 nginx.Info
 	domain, docroot      textinput.Model
+	docFixed             bool            // the docroot is under /var/www/vhosts: only the part after it is typed
 	pUpload, pPost, pMem textinput.Model // PHP tab: MB, MB, MB
 	pExec, pVars         textinput.Model // seconds, count
 	postManual           bool            // the input size was typed over; otherwise it follows the upload size
@@ -95,12 +96,38 @@ func normDomain(s string) string {
 	return s
 }
 
+// docBox draws a docroot input; the fixed part of the path shows faint in front, like the www. before a domain.
+func docBox(m textinput.Model, fixed bool) string {
+	if fixed {
+		return "[" + fg(cFaint).Render(vhostsRoot+"/") + pad(m.View(), 36) + "]"
+	}
+	return "[" + pad(m.View(), 52) + "]"
+}
+
 func normRoot(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) > 1 {
 		s = strings.TrimRight(s, "/")
 	}
 	return s
+}
+
+// underVhosts joins what was typed after the fixed /var/www/vhosts/ prefix into a full path ("" if nothing was typed).
+// A pasted full path is accepted too.
+func underVhosts(rel string) string {
+	rel = strings.Trim(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rel), vhostsRoot)), "/")
+	if rel == "" {
+		return ""
+	}
+	return vhostsRoot + "/" + rel
+}
+
+// fullRoot is the docroot as currently typed, as a full path.
+func (f *form) fullRoot() string {
+	if f.docFixed {
+		return underVhosts(f.docroot.Value())
+	}
+	return normRoot(f.docroot.Value())
 }
 
 // www reports whether the domain as currently typed also serves www.<domain>.
@@ -190,7 +217,7 @@ func (f *form) state() formState {
 	if f.postManual {
 		v.Post = strings.TrimSpace(f.pPost.Value())
 	}
-	return formState{normDomain(f.domain.Value()), normRoot(f.docroot.Value()), v, f.canon, f.typ, f.renew}
+	return formState{normDomain(f.domain.Value()), f.fullRoot(), v, f.canon, f.typ, f.renew}
 }
 
 func (f *form) dirty() bool { return f.state() != f.init0 }
@@ -298,7 +325,11 @@ func (a *App) openForm() tea.Cmd {
 	}
 	f.typeEditable = info.Docroot != "" && !info.Custom
 	f.domain = newInput(info.Apex, 40, 100)
-	f.docroot = newInput(info.Docroot, 52, 200)
+	f.docFixed = strings.HasPrefix(info.Docroot, vhostsRoot+"/")
+	f.docroot = newInput(strings.TrimPrefix(info.Docroot, vhostsRoot+"/"), 52, 200)
+	if f.docFixed {
+		f.docroot.Width = 36
+	}
 	php := info.PHP
 	if !info.PHPFence { // an earlier limit (fenced or by hand) was nginx's only: that is the input size now
 		if lim := info.MaxUpload + info.HandUpload; lim != "" {
@@ -799,7 +830,7 @@ func (a *App) formView() string {
 		l = append(l, lbl("", fg(cRed).Render("Not a valid domain name.")))
 	}
 	if f.info.Docroot != "" {
-		l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+"["+pad(f.docroot.View(), 52)+"]"))
+		l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+docBox(f.docroot, f.docFixed)))
 		if d := st.docroot; d != f.info.Docroot {
 			if !a.src.DirExists(d) {
 				l = append(l, lbl("", fg(cRed).Render("⚠ That directory doesn't exist. Files aren't moved by this app.")))

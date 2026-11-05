@@ -39,11 +39,11 @@ var newButtons = []string{"Review & create", "Cancel"}
 func (a *App) openNewSite() tea.Cmd {
 	n := &newSite{canon: 1}
 	n.domain = newInput("", 40, 100)
-	n.docroot = newInput("", 52, 200)
+	n.docroot = newInput("", 36, 200)
 	n.upload = newInput("", 10, 8)
 	n.upload.Placeholder = "1M"
 	n.domain.Placeholder = "example.com"
-	n.docroot.Placeholder = vhostsRoot + "/<domain>"
+	n.docroot.Placeholder = "<domain>"
 	n.order = []stop{stopDomain, stopDocroot}
 	for i := range nginx.Types {
 		n.order = append(n.order, stop(int(stopType0)+i))
@@ -77,12 +77,12 @@ func (n *newSite) www() bool { return strings.Count(n.dom(), ".") == 1 }
 
 // root is the docroot to use: the typed one (relative paths anchored under /var/www/vhosts, like add-site.sh),
 // or the default for the domain.
-// defRoot is the docroot used when none is typed: the site's directory, plus the web directory its framework serves from.
-func (n *newSite) defRoot() string {
+// defRel is the docroot (after /var/www/vhosts/) used when none is typed: the site's directory, plus the web directory its framework serves from.
+func (n *newSite) defRel() string {
 	if n.dom() == "" {
 		return ""
 	}
-	r := vhostsRoot + "/" + n.dom()
+	r := n.dom()
 	switch nginx.Types[n.typ] {
 	case "laravel":
 		r += "/public"
@@ -98,12 +98,12 @@ func (n *newSite) root() string {
 		if n.dom() == "" {
 			return ""
 		}
-		return n.defRoot()
+		r = n.defRel()
+		if r == "" {
+			return ""
+		}
 	}
-	if !strings.HasPrefix(r, "/") {
-		r = vhostsRoot + "/" + r
-	}
-	return normRoot(r)
+	return underVhosts(r)
 }
 
 func (n *newSite) step(d int) {
@@ -387,10 +387,10 @@ func (a *App) newSiteView() string {
 		l = append(l, lbl(fg(cRed).Render("Not a valid domain name.")))
 	}
 	root := n.root()
-	if n.docroot.Placeholder = n.defRoot(); n.docroot.Placeholder == "" { // the default follows the domain and type until a docroot is typed
-		n.docroot.Placeholder = vhostsRoot + "/<domain>"
+	if n.docroot.Placeholder = n.defRel(); n.docroot.Placeholder == "" { // the default follows the domain and type until a docroot is typed
+		n.docroot.Placeholder = "<domain>"
 	}
-	drow := "[" + pad(n.docroot.View(), 52) + "]"
+	drow := docBox(n.docroot, true)
 	l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+drow))
 	if root != "" {
 		if a.src.DirExists(root) {
