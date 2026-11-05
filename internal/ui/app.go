@@ -38,7 +38,7 @@ var sections = []struct {
 	name, icon string
 	ready      bool
 }{
-	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "⚙", false}, {"Logs", "≣", true},
+	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "⚙", true}, {"Logs", "≣", true},
 }
 
 type statKind int
@@ -109,6 +109,8 @@ type App struct {
 	rowsErr   error
 	rowsReady bool
 	siteCur   int
+	php       *phpData
+	phpScroll int
 
 	certs        []certs.Cert
 	certsErr     error
@@ -348,6 +350,8 @@ func (a *App) onKey(k string) tea.Cmd {
 		return a.certsKey(k)
 	case secLogs:
 		return a.logsKey(k)
+	case secPHP:
+		a.phpKey(k)
 	}
 	return nil
 }

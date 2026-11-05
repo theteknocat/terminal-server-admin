@@ -34,6 +34,8 @@ type Source struct {
 	ReadConfig  func(file string) (string, error)
 	ReadFile    func(path string) (string, error) // snippets, the nginx defaults file, php.ini (under --root in fixture mode)
 	PHPIni      func() nginx.PHPIni               // the server-wide PHP values sites fall back to
+	PHPInfo     func() (string, []string)         // PHP version and loaded extensions
+	PHPFiles    func() []string                   // php.ini then the php.d files, as text, in load order
 	DNS         func(names []string) []string     // warnings; empty = fine
 	DirExists   func(path string) bool
 	FileExists  func(path string) bool
@@ -52,22 +54,17 @@ func newSource(o Opts) Source {
 		FileExists: func(p string) bool { _, err := os.Stat(filepath.Join(o.Root, p)); return err == nil },
 		ReadConfig: func(f string) (string, error) { b, err := os.ReadFile(f); return string(b), err },
 		ReadFile:   func(p string) (string, error) { b, err := os.ReadFile(filepath.Join(o.Root, p)); return string(b), err },
-		PHPIni: func() nginx.PHPIni {
-			var texts []string
-			read := func(p string) {
-				if b, err := os.ReadFile(filepath.Join(o.Root, p)); err == nil {
-					texts = append(texts, string(b))
+		PHPIni:     func() nginx.PHPIni { return nginx.ParsePHPIni(phpFiles(o.Root)...) },
+		PHPFiles:   func() []string { return phpFiles(o.Root) },
+		PHPInfo: func() (string, []string) {
+			var ver string
+			if out, err := exec.Command("php", "-v").Output(); err == nil {
+				if f := strings.Fields(string(out)); len(f) > 1 {
+					ver = f[1]
 				}
 			}
-			read("/etc/php.ini")
-			extra, _ := filepath.Glob(filepath.Join(o.Root, "/etc/php.d/*.ini"))
-			sort.Strings(extra)
-			for _, f := range extra {
-				if b, err := os.ReadFile(f); err == nil {
-					texts = append(texts, string(b))
-				}
-			}
-			return nginx.ParsePHPIni(texts...)
+			out, _ := exec.Command("php", "-m").Output()
+			return ver, sortedExts(string(out))
 		},
 		Runner:  sys.Exec{},
 		Logs:    &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx")},
@@ -197,6 +194,12 @@ func demoSource() Source {
 			}
 			return "", os.ErrNotExist
 		},
+		PHPInfo: func() (string, []string) {
+			return "8.3.36", sortedExts("bz2\ncalendar\nCore\nctype\ncurl\ndate\ndom\nexif\nfileinfo\nfilter\nftp\ngd\nmbstring\nmysqli\nopenssl\nPDO\nsodium\nxml\nZend OPcache\nzlib")
+		},
+		PHPFiles: func() []string {
+			return []string{"upload_max_filesize = 64M\npost_max_size = 72M\nmemory_limit = 256M\nmax_execution_time = 30\ndate.timezone = America/Toronto\n", "opcache.enable=1\nopcache.memory_consumption=128\n"}
+		},
 		PHPIni: func() nginx.PHPIni {
 			return nginx.ParsePHPIni("upload_max_filesize = 64M\npost_max_size = 72M\nmemory_limit = 256M\nmax_execution_time = 30\n")
 		},
@@ -300,3 +303,20 @@ const demoNginxConf = `http {
     access_log  /var/log/nginx/access.log  main;
 }
 `
+
+// phpFiles reads /etc/php.ini and then /etc/php.d/*.ini (sorted), as PHP loads them.
+func phpFiles(root string) []string {
+	var texts []string
+	read := func(p string) {
+		if b, err := os.ReadFile(p); err == nil {
+			texts = append(texts, string(b))
+		}
+	}
+	read(filepath.Join(root, "/etc/php.ini"))
+	extra, _ := filepath.Glob(filepath.Join(root, "/etc/php.d/*.ini"))
+	sort.Strings(extra)
+	for _, f := range extra {
+		read(f)
+	}
+	return texts
+}

@@ -142,3 +142,21 @@ func LacksPHPParam(text string) bool {
 	lines := strings.Split(text, "\n")
 	return len(phpParamSpots(lines, 0, len(lines)-1)) > 0
 }
+
+var reIniKV = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;]*))`)
+
+// ParseIniValues reads every key = value from php.ini and the files that follow it; the last assignment wins.
+// [Sections] and comments are ignored.
+func ParseIniValues(files ...string) map[string]string {
+	vals := map[string]string{}
+	for _, f := range files {
+		for _, l := range strings.Split(f, "\n") {
+			m := reIniKV.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
+			vals[m[1]] = strings.TrimSpace(m[2] + m[3] + m[4])
+		}
+	}
+	return vals
+}
