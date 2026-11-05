@@ -637,3 +637,35 @@ func TestLogsServerWideViewsHaveNoClientColumn(t *testing.T) {
 		t.Error("the filter reads 'log:' now that not everything is a site")
 	}
 }
+
+func TestLogsLevelNamesFitTheStatusColumn(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "fpm"), 0o755)
+	os.MkdirAll(filepath.Join(d, "nginx"), 0o755)
+	os.WriteFile(filepath.Join(d, "fpm", "error.log"), []byte("[03-Nov-2026 06:55:52] WARNING: first message\n[03-Nov-2026 06:55:53] NOTICE: second message\n[03-Nov-2026 06:55:54] ERROR: third message\n"), 0o644)
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 36})
+	a.src.Logs = &logs.Files{Dir: filepath.Join(d, "nginx"), FPMDir: filepath.Join(d, "fpm")}
+	a.section, a.focus = secLogs, focusContent
+	drain(a, a.ensureLogs())
+	a.lg.site = "(php-fpm)"
+	drain(a, a.openSite())
+	col := -1
+	for _, line := range strings.Split(ansi.Strip(a.View()), "\n") {
+		for _, m := range []string{"first message", "second message", "third message"} {
+			if i := strings.Index(line, m); i >= 0 {
+				i = len([]rune(line[:i])) // columns, not bytes: the selected row's marker is a wide character
+				if col >= 0 && i != col {
+					t.Errorf("messages must start in the same column whatever the level: %d vs %d in %q", i, col, line)
+				}
+				col = i
+			}
+		}
+	}
+	if col < 0 {
+		t.Fatal("no messages on screen")
+	}
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "warn   first") || strings.Contains(v, "warning") {
+		t.Error("the level shows as warn so it fits the six-column status field")
+	}
+}

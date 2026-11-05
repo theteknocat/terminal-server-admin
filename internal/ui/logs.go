@@ -735,7 +735,11 @@ func logStatusCell(e lrow) string {
 		case "info":
 			c = cCyan
 		}
-		return fg(c).Render(pad(e.Level, 6))
+		lvl := map[string]string{"warning": "warn", "critical": "crit"}[e.Level] // keep to the 6-column status field
+		if lvl == "" {
+			lvl = e.Level
+		}
+		return fg(c).Render(pad(trunc(lvl, 6), 6))
 	}
 	c := cGreen
 	switch {
