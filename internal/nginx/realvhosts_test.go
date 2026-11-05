@@ -20,7 +20,7 @@ func TestRealVhostsAcceptLogs(t *testing.T) {
 		if err != nil || len(b) == 0 {
 			continue
 		}
-		out, err := Apply(string(b), Settings{Logs: true})
+		out, err := Apply(string(b), Settings{Logs: true, PHP: &PHPValues{}})
 		if err != nil {
 			t.Logf("%s: not managed by the form (%v)", filepath.Base(f), err)
 			continue
@@ -28,7 +28,7 @@ func TestRealVhostsAcceptLogs(t *testing.T) {
 		if os.Getenv("TSA_SHOW") == filepath.Base(f) {
 			t.Log("\n" + out)
 		}
-		again, _ := Apply(out, Settings{Logs: true})
+		again, _ := Apply(out, Settings{Logs: true, PHP: &PHPValues{}})
 		in := ParseSettings(out)
 		t.Logf("%s: fences=%d markerErr=%q idempotent=%v", filepath.Base(f), strings.Count(out, "tsa:begin logs"), in.MarkerErr, again == out)
 		if in.MarkerErr != "" || again != out {

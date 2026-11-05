@@ -41,6 +41,10 @@ func BuildNewSite(s NewSpec, vhostsDir string, exists func(path string) bool) (N
 		return NewPlan{}, fmt.Errorf("unknown site type %q", s.Type)
 	}
 	st := Settings{Type: s.Type, MaxUpload: s.MaxUpload, Logs: true}
+	if PHPType(s.Type) { // a PHP site keeps its limits in the php fence, and nginx's body limit follows them
+		st.PHP = &PHPValues{Upload: SizeToMB(s.MaxUpload)}
+		st.MaxUpload = ""
+	}
 	if err := validate(st); err != nil {
 		return NewPlan{}, err
 	}

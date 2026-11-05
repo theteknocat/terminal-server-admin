@@ -29,36 +29,56 @@ const (
 	stopCanon0 // serve both
 	stopCanon1 // canonical = bare name
 	stopCanon2 // canonical = www
-	stopUpload
+	stopUpload // the new-site wizard's upload field
 	stopRenew
 	stopButtons
+	stopTabs
+	stopPHPUpload
+	stopPHPPost
+	stopPHPMem
+	stopPHPExec
+	stopPHPVars
 )
+
+// The settings form is a tabbed dialog.
+const (
+	tabSite = iota
+	tabPHP
+	tabCert
+)
+
+var tabNames = []string{"Site", "PHP", "Certificate"}
 
 var formButtons = []string{"Review & save", "Edit manually", "Cancel"}
 
 type formState struct {
-	domain, docroot, upload string
-	canon, typ              int // typ: index into nginx.Types, -1 = none
-	renew                   bool
+	domain, docroot string
+	php             nginx.PHPValues // Post is "" while the input size follows the upload size
+	canon, typ      int             // typ: index into nginx.Types, -1 = none
+	renew           bool
 }
 
 // form is the per-site settings dialog. www.<domain> is always served; the rest is edited here and written
 // through nginx.BuildPlan (managed blocks + a few well-known directives, never the rest of the file).
 type form struct {
-	msg                     string // shown inside the form (the footer toast is hidden behind it)
-	row                     row
-	orig                    string
-	info                    nginx.Info
-	domain, docroot, upload textinput.Model
-	canon                   int
-	typ                     int  // index into nginx.Types, -1 = none
-	typeEditable            bool // false for proxy sites and for hand-written routing ("Custom")
-	renew                   bool
-	cert                    *certs.Cert
-	due                     bool
-	order                   []stop
-	focus, btn              int
-	init0                   formState
+	msg                  string // shown inside the form (the footer toast is hidden behind it)
+	row                  row
+	orig                 string
+	info                 nginx.Info
+	domain, docroot      textinput.Model
+	pUpload, pPost, pMem textinput.Model // PHP tab: MB, MB, MB
+	pExec, pVars         textinput.Model // seconds, count
+	postManual           bool            // the input size was typed over; otherwise it follows the upload size
+	tab                  int
+	canon                int
+	typ                  int  // index into nginx.Types, -1 = none
+	typeEditable         bool // false for proxy sites and for hand-written routing ("Custom")
+	renew                bool
+	cert                 *certs.Cert
+	due                  bool
+	order                []stop
+	focus, btn           int
+	init0                formState
 }
 
 func (f *form) initType() int { return f.init0.typ }
@@ -107,8 +127,66 @@ func (f *form) step(a *App, d int) {
 
 func (f *form) cur() stop { return f.order[f.focus] }
 
+// phpSite reports whether the site runs PHP with the type as currently chosen.
+func (f *form) phpSite() bool {
+	if f.typ >= 0 && f.typeEditable {
+		return nginx.PHPType(nginx.Types[f.typ])
+	}
+	return nginx.PHPType(f.info.Type) || nginx.PHPType(f.info.HandType) || f.info.HasFastcgi
+}
+
+// buildOrder lists the focus stops of the current tab: the tab bar first, the buttons last.
+func (f *form) buildOrder() {
+	f.order = []stop{stopTabs}
+	switch f.tab {
+	case tabSite:
+		f.order = append(f.order, stopDomain)
+		if f.info.Docroot != "" {
+			f.order = append(f.order, stopDocroot)
+		}
+		if f.typeEditable {
+			for i := range nginx.Types {
+				f.order = append(f.order, stop(int(stopType0)+i))
+			}
+		}
+		f.order = append(f.order, stopCanon0, stopCanon1, stopCanon2)
+	case tabPHP:
+		if f.phpSite() {
+			f.order = append(f.order, stopPHPUpload, stopPHPPost, stopPHPMem, stopPHPExec, stopPHPVars)
+		}
+	case tabCert:
+		if f.due {
+			f.order = append(f.order, stopRenew)
+		}
+	}
+	f.order = append(f.order, stopButtons)
+}
+
+// setTab switches tab, leaving focus on the tab bar.
+func (f *form) setTab(t int) {
+	f.tab = (t + len(tabNames)) % len(tabNames)
+	f.buildOrder()
+	f.focus = 0
+	f.syncFocus()
+}
+
+// syncPost makes the input size follow the upload size unless it was typed over.
+func (f *form) syncPost() {
+	if !f.postManual {
+		f.pPost.SetValue(nginx.AutoPost(strings.TrimSpace(f.pUpload.Value())))
+	}
+}
+
+func (f *form) phpInputs() map[stop]*textinput.Model {
+	return map[stop]*textinput.Model{stopPHPUpload: &f.pUpload, stopPHPPost: &f.pPost, stopPHPMem: &f.pMem, stopPHPExec: &f.pExec, stopPHPVars: &f.pVars}
+}
+
 func (f *form) state() formState {
-	return formState{normDomain(f.domain.Value()), normRoot(f.docroot.Value()), strings.TrimSpace(f.upload.Value()), f.canon, f.typ, f.renew}
+	v := nginx.PHPValues{Upload: strings.TrimSpace(f.pUpload.Value()), Memory: strings.TrimSpace(f.pMem.Value()), Exec: strings.TrimSpace(f.pExec.Value()), Vars: strings.TrimSpace(f.pVars.Value())}
+	if f.postManual {
+		v.Post = strings.TrimSpace(f.pPost.Value())
+	}
+	return formState{normDomain(f.domain.Value()), normRoot(f.docroot.Value()), v, f.canon, f.typ, f.renew}
 }
 
 func (f *form) dirty() bool { return f.state() != f.init0 }
@@ -116,7 +194,13 @@ func (f *form) dirty() bool { return f.state() != f.init0 }
 // settings converts the form into nginx.Settings; unchanged domain/docroot are left empty.
 func (f *form) settings() nginx.Settings {
 	st := f.state()
-	s := nginx.Settings{MaxUpload: st.upload, Domain: st.domain, Docroot: st.docroot, Logs: true}
+	s := nginx.Settings{Domain: st.domain, Docroot: st.docroot, Logs: true}
+	if f.phpSite() {
+		v := st.php
+		s.PHP = &v
+	} else {
+		s.MaxUpload = f.info.MaxUpload // not a PHP site: nginx's own limit stays as it is
+	}
 	if f.www() && st.canon != f.init0.canon {
 		s.Canonical = canonMode(st.canon)
 	}
@@ -125,9 +209,6 @@ func (f *form) settings() nginx.Settings {
 	}
 	if s.Docroot == f.info.Docroot {
 		s.Docroot = ""
-	}
-	if f.info.HandUpload != "" {
-		s.MaxUpload = ""
 	}
 	if f.typeEditable && st.typ >= 0 && st.typ != f.init0.typ {
 		s.Type = nginx.Types[st.typ]
@@ -214,8 +295,23 @@ func (a *App) openForm() tea.Cmd {
 	f.typeEditable = info.Docroot != "" && !info.Custom
 	f.domain = newInput(info.Apex, 40, 100)
 	f.docroot = newInput(info.Docroot, 52, 200)
-	f.upload = newInput(info.MaxUpload, 10, 8)
-	f.upload.Placeholder = "default"
+	php := info.PHP
+	if !info.PHPFence { // an earlier limit (fenced or by hand) was nginx's only: that is the input size now
+		if lim := info.MaxUpload + info.HandUpload; lim != "" {
+			php.Post = nginx.SizeToMB(lim)
+		}
+	}
+	f.postManual = php.Post != "" && php.Post != nginx.AutoPost(php.Upload)
+	for _, in := range []struct {
+		m   *textinput.Model
+		val string
+	}{{&f.pUpload, php.Upload}, {&f.pPost, php.Post}, {&f.pMem, php.Memory}, {&f.pExec, php.Exec}, {&f.pVars, php.Vars}} {
+		*in.m = newInput(in.val, 8, 7)
+		in.m.Placeholder = "default"
+	}
+	if !f.postManual {
+		f.syncPost()
+	}
 	cn := info.CertName
 	if cn == "" {
 		cn = r.CertName
@@ -227,23 +323,8 @@ func (a *App) openForm() tea.Cmd {
 	}
 	f.due = f.cert != nil && f.cert.Days < 30 && r.Enabled
 	f.renew = f.due
-	f.order = []stop{stopDomain}
-	if info.Docroot != "" {
-		f.order = append(f.order, stopDocroot)
-	}
-	if f.typeEditable {
-		for i := range nginx.Types {
-			f.order = append(f.order, stop(int(stopType0)+i))
-		}
-	}
-	f.order = append(f.order, stopCanon0, stopCanon1, stopCanon2)
-	if info.HandUpload == "" {
-		f.order = append(f.order, stopUpload)
-	}
-	if f.due {
-		f.order = append(f.order, stopRenew)
-	}
-	f.order = append(f.order, stopButtons)
+	f.buildOrder()
+	f.focus = 1 // the domain; the tab bar is stop 0
 	f.init0 = f.state()
 	a.form = f
 	f.syncFocus()
@@ -253,14 +334,18 @@ func (a *App) openForm() tea.Cmd {
 func (f *form) syncFocus() {
 	f.domain.Blur()
 	f.docroot.Blur()
-	f.upload.Blur()
-	switch f.cur() {
+	for _, in := range f.phpInputs() {
+		in.Blur()
+	}
+	switch c := f.cur(); c {
 	case stopDomain:
 		f.domain.Focus()
 	case stopDocroot:
 		f.docroot.Focus()
-	case stopUpload:
-		f.upload.Focus()
+	default:
+		if in, ok := f.phpInputs()[c]; ok {
+			in.Focus()
+		}
 	}
 }
 
@@ -296,17 +381,45 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 	case "up", "shift+tab":
 		f.step(a, -1)
 		return nil
+	case "alt+1", "alt+2", "alt+3":
+		f.setTab(int(k[len(k)-1] - '1'))
+		return nil
 	}
 	c := f.cur()
 	switch c {
-	case stopDomain, stopDocroot, stopUpload:
+	case stopTabs:
+		switch k {
+		case "left", "h":
+			f.setTab(f.tab - 1)
+		case "right", "l":
+			f.setTab(f.tab + 1)
+		case "enter":
+			f.step(a, 1)
+		}
+		return nil
+	case stopDomain, stopDocroot, stopPHPUpload, stopPHPPost, stopPHPMem, stopPHPExec, stopPHPVars:
 		if k == "enter" {
 			f.step(a, 1)
 			return nil
 		}
-		in := map[stop]*textinput.Model{stopDomain: &f.domain, stopDocroot: &f.docroot, stopUpload: &f.upload}[c]
+		in := f.phpInputs()[c]
+		if in == nil {
+			in = map[stop]*textinput.Model{stopDomain: &f.domain, stopDocroot: &f.docroot}[c]
+		} else if msg.Type == tea.KeyRunes && strings.Trim(string(msg.Runes), "0123456789") != "" {
+			return nil // numbers only
+		}
 		var cmd tea.Cmd
 		*in, cmd = in.Update(msg)
+		switch c {
+		case stopPHPUpload:
+			f.syncPost()
+		case stopPHPPost:
+			v := strings.TrimSpace(f.pPost.Value())
+			f.postManual = v != "" && v != nginx.AutoPost(strings.TrimSpace(f.pUpload.Value()))
+			if v == "" {
+				f.syncPost() // clearing it goes back to automatic
+			}
+		}
 		return cmd
 	case stopCanon0, stopCanon1, stopCanon2:
 		if k == " " || k == "enter" {
@@ -708,13 +821,44 @@ func (a *App) formView() string {
 		}
 		l = append(l, row(stop(int(stopCanon0)+i), dot+" "+o))
 	}
-	l = append(l, "", head("Uploads"))
-	if f.info.HandUpload != "" {
-		l = append(l, "  "+fg(cMute).Render("client_max_body_size "+f.info.HandUpload+" is set by hand — edit manually to change it."))
-	} else {
-		l = append(l, row(stopUpload, fg(cFaint).Render(pad("Max upload size", 17))+"["+pad(f.upload.View(), 10)+"]  "+fg(cMute).Render("blank = nginx default (1M)")))
+	site := l
+
+	// --- PHP tab ---
+	in := func(m textinput.Model, wd int) string { return "[" + pad(m.View(), wd) + "]" }
+	l = []string{""}
+	switch {
+	case !f.phpSite():
+		l = append(l, "  "+fg(cMute).Render("This site doesn't run PHP, so there are no PHP settings."))
+	default:
+		l = append(l, head("Limits"), lbl("", fg(cMute).Render("Blank = the server-wide php.ini value.")), "")
+		auto := ""
+		if !f.postManual && st.php.Upload != "" {
+			auto = "  " + fg(cMute).Render("follows the upload size; type to override")
+		}
+		l = append(l,
+			row(stopPHPUpload, fg(cFaint).Render(pad("Max upload size", 19))+in(f.pUpload, 8)+" MB  "+fg(cMute).Render("largest single file")),
+			row(stopPHPPost, fg(cFaint).Render(pad("Max input size", 19))+in(f.pPost, 8)+" MB"+auto))
+		l = append(l, lbl("", fg(cMute).Render("The whole request: also sets nginx's body limit.")))
+		switch {
+		case f.info.HandUpload != "":
+			l = append(l, lbl("", fg(cAmber).Render("The hand-written client_max_body_size "+f.info.HandUpload+" is replaced when saved.")))
+		case st.php.Upload == "" && st.php.EffectivePost() == "":
+			l = append(l, lbl("", fg(cAmber).Render("nginx rejects request bodies over 1 MB until an input size is set.")))
+		}
+		l = append(l, "", head("Resources"),
+			row(stopPHPMem, fg(cFaint).Render(pad("Memory limit", 19))+in(f.pMem, 8)+" MB"),
+			row(stopPHPExec, fg(cFaint).Render(pad("Max execution time", 19))+in(f.pExec, 8)+" seconds  "+fg(cMute).Render("0 = no limit")),
+			row(stopPHPVars, fg(cFaint).Render(pad("Max input vars", 19))+in(f.pVars, 8)))
+		if f.typ >= 0 && f.typeEditable && nginx.Types[f.typ] != "drupal" {
+			break
+		}
+		l = append(l, "", "  "+fg(cMute).Render("These reach PHP only if the site's PHP location contains:"), "    "+fg(cText).Render("fastcgi_param PHP_VALUE $site_php_value;"),
+			"  "+fg(cMute).Render("The generated snippets have it; add it by hand to your own (see help)."))
 	}
-	l = append(l, "", head("Certificate"))
+	php := l
+
+	// --- Certificate tab ---
+	l = []string{""}
 	switch {
 	case f.cert != nil:
 		l = append(l, "  "+daysBar(f.cert.Days)+"  "+fg(cMute).Render("expires "+f.cert.Expiry+"  "+strings.Join(f.cert.Domains, " ")))
@@ -722,8 +866,6 @@ func (a *App) formView() string {
 		l = append(l, "  "+fg(cAmber).Render("No certificate found for this site."))
 	}
 	switch {
-	case perr != nil:
-		l = append(l, "  "+fg(cRed).Render("⚠ "+trunc(perr.Error(), iw-6)))
 	case plan.NeedCert && plan.Expand:
 		l = append(l, "  "+fg(cAccent).Render(fmt.Sprintf("Will extend %s to cover %s (DNS must point here).", plan.CertName, strings.Join(plan.Names, ", "))))
 	case plan.NeedCert:
@@ -737,6 +879,24 @@ func (a *App) formView() string {
 	case f.cert != nil:
 		l = append(l, "  "+fg(cMute).Render("Renewal not due (certbot renews within 30 days of expiry)."))
 	}
+
+	// all tabs are padded to the tallest so the dialog keeps its size when you switch
+	body := [][]string{site, php, l}[f.tab]
+	for n := max(len(site), len(php), len(l)); len(body) < n; {
+		body = append(body, "")
+	}
+	var tabs []string
+	for i, n := range tabNames {
+		stl := lipgloss.NewStyle().Foreground(cMute).Padding(0, 1)
+		switch {
+		case i == f.tab && focused(stopTabs):
+			stl = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 1)
+		case i == f.tab:
+			stl = lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Bold(true).Padding(0, 1)
+		}
+		tabs = append(tabs, stl.Render(n))
+	}
+	l = append([]string{"  " + strings.Join(tabs, " ")}, body...)
 	var btns []string
 	for i, b := range formButtons {
 		if i == 0 && perr == nil && !plan.Changed && f.renew && f.due {
@@ -766,10 +926,13 @@ func (a *App) formView() string {
 	if f.msg != "" {
 		m := trunc(f.msg, iw-4)
 		msgRow = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
+	} else if perr != nil { // whatever tab you are on, a setting the save would refuse is shown
+		m := trunc("⚠ "+perr.Error(), iw-4)
+		msgRow = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cRed).Render(m)
 	}
 	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow,
 		"  "+fg(cMute).Render("File  "+trunc(file, iw-30))+suffix,
-		fg(cMute).Render("  ↑/↓ move   space select   ctrl+s review & save   F1 help   esc cancel"))
+		fg(cMute).Render("  ↑/↓ move   ←/→ tabs   space select   ctrl+s review & save   F1 help   esc cancel"))
 	return frame("Site settings · "+f.row.Domain, l, w, len(l)+2, cAccent, cAccent)
 }
 

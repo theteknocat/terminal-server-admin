@@ -221,20 +221,20 @@ func TestSettingsFormSave(t *testing.T) {
 	openFormFor(t, a, "peter-epp.dev")
 	checkFrame(t, a, "form")
 	key := func(k tea.KeyType) { a.Update(tea.KeyMsg{Type: k}) }
-	for i := 0; i < 3; i++ { // domain -> docroot -> serve both -> redirect www->bare
-		key(tea.KeyDown)
+	a.form.canon = 2                                                        // bare -> www (the server's peter-epp.dev starts as www -> bare)
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2"), Alt: true}) // the PHP tab
+	key(tea.KeyDown)                                                        // from the tab bar to the upload size
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("64")})
+	if a.form.pPost.Value() != "72" {
+		t.Fatalf("the input size should follow the upload size, got %q", a.form.pPost.Value())
 	}
-	a.form.canon = 2 // bare -> www (the server's peter-epp.dev starts as www -> bare)
-	key(tea.KeyDown)
-	key(tea.KeyDown) // upload field
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("64M")})
 	checkFrame(t, a, "form edited")
 	key(tea.KeyCtrlS)
 	if a.pager == nil || !a.pager.diff {
 		t.Fatalf("expected diff review (note: %s)", a.toast)
 	}
 	diff := strings.Join(a.pager.lines, "\n")
-	for _, want := range []string{"tsa:begin canonical", "client_max_body_size 64M", "Terminal Server Admin"} {
+	for _, want := range []string{"tsa:begin canonical", "client_max_body_size 72M", "upload_max_filesize=64M", "post_max_size=72M", "Terminal Server Admin"} {
 		if !strings.Contains(diff, want) {
 			t.Fatalf("diff missing %q:\n%s", want, diff)
 		}
@@ -251,21 +251,27 @@ func TestSettingsFormSave(t *testing.T) {
 	}
 	// the saved config now parses back with the settings, and reopening shows them
 	openFormFor(t, a, "peter-epp.dev")
-	if a.form.canon != 2 || a.form.upload.Value() != "64M" {
-		t.Fatalf("reopened form lost its settings: canon=%d upload=%q", a.form.canon, a.form.upload.Value())
+	if a.form.canon != 2 || a.form.pUpload.Value() != "64" || a.form.pPost.Value() != "72" || a.form.postManual {
+		t.Fatalf("reopened form lost its settings: canon=%d upload=%q post=%q", a.form.canon, a.form.pUpload.Value(), a.form.pPost.Value())
 	}
 }
 
 func TestSettingsFormValidationAndRenew(t *testing.T) {
 	a := loadedApp(t)
 	openFormFor(t, a, "peter-epp.dev")
-	for i := 0; i < 5; i++ {
-		a.Update(tea.KeyMsg{Type: tea.KeyDown})
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2"), Alt: true})
+	a.Update(tea.KeyMsg{Type: tea.KeyDown})
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("lots")}) // numbers only: ignored
+	if a.form.pUpload.Value() != "" {
+		t.Fatalf("letters must not be accepted, got %q", a.form.pUpload.Value())
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("lots")})
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("100")})
+	a.form.pPost.SetValue("50") // an input size below the upload size
+	a.form.postManual = true
+	checkFrame(t, a, "form bad php")
 	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
-	if a.pager != nil || a.form == nil || !strings.Contains(a.form.msg, "max upload") {
-		t.Fatalf("bad size must be rejected with a note; msg=%q", a.form.msg)
+	if a.pager != nil || a.form == nil || !strings.Contains(a.form.msg, "max input size") {
+		t.Fatalf("a too-small input size must be rejected with a note; msg=%q", a.form.msg)
 	}
 
 	// a due cert that already covers both names: renew is pre-checked; no config change -> renew confirm
@@ -361,8 +367,8 @@ func TestProblemModalAndHelp(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	r := a.rows[siteIdx(a, "peter-epp.dev")]
 	c, _ := a.src.ReadConfig(r.File)
-	good, _ := nginx.Apply(c, nginx.Settings{MaxUpload: "8M"})
-	a.src.WriteConfig(r.File, r.File, strings.Replace(good, "client_max_body_size 8M;", "client_max_body_size 8M;\n    proxy_read_timeout 5m;", 1))
+	good, _ := nginx.Apply(c, nginx.Settings{PHP: &nginx.PHPValues{Upload: "8"}})
+	a.src.WriteConfig(r.File, r.File, strings.Replace(good, "client_max_body_size 16M;", "client_max_body_size 16M;\n    proxy_read_timeout 5m;", 1))
 	openFormForNoFatal(a, "peter-epp.dev")
 	if a.form != nil || a.modal == nil || !strings.Contains(strings.Join(a.modal.body, " "), "proxy_read_timeout") {
 		t.Fatalf("custom line inside a block must open the problem dialog citing it: %+v", a.modal)
@@ -447,7 +453,7 @@ func TestDrupalIncludeIsRecognised(t *testing.T) {
 		t.Fatalf("hand-written drupal include not recognised: %+v", a.form.info)
 	}
 	// saving with the type untouched must not rewrite the include into a fence
-	a.form.upload.SetValue("8M")
+	a.form.pUpload.SetValue("8")
 	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 	if a.pager == nil || strings.Contains(strings.Join(a.pager.lines, "\n"), "tsa:begin type") {
 		t.Fatalf("an untouched hand-written include must stay as it is (note %q)", a.toast)
@@ -572,4 +578,57 @@ func TestSuccessMarkerFades(t *testing.T) {
 	if _, ok := a.status["site:peter-epp.dev"]; ok {
 		t.Fatal("success marker should fade after a few seconds")
 	}
+}
+
+func TestFormTabs(t *testing.T) {
+	a := loadedApp(t)
+	openFormFor(t, a, "peter-epp.dev")
+	alt := func(n string) { a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(n), Alt: true}) }
+	view := func() string { return ansiStrip(a.formView()) }
+	site := view()
+	for _, want := range []string{"Site", "PHP", "Certificate", "Domain", "Docroot", "Canonical host"} {
+		if !strings.Contains(site, want) {
+			t.Errorf("site tab missing %q:\n%s", want, site)
+		}
+	}
+	if strings.Contains(site, "Max upload size") {
+		t.Error("the upload size lives on the PHP tab now")
+	}
+	alt("2")
+	php := view()
+	for _, want := range []string{"Max upload size", "Max input size", "Memory limit", "Max execution time", "Max input vars", "PHP_VALUE $site_php_value"} {
+		if !strings.Contains(php, want) {
+			t.Errorf("php tab missing %q:\n%s", want, php)
+		}
+	}
+	if os.Getenv("TSA_SHOW") != "" {
+		t.Log("\n" + site + "\n" + php)
+	}
+	alt("3")
+	if cert := view(); !strings.Contains(cert, "expires") && !strings.Contains(cert, "No certificate") {
+		t.Errorf("certificate tab shows no certificate info:\n%s", cert)
+	}
+	// the dialog keeps its height whichever tab is showing
+	h := func(tab string) int { alt(tab); return strings.Count(a.formView(), "\n") }
+	if h1, h2, h3 := h("1"), h("2"), h("3"); h1 != h2 || h2 != h3 {
+		t.Errorf("tab heights differ: %d %d %d", h1, h2, h3)
+	}
+	// the tab bar takes left/right, and down enters the tab
+	a.form.setTab(0)
+	a.Update(tea.KeyMsg{Type: tea.KeyRight})
+	if a.form.tab != 1 {
+		t.Errorf("right on the tab bar should switch tab, tab=%d", a.form.tab)
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if a.form.cur() != stopPHPUpload {
+		t.Errorf("down from the tab bar should enter the tab, at %v", a.form.cur())
+	}
+	// a static site has no PHP settings
+	a.form = nil
+	openFormFor(t, a, "misc.peter-epp.dev")
+	alt("2")
+	if v := view(); !strings.Contains(v, "doesn't run PHP") || strings.Contains(v, "Max upload size") {
+		t.Errorf("static site's PHP tab:\n%s", v)
+	}
+	checkFrame(t, a, "php tab static")
 }

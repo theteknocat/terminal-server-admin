@@ -54,17 +54,26 @@ func helpLines(w int) []string {
 	p("Creating runs one staged job: make the webroot (only if missing), HTTP-only vhost, reload, certbot dry run, certbot issue, full vhost, nginx -t, reload. If anything fails the new vhost is removed. The domain must resolve to this server (you get a warning to continue past).")
 
 	h("What the settings form manages")
-	p("Press enter on a site. The form rewrites only:")
+	p("Press enter on a site. The form has three tabs: Site, PHP and Certificate. Move to the tab bar with up, switch with left/right (or alt+1/2/3). The form rewrites only:")
 	b("server_name: port 80 serves the domain plus www.<domain>, always; the HTTPS blocks follow the canonical-host choice")
 	b("the server-level root and the ssl_certificate paths")
 	b("canonical: a separate HTTPS server block that 301s the non-canonical name (fenced; a hand-written one is recognised and only replaced when you change the mode)")
-	b("fenced lines inside the main HTTPS block: upload (client_max_body_size) and type (one include of a routing snippet)")
+	b("fenced lines inside the main HTTPS block: upload (client_max_body_size), type (one include of a routing snippet) and, for PHP sites, php (the per-site PHP settings)")
 	b("logs: a fenced access_log/error_log pair in every server block, so the site logs to /var/log/nginx/<domain>.access.log and <domain>.error.log. Saving a site that doesn't have it yet adds it (old entries stay in the main logs); a domain change renames the files, rotated copies included, so the names always match the site. A hand-written access_log/error_log in the file is left alone and nothing is added.")
 	p("The fences look like this, and the app adds an explanatory comment at the top of the file the first time it writes one:")
 	code("# tsa:begin upload (managed by Terminal Server Admin; ...)",
 		"client_max_body_size 64M;",
 		"# tsa:end upload")
 	p("Everything else in the file is yours and is never touched.")
+
+	h("Per-site PHP settings")
+	p("The PHP tab sets, for one site, the max upload size (upload_max_filesize), max input size (post_max_size), memory limit, max execution time and max input vars. Sizes are plain numbers in MB. Blank means the server-wide php.ini value. The input size follows the upload size (upload + 8 MB) until you type over it, and nginx's client_max_body_size always follows the input size. PHP-FPM keeps its single shared pool: the values travel with each request.")
+	p("How it works: the site's HTTPS block gets a fence that sets a variable, and the PHP location passes it to PHP-FPM:")
+	p("    # tsa:begin php")
+	p("    set $site_php_value \"upload_max_filesize=64M\\npost_max_size=72M\";")
+	p("    # tsa:end php")
+	p("    ... in the PHP location:  fastcgi_param PHP_VALUE $site_php_value;")
+	p("The snippets this app generates (php, laravel, spa-api) already have that last line. Two places it can't write: your own snippets/drupal.conf and a hand-written PHP location such as the API in peter-epp.dev. Add the line there by hand ONCE, in the editor, AFTER every PHP site has been saved from the form (a vhost that includes it without the set line fails nginx -t, and the save is rolled back). A script can still override these with ini_set().")
 
 	h("Adding your own config")
 	p("Put it anywhere in the server block OUTSIDE the fences: open the site (enter), choose Edit manually (or v, then e), add your lines, ctrl+s to review the diff, then Apply. Example: the API locations on peter-epp.dev sit in the HTTPS block like this:")

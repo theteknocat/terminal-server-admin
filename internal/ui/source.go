@@ -214,7 +214,7 @@ var demoNoLogs = map[string]bool{"misc.peter-epp.dev": true}
 func demoConfig(r row) string {
 	raw := demoRawConfig(r)
 	if !demoNoLogs[r.Domain] {
-		if out, err := nginx.Apply(raw, nginx.Settings{Logs: true}); err == nil {
+		if out, err := nginx.Apply(raw, nginx.Settings{Logs: true, PHP: &nginx.PHPValues{}}); err == nil {
 			return out
 		}
 	}

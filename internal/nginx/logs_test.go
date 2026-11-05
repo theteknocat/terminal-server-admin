@@ -146,3 +146,103 @@ func TestSaveScriptWithLogMovesIsValidShell(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+func TestPHPFence(t *testing.T) {
+	orig := fixture(t, "peter-epp.dev.conf") // hand-written fastcgi location: a PHP site
+	out := mustApply(t, orig, Settings{PHP: &PHPValues{Upload: "100", Memory: "512", Exec: "120", Vars: "5000"}})
+	want := `set $site_php_value "upload_max_filesize=100M\npost_max_size=108M\nmemory_limit=512M\nmax_execution_time=120\nmax_input_vars=5000";`
+	if !strings.Contains(out, want) {
+		t.Fatalf("php fence missing or wrong:\n%s", out)
+	}
+	if !strings.Contains(out, "client_max_body_size 108M;") {
+		t.Fatalf("nginx's body limit should follow the input size:\n%s", out)
+	}
+	in := ParseSettings(out)
+	if in.MarkerErr != "" || !in.PHPFence || in.PHP != (PHPValues{"100", "108", "512", "120", "5000"}) || in.MaxUpload != "108M" {
+		t.Fatalf("parse after apply: %+v", in)
+	}
+	if again := mustApply(t, out, Settings{PHP: &in.PHP}); again != out {
+		t.Fatal("not idempotent")
+	}
+	if kept := mustApply(t, out, Settings{}); kept != out {
+		t.Fatal("a form that passes no PHP values must leave the fence alone")
+	}
+	// an explicit input size wins over the automatic one
+	if o := mustApply(t, orig, Settings{PHP: &PHPValues{Upload: "10", Post: "50"}}); !strings.Contains(o, "post_max_size=50M") || !strings.Contains(o, "client_max_body_size 50M;") {
+		t.Fatalf("override ignored:\n%s", o)
+	}
+	// all blank: the variable is still defined (the snippets reference it), and nginx keeps its own limit
+	blank := mustApply(t, orig, Settings{PHP: &PHPValues{}})
+	if !strings.Contains(blank, `set $site_php_value "";`) || strings.Contains(blank, "client_max_body_size") {
+		t.Fatalf("blank values:\n%s", blank)
+	}
+}
+
+func TestPHPFenceOnlyForPHPSites(t *testing.T) {
+	static := fixture(t, "misc.peter-epp.dev.conf")
+	if o := mustApply(t, static, Settings{PHP: &PHPValues{Upload: "10"}}); strings.Contains(o, "tsa:begin php") {
+		t.Fatalf("a static site gets no php fence:\n%s", o)
+	}
+	// switching a static site to a PHP type adds the fence (the snippet references the variable)
+	sw := mustApply(t, noRouting(t), Settings{Type: "laravel", PHP: &PHPValues{}})
+	if !strings.Contains(sw, "tsa:begin php") {
+		t.Fatalf("a PHP type needs the variable defined:\n%s", sw)
+	}
+}
+
+func TestPHPValidation(t *testing.T) {
+	orig := fixture(t, "peter-epp.dev.conf")
+	for name, v := range map[string]PHPValues{
+		"post below upload": {Upload: "100", Post: "50"},
+		"not a number":      {Memory: "lots"},
+		"zero memory":       {Memory: "0"},
+	} {
+		if _, err := Apply(orig, Settings{PHP: &v}); err == nil {
+			t.Errorf("%s should be rejected", name)
+		}
+	}
+	if _, err := Apply(orig, Settings{PHP: &PHPValues{Exec: "0"}}); err != nil {
+		t.Errorf("0 means unlimited for max execution time: %v", err)
+	}
+	if SizeToMB("64M") != "64" || SizeToMB("2G") != "2048" || SizeToMB("512k") != "1" || SizeToMB("x") != "" || SizeToMB("") != "" {
+		t.Error("SizeToMB")
+	}
+}
+
+func TestPHPFenceDamage(t *testing.T) {
+	out := mustApply(t, fixture(t, "peter-epp.dev.conf"), Settings{PHP: &PHPValues{Upload: "10"}})
+	bad := strings.Replace(out, `set $site_php_value`, `set $other`, 1)
+	if ParseSettings(bad).MarkerErr == "" {
+		t.Error("foreign content inside the php fence must be flagged")
+	}
+}
+
+func TestNewPHPSiteGetsTheFence(t *testing.T) {
+	p, err := BuildNewSite(NewSpec{Domain: "x.example.com", Docroot: "/var/www/vhosts/x", Type: "laravel", MaxUpload: "32M"}, "/etc/nginx/vhosts.d", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.Final, "upload_max_filesize=32M") || !strings.Contains(p.Final, "client_max_body_size 40M;") {
+		t.Fatalf("wizard upload size should become the PHP limits:\n%s", p.Final)
+	}
+	if !strings.Contains(SnippetTemplate("laravel"), "fastcgi_param PHP_VALUE $site_php_value;") {
+		t.Error("PHP templates must pass the settings on")
+	}
+}
+
+func TestPHPAdoptsHandWrittenBodyLimit(t *testing.T) {
+	orig := strings.Replace(fixture(t, "peter-epp.dev.conf"), "    add_header Strict-Transport-Security", "    client_max_body_size 64M;\n\n    add_header Strict-Transport-Security", 1)
+	if ParseSettings(orig).HandUpload != "64M" {
+		t.Fatal("test setup: expected a hand-written limit")
+	}
+	if kept := mustApply(t, orig, Settings{PHP: &PHPValues{}}); !strings.Contains(kept, "    client_max_body_size 64M;\n") || strings.Contains(kept, "tsa:begin upload") {
+		t.Fatalf("with no size set the hand-written limit stays:\n%s", kept)
+	}
+	out := mustApply(t, orig, Settings{PHP: &PHPValues{Post: "64"}})
+	if strings.Count(out, "client_max_body_size") != 1 || !strings.Contains(out, "tsa:begin upload") || ParseSettings(out).HandUpload != "" {
+		t.Fatalf("the managed limit should replace the hand-written one:\n%s", out)
+	}
+	if again := mustApply(t, out, Settings{PHP: &PHPValues{Post: "64"}}); again != out {
+		t.Fatal("not idempotent")
+	}
+}

@@ -19,6 +19,9 @@ func SnippetPath(t string) string { return SnippetsDir + "/" + t + ".conf" }
 
 const snippetNote = "# Created once by Terminal Server Admin from a template. Edit freely: it is shared by every site\n# that includes it, and the app never overwrites an existing snippet.\n"
 
+// Every PHP location passes the vhost's per-site PHP settings on: `fastcgi_param PHP_VALUE $site_php_value;`. The variable is
+// set by the vhost's php fence, and nginx -t fails on a vhost that includes such a snippet without one.
+
 // SnippetTemplate is the content used when a type's snippet doesn't exist yet. Drupal has none on
 // purpose: that snippet is yours (it exists on the server) and isn't something to invent.
 func SnippetTemplate(t string) string {
@@ -50,6 +53,7 @@ location ~ \.php$ {
     include fastcgi_params;
     fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
     fastcgi_pass unix:/run/php-fpm/www.sock;
+    fastcgi_param PHP_VALUE $site_php_value;
 }
 
 # No dotfiles (.git, .env) except ACME
@@ -65,6 +69,7 @@ location ~ /\.(?!well-known) {
 
 location ^~ /api/ {
     fastcgi_pass unix:/run/php-fpm/www.sock;
+    fastcgi_param PHP_VALUE $site_php_value;
     fastcgi_param SCRIPT_FILENAME $realpath_root/../api/public/index.php;
     fastcgi_param SCRIPT_NAME /api/index.php;
     include fastcgi_params;
@@ -108,6 +113,7 @@ error_page 404 /index.php;
 # Only index.php is executed
 location ~ ^/index\.php(/|$) {
     fastcgi_pass unix:/run/php-fpm/www.sock;
+    fastcgi_param PHP_VALUE $site_php_value;
     fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
     include fastcgi_params;
     fastcgi_hide_header X-Powered-By;

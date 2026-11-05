@@ -116,7 +116,7 @@ To verify first (read-only, then on a throwaway vhost with the user present):
 - A server-level `access_log` replaces the inherited one, `error_log` is allowed per server block: confirm on nginx
   1.20.1.
 
-## Per-site PHP settings (design agreed 2026-11-04, building)
+## Per-site PHP settings (BUILT 2026-11-04, UNVERIFIED on the server)
 
 Facts, read-only on the server (2026-11-04): ONE shared pool `www` as `webuser` (deliberate; never split), `pm.max_children = 6`.
 The pool sets no memory/upload ini values, so PHP-FPM uses `/etc/php.ini`: `upload_max_filesize=64M`, `post_max_size=72M`,
@@ -154,7 +154,13 @@ Settings offered (blank = inherit the server-wide php.ini value). Units: a plain
 - nginx `client_max_body_size` always follows the input size (it replaces today's "Max upload" field and its `upload` fence).
 - Memory limit (MB) = `memory_limit`; Max execution time (s) = `max_execution_time`; Max input vars = `max_input_vars`.
 
-UI: the site form becomes tabs across the top of the modal so it is smaller: Site (domain, docroot, type, canonical), PHP
+As built: the form is tabbed (Site, PHP, Certificate; the tab bar is the first focus stop, left/right or alt+1/2/3 switch). Saving a
+PHP site always writes the php fence (empty if every value is blank). A hand-written or fenced `client_max_body_size` is read as
+the input size and replaced by the managed one. A static site has no PHP tab content. `max_input_vars` etc. take effect only
+once the PHP location passes `PHP_VALUE` (the generated snippets do; drupal.conf and peter-epp.dev's `@api` need the line by hand,
+after every PHP vhost has been re-saved). Nothing has been run on the server yet: first test on a throwaway PHP vhost.
+
+UI (design): the site form becomes tabs across the top of the modal so it is smaller: Site (domain, docroot, type, canonical), PHP
 (the settings above, only for PHP-capable sites), Certificate. No "Advanced" tab until there is nginx config to put in it.
 A legacy `upload` fence (client_max_body_size only) is read as the input size.
 

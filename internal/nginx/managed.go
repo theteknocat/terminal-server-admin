@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -17,6 +18,7 @@ import (
 //   - optionally a separate HTTPS "redirect block": server_name <non-canonical name>; return 301 https://<canonical>$request_uri;
 //     (hand-written, or fenced by "# tsa:begin canonical" / "# tsa:end canonical" when the form generated it)
 //   - exactly one main HTTPS block, which may hold "upload" and "type" fences
+//   - a PHP site's main block also holds a "php" fence: the per-site PHP settings, passed to PHP-FPM as PHP_VALUE
 //   - every server block may hold a "logs" fence: the site's own access_log / error_log files
 const (
 	tagBegin = "# tsa:begin "
@@ -30,6 +32,118 @@ const (
 // LogFiles returns the access and error log paths of a site.
 func LogFiles(domain string) (access, errLog string) {
 	return LogDir + "/" + domain + ".access.log", LogDir + "/" + domain + ".error.log"
+}
+
+// PHPValues are the per-site PHP settings. Plain numbers: sizes in MB, Exec in seconds. "" = inherit the php.ini value.
+type PHPValues struct{ Upload, Post, Memory, Exec, Vars string }
+
+// phpTypes are the site types that run PHP (their snippet has a PHP location).
+var phpTypes = []string{"drupal", "laravel", "php", "spa-api"}
+
+// PHPType reports whether a site type runs PHP.
+func PHPType(t string) bool { return has(phpTypes, t) }
+
+// AutoPost is the max input size that follows an upload size: 8 MB of headroom for the rest of the form.
+func AutoPost(upload string) string {
+	n, err := strconv.Atoi(upload)
+	if err != nil || n < 1 {
+		return ""
+	}
+	return strconv.Itoa(n + 8)
+}
+
+// EffectivePost is the post_max_size to write: the explicit value, else the automatic one for the upload size.
+func (v PHPValues) EffectivePost() string {
+	if v.Post != "" {
+		return v.Post
+	}
+	return AutoPost(v.Upload)
+}
+
+var reSizeUnit = regexp.MustCompile(`^([0-9]+)([kKmMgG]?)$`)
+
+// SizeToMB turns "64M", "2G" or "512k" into whole megabytes (rounded up); "" if it isn't a size.
+func SizeToMB(s string) string {
+	m := reSizeUnit.FindStringSubmatch(s)
+	if m == nil {
+		return ""
+	}
+	n, _ := strconv.Atoi(m[1])
+	switch strings.ToLower(m[2]) {
+	case "k":
+		n = (n + 1023) / 1024
+	case "g":
+		n *= 1024
+	}
+	if n < 1 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// Validate reports a value PHP-FPM shouldn't be given.
+func (v PHPValues) Validate() error {
+	for _, f := range []struct {
+		name, val string
+		zeroOK    bool
+	}{{"max upload size", v.Upload, false}, {"max input size", v.Post, false}, {"memory limit", v.Memory, false}, {"max execution time", v.Exec, true}, {"max input vars", v.Vars, false}} {
+		switch {
+		case f.val == "":
+		case !reUint.MatchString(f.val):
+			return fmt.Errorf("%s %q: use a whole number", f.name, f.val)
+		case f.val == "0" && !f.zeroOK:
+			return fmt.Errorf("%s can't be 0", f.name)
+		}
+	}
+	u, _ := strconv.Atoi(v.Upload)
+	if p, _ := strconv.Atoi(v.EffectivePost()); v.Upload != "" && p < u {
+		return fmt.Errorf("max input size (%d MB) must be at least the max upload size (%d MB)", p, u)
+	}
+	return nil
+}
+
+// setLine renders the variable the PHP locations pass to PHP-FPM as PHP_VALUE. nginx turns \n into a newline.
+func (v PHPValues) setLine() string {
+	var parts []string
+	add := func(k, val, unit string) {
+		if val != "" {
+			parts = append(parts, k+"="+val+unit)
+		}
+	}
+	add("upload_max_filesize", v.Upload, "M")
+	add("post_max_size", v.EffectivePost(), "M")
+	add("memory_limit", v.Memory, "M")
+	add("max_execution_time", v.Exec, "")
+	add("max_input_vars", v.Vars, "")
+	return `set $site_php_value "` + strings.Join(parts, `\n`) + `";`
+}
+
+func parsePHPValue(line string) PHPValues {
+	var v PHPValues
+	m := reSetPHP.FindStringSubmatch(line)
+	if m == nil {
+		return v
+	}
+	for _, kv := range strings.Split(m[1], `\n`) {
+		k, val, ok := strings.Cut(kv, "=")
+		num := strings.TrimRight(val, "mM")
+		if !ok || !reUint.MatchString(num) {
+			continue
+		}
+		switch k {
+		case "upload_max_filesize":
+			v.Upload = num
+		case "post_max_size":
+			v.Post = num
+		case "memory_limit":
+			v.Memory = num
+		case "max_execution_time":
+			v.Exec = num
+		case "max_input_vars":
+			v.Vars = num
+		}
+	}
+	return v
 }
 
 // LogMove renames one log file and its rotated copies (From, From-2026…, From.1.gz …) to the To names.
@@ -77,6 +191,8 @@ var (
 	reAcmeLoc    = regexp.MustCompile(`^\s*location\s+\^~\s+/\.well-known`)
 	reLogLine    = regexp.MustCompile(`^(access_log|error_log)\s+/var/log/nginx/([A-Za-z0-9._-]+)\.(access|error)\.log(\s+main)?\s*;$`)
 	reAnyLog     = regexp.MustCompile(`^\s*(access_log|error_log)\s`)
+	reSetPHP     = regexp.MustCompile(`^set\s+\$site_php_value\s+"([^"]*)"\s*;$`)
+	reUint       = regexp.MustCompile(`^[0-9]{1,7}$`)
 )
 
 // Info is what the form can read from a vhost.
@@ -85,32 +201,36 @@ type Info struct {
 	Blocks     int // main HTTPS blocks (the form manages files with exactly one)
 	Redirects  int // separate www/bare redirect blocks (0 or 1 is fine)
 	Names      []string
-	Apex, WWW  string // the bare name, and www.<bare>
-	HasWWW     bool   // some server_name in the file starts with www.
-	Docroot    string // server-level root of the main block
-	CertName   string // letsencrypt live/<name> referenced by the main block
-	Acme       string // webroot for certbot (the ACME location's root, else the port-80 block's root)
-	Canonical  string // "both", "apex" (www redirects to bare) or "www" (bare redirects to www)
-	CanonHand  bool   // the redirect block is hand-written, not fenced
-	CanonErr   string // a redirect block exists but isn't a plain www/bare redirect
-	MaxUpload  string // from the managed upload block
-	Type       string // snippet type from the managed fence ("" = none)
-	HandType   string // type of a hand-written include of a known snippet (the form may replace that line)
-	Custom     bool   // hand-written routing (location /, fastcgi_pass, proxy_pass) outside any fence: the type isn't switchable
-	HandUpload string // a hand-written server-level client_max_body_size the form must not touch
-	MarkerErr  string // damaged/misplaced tsa markers; the form must not rewrite such a file
-	LogFence   bool   // some server block has the managed logs fence
-	LogDomain  string // the domain the fenced access_log path names ("" = none)
-	HandLogs   bool   // a hand-written access_log/error_log outside any fence: the form leaves logging alone
+	Apex, WWW  string    // the bare name, and www.<bare>
+	HasWWW     bool      // some server_name in the file starts with www.
+	Docroot    string    // server-level root of the main block
+	CertName   string    // letsencrypt live/<name> referenced by the main block
+	Acme       string    // webroot for certbot (the ACME location's root, else the port-80 block's root)
+	Canonical  string    // "both", "apex" (www redirects to bare) or "www" (bare redirects to www)
+	CanonHand  bool      // the redirect block is hand-written, not fenced
+	CanonErr   string    // a redirect block exists but isn't a plain www/bare redirect
+	MaxUpload  string    // from the managed upload block
+	Type       string    // snippet type from the managed fence ("" = none)
+	HandType   string    // type of a hand-written include of a known snippet (the form may replace that line)
+	Custom     bool      // hand-written routing (location /, fastcgi_pass, proxy_pass) outside any fence: the type isn't switchable
+	HandUpload string    // a hand-written server-level client_max_body_size the form must not touch
+	MarkerErr  string    // damaged/misplaced tsa markers; the form must not rewrite such a file
+	PHPFence   bool      // the main block has the managed php fence
+	PHP        PHPValues // read from that fence
+	HasFastcgi bool      // hand-written fastcgi_pass in the main block (a PHP site the snippets don't cover)
+	LogFence   bool      // some server block has the managed logs fence
+	LogDomain  string    // the domain the fenced access_log path names ("" = none)
+	HandLogs   bool      // a hand-written access_log/error_log outside any fence: the form leaves logging alone
 }
 
 // Settings are the values the form manages. Empty fields mean "unchanged" (Canonical: "both", "apex", "www").
 type Settings struct {
 	Canonical string
-	MaxUpload string // "" = no managed upload block (nginx's default, 1m)
-	Logs      bool   // give every server block the site's own log files (kept up to date once present)
-	Type      string // one of Types
-	Domain    string // new bare domain; www.<Domain> is always served too
+	MaxUpload string     // "" = no managed upload block (nginx's default, 1m)
+	PHP       *PHPValues // the site's PHP settings; nil = leave an existing php fence as it is (none is added)
+	Logs      bool       // give every server block the site's own log files (kept up to date once present)
+	Type      string     // one of Types
+	Domain    string     // new bare domain; www.<Domain> is always served too
 	Docroot   string
 	CertName  string // letsencrypt lineage the final config should reference
 }
@@ -286,6 +406,8 @@ func generated(region, line string) bool {
 		return reUploadLine.MatchString(line)
 	case "type":
 		return reTypeInclude.MatchString(line)
+	case "php":
+		return reSetPHP.MatchString(line)
 	case "logs":
 		return reLogLine.MatchString(line)
 	}
@@ -352,7 +474,7 @@ func checkMarkers(lines []string, l layout, main block) string {
 			if l.containing(i) != -1 {
 				return fmt.Sprintf("line %d: the canonical fence must sit between server blocks, not inside one", i+1)
 			}
-		case "upload", "type":
+		case "upload", "type", "php":
 			if !direct[i] {
 				return fmt.Sprintf("line %d: the %q fence must sit directly inside the main HTTPS block", i+1, name)
 			}
@@ -492,6 +614,11 @@ func ParseSettings(content string) Info {
 			if m := reTypeInclude.FindStringSubmatch(code); m != nil {
 				in.Type = m[1]
 			}
+		case "php":
+			in.PHPFence = true
+			if c := strings.TrimSpace(code); reSetPHP.MatchString(c) {
+				in.PHP = parsePHPValue(c)
+			}
 		case "":
 			if direct {
 				if m := reBodySize.FindStringSubmatch(code); m != nil {
@@ -502,6 +629,7 @@ func ParseSettings(content string) Info {
 				in.HandType = m[1]
 			} else if reLocRoot.MatchString(code) || strings.Contains(code, "fastcgi_pass") || strings.Contains(code, "proxy_pass") {
 				in.Custom = true
+				in.HasFastcgi = in.HasFastcgi || strings.Contains(code, "fastcgi_pass")
 			}
 		}
 	}
@@ -597,6 +725,11 @@ func wantNames(info Info, domain string) []string {
 }
 
 func validate(s Settings) error {
+	if s.PHP != nil {
+		if err := s.PHP.Validate(); err != nil {
+			return err
+		}
+	}
 	if s.Canonical != "" && s.Canonical != "both" && s.Canonical != "apex" && s.Canonical != "www" {
 		return fmt.Errorf("bad canonical mode %q", s.Canonical)
 	}
@@ -683,6 +816,21 @@ func Apply(content string, s Settings) (string, error) {
 			return "", errors.New("this site has hand-written routing (location /, fastcgi or proxy rules); remove it in the editor so the form can manage the type")
 		}
 		wantType = s.Type
+	}
+	// A PHP site (a PHP type, or hand-written fastcgi) keeps its settings in the php fence; nginx's body limit follows
+	// the input size. A form that doesn't pass PHP values leaves an existing fence as it is.
+	phpSite := PHPType(wantType) || info.HasFastcgi
+	vals := info.PHP
+	if s.PHP != nil {
+		vals = *s.PHP
+	}
+	wantPHP := phpSite && (s.PHP != nil || info.PHPFence)
+	body := s.MaxUpload
+	if wantPHP {
+		body = ""
+		if p := vals.EffectivePost(); p != "" {
+			body = p + "M"
+		}
 	}
 	newApex := info.Apex
 	if s.Domain != "" {
@@ -782,6 +930,13 @@ func Apply(content string, s Settings) (string, error) {
 			}
 		}
 	}
+	if wantPHP && body != "" && info.HandUpload != "" { // the managed limit replaces a hand-written one (the review shows the removal)
+		for _, i := range main.direct {
+			if !drop[i] && reBodySize.MatchString(stripComment(lines[i])) {
+				drop[i] = true
+			}
+		}
+	}
 	nameLine := -1
 	for _, i := range main.direct {
 		if reServerName.MatchString(stripComment(lines[i])) {
@@ -794,8 +949,11 @@ func Apply(content string, s Settings) (string, error) {
 	}
 	ind := indent(lines[nameLine])
 	const note = " (managed by Terminal Server Admin; edits inside are overwritten)"
-	if s.MaxUpload != "" {
-		after[nameLine] = append(after[nameLine], ind+tagBegin+"upload"+note, ind+"client_max_body_size "+s.MaxUpload+";", ind+tagEnd+"upload")
+	if body != "" {
+		after[nameLine] = append(after[nameLine], ind+tagBegin+"upload"+note, ind+"client_max_body_size "+body+";", ind+tagEnd+"upload")
+	}
+	if wantPHP {
+		after[nameLine] = append(after[nameLine], ind+tagBegin+"php"+note, ind+vals.setLine(), ind+tagEnd+"php")
 	}
 	if wantType != "" && (wantType != cur || info.Type != "") { // keep an existing fence; add one on a change
 		if strings.TrimSpace(lines[main.end]) != "}" {

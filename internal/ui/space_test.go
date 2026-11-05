@@ -31,7 +31,11 @@ func TestFormSaveDisabledWithoutChanges(t *testing.T) {
 		if a.form == nil || a.pager != nil || a.modal != nil || a.form.msg != "" {
 			t.Fatalf("%s: with nothing to save ctrl+s must do nothing, and add no message", d)
 		}
-		a.form.upload.SetValue("8M")
+		if a.form.phpSite() {
+			a.form.pUpload.SetValue("8")
+		} else {
+			a.form.docroot.SetValue(a.form.docroot.Value() + "x")
+		}
 		if a.nothingToSave() {
 			t.Fatal("an edit must enable saving")
 		}
