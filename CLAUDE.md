@@ -40,7 +40,7 @@ Read those instead of re-deriving. If server state changes, update them there.
   `/etc/letsencrypt/live` is not readable by peter (use the allowlisted `sudo certbot certificates`, or
   dial 127.0.0.1:443 with SNI to read the served cert's expiry without root).
 - PHP 8.3 (Remi modular), standard paths: `/etc/php.d/`, `/etc/php-fpm.d/www.conf`, service `php-fpm`
-  (`/etc/php.ini` assumed, not checked — confirm with `php --ini`). ONE shared pool `www`, user/group `webuser`, `pm=dynamic`, max_children 50.
+  (`/etc/php.ini` assumed, not checked — confirm with `php --ini`). ONE shared pool `www`, user/group `webuser`, `pm=dynamic`, max_children 6 (checked 2026-11-04).
   **Single pool is a deliberate decision — never split per site.**
 - MariaDB 11.3.1 (`mariadb` as peter via unix_socket). Docker CE + Umami in `/opt/umami` (root only).
 - Webroots: `/var/www/vhosts/<name>/`, owned `webuser:webuser`, dirs must stay 0755 (nginx 403s otherwise;

@@ -116,50 +116,50 @@ To verify first (read-only, then on a throwaway vhost with the user present):
 - A server-level `access_log` replaces the inherited one, `error_log` is allowed per server block: confirm on nginx
   1.20.1.
 
-## Per-site PHP settings — is it a big change? No.
+## Per-site PHP settings (design agreed 2026-11-04, building)
 
-Current state: one shared pool `www` as `webuser` (deliberate; do not split). CLI `php` reports
-`upload_max_filesize=500M`, `post_max_size=508M`, `memory_limit=512M`, `max_execution_time=0`
-(CLI values — FPM may differ; the build session should confirm the FPM values with a temporary
-`phpinfo()` via `sudo -u webuser` in a throwaway vhost path, or `php-fpm -tt`/pool config, and find where
-they're set: `php --ini`).
+Facts, read-only on the server (2026-11-04): ONE shared pool `www` as `webuser` (deliberate; never split), `pm.max_children = 6`.
+The pool sets no memory/upload ini values, so PHP-FPM uses `/etc/php.ini`: `upload_max_filesize=64M`, `post_max_size=72M`,
+`memory_limit=256M`, `max_execution_time=30` (the CLI shows 0), `max_input_vars` default 1000. `/etc/php.d/` only holds module
+inis. nginx has `client_max_body_size 64M` in the mementopoodles.ca and peter-epp.dev vhosts and nothing else (default 1 MB).
+`conf.d/*.conf` and `vhosts.d/*.conf` are both included.
 
-**Finding:** no `client_max_body_size` anywhere in the readable nginx config (INFERRED from grep; `nginx -T`
-needs root). nginx's default is **1 MB**, so web uploads over 1 MB get a 413 before PHP sees them,
-regardless of the 500M PHP limits. Worth verifying and fixing as the first real use of this tool.
+Mechanism (verify on a throwaway PHP vhost before relying on it): per-vhost overrides via the FastCGI param `PHP_VALUE`, no
+pool changes. nginx expands `\n` in a quoted string to a newline, which PHP_VALUE needs between settings.
 
-Mechanism (VERIFY FIRST, then rely on it): per-vhost overrides without touching the pool, using PHP-FPM's
-`PHP_VALUE`/`PHP_ADMIN_VALUE` FastCGI params:
+- `fastcgi_param` inheritance gotcha: a `fastcgi_param` at server level is NOT inherited into a `location` that defines its own,
+  and every PHP location here does. So the param line goes INTO the PHP locations and takes its value from a variable.
+- Each PHP vhost's main server block gets a managed fence that sets the variable (an undefined variable is an `nginx -t`
+  error, so every vhost that includes a snippet using it must define it, even empty):
 
-- `fastcgi_param` inheritance gotcha: a `fastcgi_param` set at server level is NOT inherited into a
-  `location` that defines its own `fastcgi_param`s — and both `snippets/drupal.conf` and the Slim vhost do.
-  So don't add the param at server level.
-- Clean approach: in each PHP location (edit `snippets/drupal.conf` once, and the peter-epp.dev API
-  location) add one line `fastcgi_param PHP_VALUE $site_php_value;`. Then each vhost's `server {}` block
-  holds a TUI-managed block:
-  ```nginx
+  ```text
   # tsa:begin php
-  set $site_php_value "upload_max_filesize=64M\npost_max_size=64M\nmemory_limit=256M\nmax_execution_time=120";
-  client_max_body_size 64M;
+  set $site_php_value "upload_max_filesize=64M\npost_max_size=72M\nmemory_limit=256M";
   # tsa:end php
   ```
-  Variables in `fastcgi_param` values are supported; `\n` escapes in quoted nginx strings should give the
-  newline PHP_VALUE needs — VERIFY with a test vhost + `phpinfo()`/`ini_get` before building on it.
-- This works for mementopoodles.ca vs lechiencollars.ca even though they share a docroot and the Drupal
-  snippet, because they have separate vhost files.
-- `PHP_VALUE` can be overridden by `ini_set()` in code; `PHP_ADMIN_VALUE` can't. Offer a per-setting
-  toggle, default `PHP_VALUE`.
-- Only `PHP_INI_PERDIR`-or-looser settings work this way (upload_max_filesize, post_max_size,
-  memory_limit, max_execution_time, max_input_vars, display_errors, date.timezone...). Not
-  `opcache.*` (system-level) and not pool settings (`pm.max_children`), which stay global.
-- Tied pair: the TUI exposes ONE "max upload size" field that sets `upload_max_filesize`, `post_max_size`
-  (+ a few MB headroom) and nginx `client_max_body_size` together, and warns when they disagree.
-- Marker comments (`tsa:begin/end`) let the app rewrite only its own block and leave hand edits alone.
-- Fallback if nginx approach misbehaves: `.user.ini` in the docroot (PHP-FPM honours it, cached
-  `user_ini.cache_ttl`=300 s default; per-directory, so awkward for the Drupal multisite shared docroot).
 
-Global defaults screen: edit a drop-in `/etc/php.d/99-tsa.ini` (root write) for server-wide values +
-`sudo systemctl reload php-fpm`. Show effective value, source (global / site override) per setting.
+- The line `fastcgi_param PHP_VALUE $site_php_value;` goes in the generated snippets' PHP locations (templates, from now on),
+  and BY HAND, once, in the two places the app never writes: the user's own `snippets/drupal.conf` and the hand-written
+  `location @api` in peter-epp.dev. Order matters: re-save every PHP vhost first (so each defines the variable), then add the line.
+- Works for mementopoodles.ca vs lechiencollars.ca although they share a docroot and the Drupal snippet (separate vhosts).
+- `PHP_VALUE` can be overridden by `ini_set()` in code (`PHP_ADMIN_VALUE` can't); default `PHP_VALUE`. Only settings that
+  are PHP_INI_PERDIR or looser work: not `opcache.*`, not pool settings.
+- Fallback if it misbehaves: `.user.ini` in the docroot (awkward for the shared Drupal docroot).
+
+Settings offered (blank = inherit the server-wide php.ini value). Units: a plain number, always MB for sizes.
+
+- Max upload size (MB) = `upload_max_filesize`.
+- Max input size (MB) = `post_max_size`. Follows the upload size as you type (upload + 8 MB) and shows as a normal field;
+  typing in it overrides, clearing it goes back to automatic. Warn if it is smaller than the upload size.
+- nginx `client_max_body_size` always follows the input size (it replaces today's "Max upload" field and its `upload` fence).
+- Memory limit (MB) = `memory_limit`; Max execution time (s) = `max_execution_time`; Max input vars = `max_input_vars`.
+
+UI: the site form becomes tabs across the top of the modal so it is smaller: Site (domain, docroot, type, canonical), PHP
+(the settings above, only for PHP-capable sites), Certificate. No "Advanced" tab until there is nginx config to put in it.
+A legacy `upload` fence (client_max_body_size only) is read as the input size.
+
+Global defaults (later): a drop-in `/etc/php.d/99-tsa.ini` for server-wide values + `systemctl reload php-fpm`, showing the
+effective value and its source per setting.
 
 ## Structure (Go, as built)
 
