@@ -115,4 +115,7 @@ func TestIconChoice(t *testing.T) {
 	if !a.nerd || !strings.Contains(a.View(), nerdIcons[1]) {
 		t.Error("menu should use the nerd icons")
 	}
+	if v := a.View(); !strings.Contains(v, nerdServices["nginx"]) || strings.Contains(v, "✖") {
+		t.Error("status strip should use the nerd service icons and marks")
+	}
 }

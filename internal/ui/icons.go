@@ -77,3 +77,27 @@ func (a *App) openIcons() {
 			return nil
 		}}
 }
+
+// Nerd Font versions of the status marks, used wherever the text has the conventional ones.
+var nerdMarks = strings.NewReplacer("✔", "\uf00c", "✖", "\uf00d", "⚠", "\uf071")
+
+// nm swaps the conventional status marks for Nerd Font ones when those are enabled.
+func (a *App) nm(s string) string {
+	if a.nerd {
+		return nerdMarks.Replace(s)
+	}
+	return s
+}
+
+var nerdServices = map[string]string{"nginx": "\uf233", "php-fpm": "\ue73d", "mariadb": "\uf1c0", "docker": "\uf1b3", "fail2ban": "\uf132", "certbot-renew.timer": "\uf021"}
+
+// tabIcons are the site form's tabs: Site, PHP, Certificate.
+var tabIcons = []string{"\uf0ac", "\ue73d", "\uf023"}
+
+// svcMark is a service's status marker: its own icon (coloured by state) with Nerd Fonts, else the plain dot.
+func (a *App) svcMark(unit, plain string) string {
+	if i, ok := nerdServices[unit]; ok && a.nerd {
+		return i
+	}
+	return plain
+}

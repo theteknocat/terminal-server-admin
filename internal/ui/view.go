@@ -22,18 +22,18 @@ func (a *App) View() string {
 	cw := a.w - sidebarW
 	side := pane("Menu", a.sideLines(bh-2), sidebarW, bh, a.focus == focusMenu)
 	content := pane(sections[a.section].name, a.contentLines(cw-4, bh-2), cw, bh, a.focus == focusContent)
-	screen := strings.Join([]string{a.header(), a.strip(), lipgloss.JoinHorizontal(lipgloss.Top, side, content), a.footer()}, "\n")
+	screen := a.nm(strings.Join([]string{a.header(), a.strip(), lipgloss.JoinHorizontal(lipgloss.Top, side, content), a.footer()}, "\n"))
 	if a.showLog {
 		screen = overlay(screen, a.logView(), a.w, a.h)
 	}
 	if a.form != nil {
-		screen = overlay(screen, a.formView(), a.w, a.h)
+		screen = overlay(screen, a.nm(a.formView()), a.w, a.h)
 	}
 	if a.pf != nil {
 		screen = overlay(screen, a.pfView(), a.w, a.h)
 	}
 	if a.ns != nil {
-		screen = overlay(screen, a.newSiteView(), a.w, a.h)
+		screen = overlay(screen, a.nm(a.newSiteView()), a.w, a.h)
 	}
 	if a.editor != nil {
 		screen = overlay(screen, a.editorView(), a.w, a.h)
@@ -45,7 +45,7 @@ func (a *App) View() string {
 		screen = overlay(screen, a.pickerView(), a.w, a.h)
 	}
 	if a.modal != nil {
-		screen = overlay(screen, a.modalView(), a.w, a.h)
+		screen = overlay(screen, a.nm(a.modalView()), a.w, a.h)
 	}
 	return screen
 }
@@ -74,11 +74,11 @@ func (a *App) strip() string {
 		name := strings.TrimSuffix(u, ".timer")
 		switch {
 		case !ok:
-			chips = append(chips, fg(cMute).Render("◌ "+name))
+			chips = append(chips, fg(cMute).Render(a.svcMark(u, "◌")+" "+name))
 		case s == "active":
-			chips = append(chips, fg(cGreen).Render("●")+" "+fg(cText).Render(name))
+			chips = append(chips, fg(cGreen).Render(a.svcMark(u, "●"))+" "+fg(cText).Render(name))
 		default:
-			chips = append(chips, fg(cRed).Render("✖")+" "+fg(cText).Render(name)+" "+fg(cRed).Render(s))
+			chips = append(chips, fg(cRed).Render(a.svcMark(u, "✖"))+" "+fg(cText).Render(name)+" "+fg(cRed).Render(s))
 		}
 	}
 	m := a.metrics

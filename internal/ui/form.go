@@ -953,6 +953,9 @@ func (a *App) formView() string {
 	}
 	var tabs []string
 	for i, n := range tabNames {
+		if a.nerd {
+			n = tabIcons[i] + " " + n
+		}
 		stl := lipgloss.NewStyle().Foreground(cMute).Padding(0, 1)
 		switch {
 		case i == f.tab && focused(stopTabs):
