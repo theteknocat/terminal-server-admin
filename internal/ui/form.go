@@ -96,12 +96,13 @@ func normDomain(s string) string {
 	return s
 }
 
-// docBox draws a docroot input; the fixed part of the path shows faint in front, like the www. before a domain.
-func docBox(m textinput.Model, fixed bool) string {
-	if fixed {
-		return "[" + fg(cFaint).Render(vhostsRoot+"/") + pad(m.View(), 36) + "]"
-	}
-	return "[" + pad(m.View(), 52) + "]"
+// boxW is the inner width of the domain and docroot fields: they end at the same column whatever fixed prefix shows.
+const boxW = 52
+
+// fieldBox draws an input; a fixed prefix (www., /var/www/vhosts/) shows faint in front and the input takes the rest.
+func fieldBox(m *textinput.Model, prefix string) string {
+	m.Width = boxW - len(prefix)
+	return "[" + fg(cFaint).Render(prefix) + pad(m.View(), m.Width) + "]"
 }
 
 func normRoot(s string) string {
@@ -120,6 +121,13 @@ func underVhosts(rel string) string {
 		return ""
 	}
 	return vhostsRoot + "/" + rel
+}
+
+func (f *form) docPrefix() string {
+	if f.docFixed {
+		return vhostsRoot + "/"
+	}
+	return ""
 }
 
 // fullRoot is the docroot as currently typed, as a full path.
@@ -823,14 +831,14 @@ func (a *App) formView() string {
 
 	pre := ""
 	if f.www() { // the faint www. shows the site also answers to www.<domain>; subdomains have none
-		pre = fg(cFaint).Render("www.")
+		pre = "www."
 	}
-	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+"["+pre+pad(f.domain.View(), 40)+"]")}
+	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+fieldBox(&f.domain, pre))}
 	if st.domain == "" || !validDomain(st.domain) {
 		l = append(l, lbl("", fg(cRed).Render("Not a valid domain name.")))
 	}
 	if f.info.Docroot != "" {
-		l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+docBox(f.docroot, f.docFixed)))
+		l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+fieldBox(&f.docroot, f.docPrefix())))
 		if d := st.docroot; d != f.info.Docroot {
 			if !a.src.DirExists(d) {
 				l = append(l, lbl("", fg(cRed).Render("⚠ That directory doesn't exist. Files aren't moved by this app.")))

@@ -380,9 +380,9 @@ func (a *App) newSiteView() string {
 	dom := n.dom()
 	pre := ""
 	if n.www() {
-		pre = fg(cFaint).Render("www.")
+		pre = "www."
 	}
-	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+"["+pre+pad(n.domain.View(), 40)+"]")}
+	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+fieldBox(&n.domain, pre))}
 	if dom != "" && !validDomain(dom) {
 		l = append(l, lbl(fg(cRed).Render("Not a valid domain name.")))
 	}
@@ -390,7 +390,7 @@ func (a *App) newSiteView() string {
 	if n.docroot.Placeholder = n.defRel(); n.docroot.Placeholder == "" { // the default follows the domain and type until a docroot is typed
 		n.docroot.Placeholder = "<domain>"
 	}
-	drow := docBox(n.docroot, true)
+	drow := fieldBox(&n.docroot, vhostsRoot+"/")
 	l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+drow))
 	if root != "" {
 		if a.src.DirExists(root) {
