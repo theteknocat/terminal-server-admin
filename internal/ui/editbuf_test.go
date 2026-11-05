@@ -56,3 +56,18 @@ func TestEditorSpeedAndColour(t *testing.T) {
 		t.Errorf("typing is too slow: %v", per)
 	}
 }
+
+func TestEditorCtrlArrowsPage(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	e := &editor{title: "x"}
+	a.openEditor(e, strings.Repeat("line\n", 200))
+	a.Update(tea.KeyMsg{Type: tea.KeyCtrlDown})
+	if e.b.row != e.rows() {
+		t.Errorf("ctrl+down should move one page (%d rows), got row %d", e.rows(), e.b.row)
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyCtrlUp})
+	if e.b.row != 0 {
+		t.Errorf("ctrl+up should move back, got row %d", e.b.row)
+	}
+}

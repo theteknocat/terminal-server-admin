@@ -167,9 +167,9 @@ func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 		b.vert(-1)
 	case "down":
 		b.vert(1)
-	case "pgup":
+	case "pgup", "ctrl+up":
 		b.vert(-e.rows())
-	case "pgdown":
+	case "pgdown", "ctrl+down":
 		b.vert(e.rows())
 	case "ctrl+left", "alt+left", "alt+b":
 		b.wordLeft()
@@ -261,7 +261,7 @@ func (a *App) editorView() string {
 	if e.find != nil {
 		lines = append(lines, e.find.view()...)
 	}
-	lines = append(lines, fg(cMute).Render("ctrl+s review & save   ctrl+f find   ctrl+r replace   esc close   (no undo)"))
+	lines = append(lines, fg(cMute).Render("ctrl+s review & save   ctrl+f find   ctrl+r replace   ctrl+↑/↓ page   esc close   (no undo)"))
 	return frame(title, lines, ow, oh, cAccent, cAccent)
 }
 
