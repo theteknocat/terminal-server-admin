@@ -41,7 +41,8 @@ func (a *App) openNewSite() tea.Cmd {
 	n.domain = newInput("", 40, 100)
 	n.docroot = newInput("", 52, 200)
 	n.upload = newInput("", 10, 8)
-	n.upload.Placeholder = "default"
+	n.upload.Placeholder = "1M"
+	n.domain.Placeholder = "example.com"
 	n.docroot.Placeholder = vhostsRoot + "/<domain>"
 	n.order = []stop{stopDomain, stopDocroot}
 	for i := range nginx.Types {
@@ -371,15 +372,8 @@ func (a *App) newSiteView() string {
 		pre = fg(cFaint).Render("www.")
 	}
 	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+"["+pre+pad(n.domain.View(), 40)+"]")}
-	switch {
-	case dom == "":
-		l = append(l, lbl(fg(cMute).Render("e.g. example.com or app.example.com (lowercase)")))
-	case !validDomain(dom):
+	if dom != "" && !validDomain(dom) {
 		l = append(l, lbl(fg(cRed).Render("Not a valid domain name.")))
-	case n.www():
-		l = append(l, lbl(fg(cMute).Render("Serves "+dom+" and www."+dom)))
-	default:
-		l = append(l, lbl(fg(cMute).Render("Serves "+dom+" only (a subdomain has no www)")))
 	}
 	root := n.root()
 	drow := "[" + pad(n.docroot.View(), 52) + "]"
@@ -399,10 +393,8 @@ func (a *App) newSiteView() string {
 		}
 		l = append(l, row(stop(int(stopType0)+i), dot+" "+pad(nginx.TypeLabels[i], 15)+fg(cMute).Render(typeHints[t])))
 	}
-	l = append(l, "", head("Canonical host"))
-	if !n.www() {
-		l = append(l, lbl(fg(cMute).Render("Not applicable: no www name.")))
-	} else {
+	if n.www() {
+		l = append(l, "", head("Canonical host"))
 		d := dom
 		if d == "" {
 			d = "<domain>"
@@ -416,7 +408,7 @@ func (a *App) newSiteView() string {
 			l = append(l, row(stop(int(stopCanon0)+i), dot+" "+o))
 		}
 	}
-	l = append(l, "", head("Uploads"), row(stopUpload, fg(cFaint).Render(pad("Max upload size", 17))+"["+pad(n.upload.View(), 10)+"]  "+fg(cMute).Render("blank = nginx default (1M)")))
+	l = append(l, "", head("Uploads"), row(stopUpload, fg(cFaint).Render(pad("Max upload size", 17))+"["+pad(n.upload.View(), 10)+"]"))
 	var btns []string
 	for i, b := range newButtons {
 		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)

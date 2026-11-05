@@ -161,7 +161,7 @@ func (a *App) sitesCard(w int) []string {
 	l = append(l, kv("", fmt.Sprintf("%s %d php  %s %d static  %s %d proxy", typeIcon("php"), types["php"], typeIcon("static"), types["static"], typeIcon("proxy"), types["proxy"]), 7), "")
 	cs := append([]certs.Cert(nil), a.certs...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i].Days < cs[j].Days })
-	l = append(l, fg(cMute).Render("Certificates (soonest expiry first)"))
+	l = append(l, fg(cMute).Render("Certificates"))
 	for _, c := range cs[:min(len(cs), 6)] {
 		l = append(l, pad(trunc(c.Name, max(10, w-20)), max(10, w-20))+" "+daysBar(c.Days))
 	}

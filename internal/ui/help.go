@@ -67,14 +67,8 @@ func helpLines(w int) []string {
 	p("Everything else in the file is yours and is never touched.")
 
 	h("Per-site PHP settings")
-	p("The PHP tab sets, for one site, the max upload size (upload_max_filesize), max input size (post_max_size), memory limit, max execution time and max input vars. Sizes are plain numbers in MB. A blank field uses the server-wide php.ini value (shown as the placeholder). The input size follows the upload size (upload + 8 MB) until you type over it. PHP-FPM keeps its single shared pool: the values travel with each request.")
-	p("How it works: the site's HTTPS block gets a fence that sets a variable, and the PHP location passes it to PHP-FPM:")
-	p("    # tsa:begin php")
-	p("    set $site_php_value \"upload_max_filesize=64M\\npost_max_size=72M\";")
-	p("    # tsa:end php")
-	p("    ... in the PHP location:  fastcgi_param PHP_VALUE $site_php_value;")
-	p("Saving a PHP site adds that last line for you, marked with a comment: to hand-written PHP locations in the vhost, and to the shared snippet its type includes (drupal.conf, php.conf, ...). The shared snippet waits until every vhost that includes it has the php fence (otherwise nginx -t would fail for those), so with two Drupal sites, save both. The review shows the exact change and keeps a backup.")
-	p("nginx's request body limit follows PHP: /etc/nginx/conf.d/tsa-php.conf holds client_max_body_size = php.ini's post_max_size for every site, and a site only gets its own client_max_body_size when it overrides the input size. The app rewrites that file when you save a PHP site and php.ini's value has changed. Clearing all of a site's PHP fields leaves an empty fence (so the snippet's variable stays defined), removes the site's own body limit, and the site falls back to the defaults. A script can still override these with ini_set().")
+	p("The PHP tab overrides php.ini for one site: upload size, input size (follows upload + 8 MB until you type over it), memory limit, execution time and input vars. Blank fields use the php.ini value shown in them. Sizes are MB.")
+	p("The app does the wiring: a php fence in the site's HTTPS block, the fastcgi_param PHP_VALUE line in the PHP locations (and in a shared snippet such as drupal.conf, once every site including it has the fence), and nginx's body limit in /etc/nginx/conf.d/tsa-php.conf. The review shows every change. A script can still override these with ini_set().")
 
 	h("Adding your own config")
 	p("Put it anywhere in the server block OUTSIDE the fences: open the site (enter), choose Edit manually (or v, then e), add your lines, ctrl+s to review the diff, then Apply. Example: the API locations on peter-epp.dev sit in the HTTPS block like this:")

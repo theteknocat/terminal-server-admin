@@ -795,15 +795,8 @@ func (a *App) formView() string {
 		pre = fg(cFaint).Render("www.")
 	}
 	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+"["+pre+pad(f.domain.View(), 40)+"]")}
-	switch {
-	case st.domain == "" || !validDomain(st.domain):
-		l = append(l, lbl("", fg(cRed).Render("Enter a domain like example.com (lowercase; www. is added for two-label domains).")))
-	default:
-		if f.www() {
-			l = append(l, lbl("", fg(cMute).Render("Serves "+st.domain+" and www."+st.domain)))
-		} else {
-			l = append(l, lbl("", fg(cMute).Render("Serves "+st.domain+" only (a subdomain has no www)")))
-		}
+	if st.domain == "" || !validDomain(st.domain) {
+		l = append(l, lbl("", fg(cRed).Render("Not a valid domain name.")))
 	}
 	if f.info.Docroot != "" {
 		l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+"["+pad(f.docroot.View(), 52)+"]"))
@@ -811,7 +804,7 @@ func (a *App) formView() string {
 			if !a.src.DirExists(d) {
 				l = append(l, lbl("", fg(cRed).Render("⚠ That directory doesn't exist. Files aren't moved by this app.")))
 			} else {
-				l = append(l, lbl("", fg(cMute).Render("Files aren't moved. Check the directory's SELinux label and permissions.")))
+				l = append(l, lbl("", fg(cMute).Render("Files aren't moved.")))
 			}
 		}
 	} else {
@@ -847,9 +840,8 @@ func (a *App) formView() string {
 	default:
 		l = append(l, "  "+typeCell(f.row.Type))
 	}
-	l = append(l, "", head("Canonical host"))
-	if !f.www() {
-		l = append(l, lbl("", fg(cMute).Render("Not applicable: no www name.")))
+	if f.www() {
+		l = append(l, "", head("Canonical host"))
 	}
 	opts := []string{
 		"Serve both names (no redirect)",
@@ -875,15 +867,14 @@ func (a *App) formView() string {
 	case !f.phpSite():
 		l = append(l, "  "+fg(cMute).Render("This site doesn't run PHP, so there are no PHP settings."))
 	default:
-		l = append(l, head("Limits"), lbl("", fg(cMute).Render("Blank = the server-wide php.ini value.")), "")
+		l = append(l, head("Limits"))
 		auto := ""
 		if !f.postManual && st.php.Upload != "" {
-			auto = "  " + fg(cMute).Render("follows the upload size; type to override")
+			auto = "  " + fg(cMute).Render("follows upload size")
 		}
 		l = append(l,
-			row(stopPHPUpload, fg(cFaint).Render(pad("Max upload size", 19))+in(f.pUpload, 8)+" MB  "+fg(cMute).Render("largest single file")),
+			row(stopPHPUpload, fg(cFaint).Render(pad("Max upload size", 19))+in(f.pUpload, 8)+" MB"),
 			row(stopPHPPost, fg(cFaint).Render(pad("Max input size", 19))+in(f.pPost, 8)+" MB"+auto))
-		l = append(l, lbl("", fg(cMute).Render("Placeholders show the server-wide php.ini values.")))
 		l = append(l, "", head("Resources"),
 			row(stopPHPMem, fg(cFaint).Render(pad("Memory limit", 19))+in(f.pMem, 8)+" MB"),
 			row(stopPHPExec, fg(cFaint).Render(pad("Max execution time", 19))+in(f.pExec, 8)+" seconds  "+fg(cMute).Render("0 = no limit")),
@@ -911,7 +902,7 @@ func (a *App) formView() string {
 		}
 		l = append(l, row(stopRenew, fmt.Sprintf("%s Renew on save (expires in %dd)", box, f.cert.Days)))
 	case f.cert != nil:
-		l = append(l, "  "+fg(cMute).Render("Renewal not due (certbot renews within 30 days of expiry)."))
+		l = append(l, "  "+fg(cMute).Render("Renewal not due."))
 	}
 
 	// all tabs are padded to the tallest so the dialog keeps its size when you switch
