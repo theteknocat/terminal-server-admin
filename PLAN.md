@@ -210,8 +210,7 @@ repo's own patterns), not a full grammar. Unknown constructs are shown raw, neve
 4. DONE: per-site PHP settings + `client_max_body_size` pairing (verified on a throwaway vhost), and the global PHP Settings screen.
 5. DONE: new-site wizard (port of `add-site.sh`; the script remains the reference; the app's www handling is a
    deliberate variation and must not be changed).
-6. DONE: Logs screen (nginx access + error, per-site log files); mouse support (wheel, clicks, double-click opens; verify on
-   the server). NEXT: php-fpm and certbot logs, then
+6. DONE: Logs screen (nginx access + error, per-site log files); mouse support (wheel, clicks, double-click opens; user-verified). NEXT: php-fpm and certbot logs, then
    site deletion. Deploy is manual: `go build`, `scp` to the one fixed name `peter:/tmp/tsa-test` (overwritten each time;
    the old numbered copies were deleted at the user's request), then the user runs `sudo /tmp/tsa-test` or installs it to
    `/usr/local/bin/tsa` themselves. There is no Makefile.
@@ -272,4 +271,4 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
   the webroot, which defaults to being kept because mementopoodles.ca and lechiencollars.ca share one docroot and the
   files may hold the only copy of a site. Snippets are never deleted: other sites may include them. Disabled vhosts
   (`.conf.disabled`) and the leftover `foobar` test cert/webroot are the first things it would clean up.
-- Mouse support alongside the keyboard: click sidebar items, rows, form fields, radios and buttons; wheel scrolling in lists, pager and editor (Bubble Tea `tea.WithMouseCellMotion`). Keyboard stays fully functional (SSH terminals vary).
+- Mouse support: BUILT and user-verified in Konsole (2026-11-05). Wheel scrolls lists, the diff review, output and editor; clicks select menu items, list rows (double-click opens), dialog buttons, tabs, form fields, radios and checkboxes, and place the editor cursor. Clickable rows carry invisible tags (`mouse.go`: `tag`/`harvest`) and the last drawn dialog position is remembered. Not done: clicks in the editor find bar, drag, right-click. The terminal needs a modifier (Shift in Konsole) for its own text selection. Keyboard stays fully functional.
