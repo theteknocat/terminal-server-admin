@@ -582,3 +582,58 @@ func TestLogsServerWideLogsInThePicker(t *testing.T) {
 		t.Errorf("switching back restores the nginx filters:\n%s", v)
 	}
 }
+
+func TestLogsRowsTakeTwoLinesOnlyWhenNeeded(t *testing.T) {
+	now := time.Now()
+	var es []logs.Entry
+	for i := 0; i < 120; i++ {
+		msg := "short " + strconv.Itoa(i)
+		if i%10 == 0 {
+			msg = "a long message that needs the second line " + strings.Repeat("word ", 40) + strconv.Itoa(i)
+		}
+		es = append(es, logs.Entry{Time: now.Add(time.Duration(i-120) * time.Second), Src: "error", Level: "error", Site: "a.dev", Msg: msg, Raw: msg})
+	}
+	a := openLogs(t, &fakeFeed{load: es})
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 40})
+	lg := a.lg
+	v := ansi.Strip(a.View())
+	if lg.vis <= (40-4-4-3)/2 || !strings.Contains(v, "short 119") || !strings.Contains(v, "short 118") {
+		t.Errorf("one-line entries should pack closer: %d entries on screen\n%s", lg.vis, v)
+	}
+	lg.move(len(lg.view) - 1)
+	v = ansi.Strip(a.View())
+	if !strings.Contains(v, "short 1\n") && !strings.Contains(v, "short 1 ") {
+		t.Errorf("the last entry must be on screen after End:\n%s", v)
+	}
+	if !strings.Contains(v, " of 120") {
+		t.Error("range should follow")
+	}
+	for i := 0; i < 40; i++ { // walking down and up never loses the cursor
+		lg.move(lg.cur + 1)
+		a.View()
+		if lg.cur < lg.top || lg.cur >= lg.top+lg.vis {
+			t.Fatalf("cursor %d outside the drawn entries %d..%d", lg.cur, lg.top, lg.top+lg.vis)
+		}
+	}
+}
+
+func TestLogsServerWideViewsHaveNoClientColumn(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "fpm"), 0o755)
+	os.MkdirAll(filepath.Join(d, "nginx"), 0o755)
+	os.WriteFile(filepath.Join(d, "fpm", "error.log"), []byte("[03-Nov-2026 06:55:52] WARNING:     [pool www]   indented message\n"), 0o644)
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 36})
+	a.src.Logs = &logs.Files{Dir: filepath.Join(d, "nginx"), FPMDir: filepath.Join(d, "fpm")}
+	a.section, a.focus = secLogs, focusContent
+	drain(a, a.ensureLogs())
+	a.lg.site = "(php-fpm)"
+	drain(a, a.openSite())
+	v := ansi.Strip(a.View())
+	if strings.Contains(v, "CLIENT") || !strings.Contains(v, "WARNING"[:0]+"[pool www] indented message") {
+		t.Errorf("no client column, and message whitespace trimmed:\n%s", v)
+	}
+	if !strings.Contains(v, "log: (php-fpm)") {
+		t.Error("the filter reads 'log:' now that not everything is a site")
+	}
+}

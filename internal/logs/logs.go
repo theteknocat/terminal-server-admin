@@ -275,7 +275,7 @@ func ParseFPM(line string) (Entry, bool) {
 	if err != nil {
 		return Entry{}, false
 	}
-	return Entry{Time: t, Src: KindFPM, Level: strings.ToLower(m[2]), Msg: m[3], Raw: line}, true
+	return Entry{Time: t, Src: KindFPM, Level: strings.ToLower(m[2]), Msg: strings.TrimSpace(m[3]), Raw: line}, true
 }
 
 // ParseCertbot parses a certbot log line: "2026-11-01 04:16:52,541:DEBUG:certbot._internal.main:message". Python
@@ -289,7 +289,7 @@ func ParseCertbot(line string) (Entry, bool) {
 	if err != nil {
 		return Entry{}, false
 	}
-	return Entry{Time: t, Src: KindCertbot, Level: strings.ToLower(m[2]), Msg: m[4], Host: m[3], Raw: line}, true
+	return Entry{Time: t, Src: KindCertbot, Level: strings.ToLower(m[2]), Msg: strings.TrimSpace(m[4]), Host: strings.TrimSpace(m[3]), Raw: line}, true
 }
 
 func isFPMStart(l string) bool {

@@ -683,14 +683,17 @@ type logCols struct {
 	prefix      int // width of everything left of the message
 }
 
-func logLayout(w, host int) logCols {
+func logLayout(w, host int, noClient bool) logCols {
 	base := 2 + 15 + 1 + 3 + 1 + 6 + 1 // marker, time, src, status
 	if host > 0 {
 		base += host + 1
 	}
 	c := logCols{client: 15}
+	if noClient { // php-fpm and certbot lines have no client
+		c.client = 0
+	}
 	c.msg = w - base - c.client - 1
-	if c.msg < 34 {
+	if c.msg < 34 && c.client > 0 {
 		c.client = 0
 		c.msg = w - base
 	}
@@ -857,12 +860,12 @@ func (a *App) logsLines(w, h int) []string {
 	case lg.search != "":
 		search = fg(cAmber).Render(lg.search)
 	}
-	l = append(l, fg(cAccent).Bold(true).Render("s")+" "+fg(cText).Render("site: ")+fg(cAmber).Render(site)+"    "+
+	l = append(l, fg(cAccent).Bold(true).Render("s")+" "+fg(cText).Render("log: ")+fg(cAmber).Render(site)+"    "+
 		fg(cAccent).Bold(true).Render("/")+" "+fg(cText).Render("search: ")+search+"    "+
 		"")
 
 	hw := lg.prefixW()
-	c := logLayout(w, hw)
+	c := logLayout(w, hw, kindOf(lg.site) != "")
 	head := fmt.Sprintf("  %-15s %-3s %-6s ", "TIME", "SRC", "STATUS")
 	if c.client > 0 {
 		head += pad("CLIENT", c.client) + " "
@@ -872,22 +875,57 @@ func (a *App) logsLines(w, h int) []string {
 	}
 	l = append(l, fg(cMute).Bold(true).Render(head+"MESSAGE"))
 
-	rows := max(1, (h-4)/2) // filter bar x2, header, status line
-	lg.vis = rows
+	capL := max(2, h-4) // lines for entries: the filter bar x2, the header and the status line are taken
+	n := len(lg.view)
+	hgt := func(p int) int { // an entry takes a second line only when it has something to put there
+		if _, m2 := logLines(lg.all[lg.view[p]], c.msg); m2 == "" {
+			return 1
+		}
+		return 2
+	}
 	if lg.cur < lg.top {
 		lg.top = lg.cur
 	}
-	if lg.cur >= lg.top+rows {
-		lg.top = lg.cur - rows + 1
+	if lg.cur >= lg.top+capL { // each entry takes at least a line: start from there, then tighten
+		lg.top = lg.cur - capL + 1
 	}
-	lg.top = max(0, min(lg.top, len(lg.view)-rows))
-	rt := lg.rangeText(rows)
-	l[1] += strings.Repeat(" ", max(2, w-lipgloss.Width(l[1])-lipgloss.Width(rt))) + fg(cMute).Render(rt) // right-aligned
-	if len(lg.view) == 0 {
+	for lg.top < lg.cur { // scroll until the selected entry fits
+		used := 0
+		for p := lg.top; p <= lg.cur && used <= capL; p++ {
+			used += hgt(p)
+		}
+		if used <= capL {
+			break
+		}
+		lg.top++
+	}
+	if n > 0 { // no blank space under the last entry when the list ends
+		used, minTop := 0, n
+		for p := n - 1; p >= 0; p-- {
+			hh := hgt(p)
+			if used+hh > capL {
+				break
+			}
+			used += hh
+			minTop = p
+		}
+		lg.top = min(lg.top, minTop)
+	}
+	lg.top = max(0, min(lg.top, n-1))
+	if n == 0 {
 		l = append(l, "", fg(cMute).Render("  No entries match these filters (c clears them)."))
 	}
-	for p := lg.top; p < len(lg.view) && p < lg.top+rows; p++ {
+	used, drawn := 0, 0
+	for p := lg.top; p < n; p++ {
 		r := lg.all[lg.view[p]]
+		m1, m2 := logLines(r, c.msg)
+		hh := 1
+		if m2 != "" {
+			hh = 2
+		}
+		if used+hh > capL && drawn > 0 {
+			break
+		}
 		src := fg(cAccent).Render("acc")
 		switch r.Src {
 		case "error":
@@ -908,11 +946,16 @@ func (a *App) logsLines(w, h int) []string {
 			}
 			pre += col.Render(pad(trunc(prefix(r.Site, lg.site), hw), hw)) + " "
 		}
-		m1, m2 := logLines(r, c.msg)
-		line1 := pre + fg(cText).Render(m1)
-		line2 := a.mark(p, lg.cur) + strings.Repeat(" ", c.prefix-2) + fg(cFaint).Render(m2)
-		l = append(l, a.selRow(line1, p, lg.cur, w), a.selRow(line2, p, lg.cur, w))
+		l = append(l, a.selRow(pre+fg(cText).Render(m1), p, lg.cur, w))
+		if hh == 2 {
+			l = append(l, a.selRow(a.mark(p, lg.cur)+strings.Repeat(" ", c.prefix-2)+fg(cFaint).Render(m2), p, lg.cur, w))
+		}
+		used += hh
+		drawn++
 	}
+	lg.vis = max(1, drawn)
+	rt := lg.rangeText(lg.vis)
+	l[1] += strings.Repeat(" ", max(2, w-lipgloss.Width(l[1])-lipgloss.Width(rt))) + fg(cMute).Render(rt) // right-aligned
 	for len(l) < h-1 {
 		l = append(l, "")
 	}
@@ -968,8 +1011,8 @@ func (a *App) openLogDetail(e lrow) {
 			return
 		}
 		first := true
-		for _, para := range strings.Split(v, "\n") { // PHP exceptions arrive as several lines
-			for _, part := range wrapRunes(para, vw) {
+		for _, para := range strings.Split(strings.TrimSpace(v), "\n") { // PHP exceptions arrive as several lines
+			for _, part := range wrapRunes(strings.TrimSpace(para), vw) {
 				if first {
 					l = append(l, kv(k, fg(cText).Render(part), kw))
 					first = false
@@ -1116,7 +1159,7 @@ func (a *App) openSitePicker() {
 			sel = i
 		}
 	}
-	a.picker = &picker{title: "Show logs for", items: items, sel: sel, pick: func(i int) tea.Cmd {
+	a.picker = &picker{title: "Choose a log", items: items, sel: sel, pick: func(i int) tea.Cmd {
 		if names[i] == lg.site {
 			return nil
 		}
