@@ -375,14 +375,14 @@ func (a *App) newSiteView() string {
 		}
 		return "  " + text
 	}
-	lbl := func(v string) string { return "  " + strings.Repeat(" ", 15) + v }
+	lbl := func(v string) string { return "  " + strings.Repeat(" ", 16) + v }
 	head := func(s string) string { return fg(cAccent).Bold(true).Render("  " + s) }
 	dom := n.dom()
 	pre := ""
 	if n.www() {
 		pre = "www."
 	}
-	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 15))+fieldBox(&n.domain, pre))}
+	l := []string{"", row(stopDomain, fg(cFaint).Render(pad("Domain", 16))+fieldBox(&n.domain, pre))}
 	if dom != "" && !validDomain(dom) {
 		l = append(l, lbl(fg(cRed).Render("Not a valid domain name.")))
 	}
@@ -391,7 +391,7 @@ func (a *App) newSiteView() string {
 		n.docroot.Placeholder = "<domain>"
 	}
 	drow := fieldBox(&n.docroot, vhostsRoot+"/")
-	l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 15))+drow))
+	l = append(l, row(stopDocroot, fg(cFaint).Render(pad("Docroot", 16))+drow))
 	if root != "" {
 		if a.src.DirExists(root) {
 			l = append(l, lbl(fg(cMute).Render("Exists: used as is (only a missing acme-challenge folder is created).")))
@@ -425,7 +425,7 @@ func (a *App) newSiteView() string {
 			l = append(l, row(stop(int(stopCanon0)+i), dot+" "+o))
 		}
 	}
-	l = append(l, "", head("Uploads"), row(stopUpload, fg(cFaint).Render(pad("Max upload size", 17))+"["+pad(n.upload.View(), 10)+"]"))
+	l = append(l, "", head("Uploads"), row(stopUpload, fg(cFaint).Render(pad("Max upload size", 16))+"["+pad(n.upload.View(), 10)+"]"))
 	var btns []string
 	for i, b := range newButtons {
 		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
