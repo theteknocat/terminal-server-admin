@@ -158,7 +158,7 @@ func TestPHPFence(t *testing.T) {
 		t.Fatalf("nginx's body limit should follow the input size:\n%s", out)
 	}
 	in := ParseSettings(out)
-	if in.MarkerErr != "" || !in.PHPFence || in.PHP != (PHPValues{"100", "108", "512", "120", "5000"}) || in.MaxUpload != "108M" {
+	if in.MarkerErr != "" || !in.PHPFence || in.PHP != (PHPValues{"100", "108", "512", "120", "5000", ""}) || in.MaxUpload != "108M" {
 		t.Fatalf("parse after apply: %+v", in)
 	}
 	if again := mustApply(t, out, Settings{PHP: &in.PHP}); again != out {

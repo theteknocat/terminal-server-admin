@@ -35,7 +35,7 @@ func LogFiles(domain string) (access, errLog string) {
 }
 
 // PHPValues are the per-site PHP settings. Plain numbers: sizes in MB, Exec in seconds. "" = inherit the php.ini value.
-type PHPValues struct{ Upload, Post, Memory, Exec, Vars string }
+type PHPValues struct{ Upload, Post, Memory, Exec, Vars, Files string }
 
 // phpTypes are the site types that run PHP (their snippet has a PHP location).
 var phpTypes = []string{"drupal", "laravel", "php", "spa-api"}
@@ -86,7 +86,7 @@ func (v PHPValues) Validate() error {
 	for _, f := range []struct {
 		name, val string
 		zeroOK    bool
-	}{{"max upload size", v.Upload, false}, {"max input size", v.Post, false}, {"memory limit", v.Memory, false}, {"max execution time", v.Exec, true}, {"max input vars", v.Vars, false}} {
+	}{{"max upload size", v.Upload, false}, {"max input size", v.Post, false}, {"memory limit", v.Memory, false}, {"max execution time", v.Exec, true}, {"max input vars", v.Vars, false}, {"max file uploads", v.Files, false}} {
 		switch {
 		case f.val == "":
 		case !reUint.MatchString(f.val):
@@ -115,6 +115,7 @@ func (v PHPValues) setLine() string {
 	add("memory_limit", v.Memory, "M")
 	add("max_execution_time", v.Exec, "")
 	add("max_input_vars", v.Vars, "")
+	add("max_file_uploads", v.Files, "")
 	return `set $site_php_value "` + strings.Join(parts, `\n`) + `";`
 }
 
@@ -141,6 +142,8 @@ func parsePHPValue(line string) PHPValues {
 			v.Exec = num
 		case "max_input_vars":
 			v.Vars = num
+		case "max_file_uploads":
+			v.Files = num
 		}
 	}
 	return v

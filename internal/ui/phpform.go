@@ -88,6 +88,7 @@ func (a *App) openPHPForm() tea.Cmd {
 	add("max_execution_time", "Max execution time", "seconds", 0, "30")
 	add("max_input_time", "Max input time", "seconds", 0, "-1")
 	add("max_input_vars", "Max input vars", "", 0, "1000")
+	add("max_file_uploads", "Max file uploads", "", 0, "20")
 	add("date.timezone", "Timezone", "", 1, "UTC")
 	add("display_errors", "Display errors", "", 2, "1")
 	a.pf = f

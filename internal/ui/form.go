@@ -38,6 +38,7 @@ const (
 	stopPHPMem
 	stopPHPExec
 	stopPHPVars
+	stopPHPFiles
 )
 
 // The settings form is a tabbed dialog.
@@ -68,7 +69,7 @@ type form struct {
 	domain, docroot      textinput.Model
 	docFixed             bool            // the docroot is under /var/www/vhosts: only the part after it is typed
 	pUpload, pPost, pMem textinput.Model // PHP tab: MB, MB, MB
-	pExec, pVars         textinput.Model // seconds, count
+	pExec, pVars, pFiles textinput.Model // seconds, count
 	postManual           bool            // the input size was typed over; otherwise it follows the upload size
 	plan                 nginx.Plan      // cache for formPlan
 	planErr              error
@@ -191,7 +192,7 @@ func (f *form) buildOrder() {
 		f.order = append(f.order, stopCanon0, stopCanon1, stopCanon2)
 	case tabPHP:
 		if f.phpSite() {
-			f.order = append(f.order, stopPHPUpload, stopPHPPost, stopPHPMem, stopPHPExec, stopPHPVars)
+			f.order = append(f.order, stopPHPUpload, stopPHPPost, stopPHPMem, stopPHPExec, stopPHPVars, stopPHPFiles)
 		}
 	case tabCert:
 		if f.due {
@@ -217,11 +218,11 @@ func (f *form) syncPost() {
 }
 
 func (f *form) phpInputs() map[stop]*textinput.Model {
-	return map[stop]*textinput.Model{stopPHPUpload: &f.pUpload, stopPHPPost: &f.pPost, stopPHPMem: &f.pMem, stopPHPExec: &f.pExec, stopPHPVars: &f.pVars}
+	return map[stop]*textinput.Model{stopPHPUpload: &f.pUpload, stopPHPPost: &f.pPost, stopPHPMem: &f.pMem, stopPHPExec: &f.pExec, stopPHPVars: &f.pVars, stopPHPFiles: &f.pFiles}
 }
 
 func (f *form) state() formState {
-	v := nginx.PHPValues{Upload: strings.TrimSpace(f.pUpload.Value()), Memory: strings.TrimSpace(f.pMem.Value()), Exec: strings.TrimSpace(f.pExec.Value()), Vars: strings.TrimSpace(f.pVars.Value())}
+	v := nginx.PHPValues{Upload: strings.TrimSpace(f.pUpload.Value()), Memory: strings.TrimSpace(f.pMem.Value()), Exec: strings.TrimSpace(f.pExec.Value()), Vars: strings.TrimSpace(f.pVars.Value()), Files: strings.TrimSpace(f.pFiles.Value())}
 	if f.postManual {
 		v.Post = strings.TrimSpace(f.pPost.Value())
 	}
@@ -348,13 +349,13 @@ func (a *App) openForm() tea.Cmd {
 	for _, in := range []struct {
 		m   *textinput.Model
 		val string
-	}{{&f.pUpload, php.Upload}, {&f.pPost, php.Post}, {&f.pMem, php.Memory}, {&f.pExec, php.Exec}, {&f.pVars, php.Vars}} {
+	}{{&f.pUpload, php.Upload}, {&f.pPost, php.Post}, {&f.pMem, php.Memory}, {&f.pExec, php.Exec}, {&f.pVars, php.Vars}, {&f.pFiles, php.Files}} {
 		*in.m = newInput(in.val, 8, 7)
 	}
 	ini := a.phpIni()
-	for m, raw := range map[*textinput.Model]string{&f.pUpload: ini.Upload, &f.pPost: ini.Post, &f.pMem: ini.Memory, &f.pExec: ini.Exec, &f.pVars: ini.Vars} {
+	for m, raw := range map[*textinput.Model]string{&f.pUpload: ini.Upload, &f.pPost: ini.Post, &f.pMem: ini.Memory, &f.pExec: ini.Exec, &f.pVars: ini.Vars, &f.pFiles: ini.Files} {
 		m.Placeholder = raw
-		if mb := nginx.SizeToMB(raw); mb != "" && m != &f.pExec && m != &f.pVars {
+		if mb := nginx.SizeToMB(raw); mb != "" && m != &f.pExec && m != &f.pVars && m != &f.pFiles {
 			m.Placeholder = mb
 		}
 	}
@@ -446,7 +447,7 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 			f.step(a, 1)
 		}
 		return nil
-	case stopDomain, stopDocroot, stopPHPUpload, stopPHPPost, stopPHPMem, stopPHPExec, stopPHPVars:
+	case stopDomain, stopDocroot, stopPHPUpload, stopPHPPost, stopPHPMem, stopPHPExec, stopPHPVars, stopPHPFiles:
 		if k == "enter" {
 			f.step(a, 1)
 			return nil
@@ -917,7 +918,8 @@ func (a *App) formView() string {
 		l = append(l, "", head("Resources"),
 			row(stopPHPMem, fg(cFaint).Render(pad("Memory limit", 19))+in(f.pMem, 8)+" MB"),
 			row(stopPHPExec, fg(cFaint).Render(pad("Max execution time", 19))+in(f.pExec, 8)+" seconds  "+fg(cMute).Render("0 = no limit")),
-			row(stopPHPVars, fg(cFaint).Render(pad("Max input vars", 19))+in(f.pVars, 8)))
+			row(stopPHPVars, fg(cFaint).Render(pad("Max input vars", 19))+in(f.pVars, 8)),
+			row(stopPHPFiles, fg(cFaint).Render(pad("Max file uploads", 19))+in(f.pFiles, 8)))
 	}
 	php := l
 

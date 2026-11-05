@@ -6,12 +6,12 @@ import (
 )
 
 // PHPIni holds PHP's server-wide values as written in php.ini (raw, e.g. "64M"): the defaults a site falls back to.
-type PHPIni struct{ Upload, Post, Memory, Exec, Vars string }
+type PHPIni struct{ Upload, Post, Memory, Exec, Vars, Files string }
 
 // phpBuiltin are PHP's own defaults, for a key no ini file sets.
-var phpBuiltin = PHPIni{Upload: "2M", Post: "8M", Memory: "128M", Exec: "30", Vars: "1000"}
+var phpBuiltin = PHPIni{Upload: "2M", Post: "8M", Memory: "128M", Exec: "30", Vars: "1000", Files: "20"}
 
-var reIniLine = regexp.MustCompile(`^\s*(upload_max_filesize|post_max_size|memory_limit|max_execution_time|max_input_vars)\s*=\s*["']?([^\s"';]+)`)
+var reIniLine = regexp.MustCompile(`^\s*(upload_max_filesize|post_max_size|memory_limit|max_execution_time|max_input_vars|max_file_uploads)\s*=\s*["']?([^\s"';]+)`)
 
 // ParsePHPIni reads php.ini and the files that follow it (php.d/*.ini, in order): the last assignment wins.
 func ParsePHPIni(files ...string) PHPIni {
@@ -33,6 +33,8 @@ func ParsePHPIni(files ...string) PHPIni {
 				v.Exec = m[2]
 			case "max_input_vars":
 				v.Vars = m[2]
+			case "max_file_uploads":
+				v.Files = m[2]
 			}
 		}
 	}
