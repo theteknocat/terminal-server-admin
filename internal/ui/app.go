@@ -702,13 +702,13 @@ func (a *App) logKey(k string) {
 		cur--
 	case "down", "j":
 		cur++
-	case "pgup":
+	case "pgup", "alt+up":
 		cur -= a.logRows()
-	case "pgdown", " ":
+	case "pgdown", " ", "alt+down":
 		cur += a.logRows()
-	case "g", "home":
+	case "g", "home", "alt+left":
 		cur = 0
-	case "G", "end":
+	case "G", "end", "alt+right":
 		cur = max0
 	default:
 		return

@@ -336,22 +336,22 @@ func TestIsIdle(t *testing.T) {
 	}
 }
 
-func TestLogsCtrlArrowNavigation(t *testing.T) {
+func TestLogsAltArrowNavigation(t *testing.T) {
 	a := openLogs(t, nil)
 	lg := a.lg
-	key := func(t tea.KeyType) { a.Update(tea.KeyMsg{Type: t, Alt: false}) }
-	key(tea.KeyCtrlRight)
+	key := func(t tea.KeyType) { a.Update(tea.KeyMsg{Type: t, Alt: true}) }
+	key(tea.KeyRight)
 	if lg.cur != len(lg.view)-1 {
-		t.Fatalf("ctrl+right should reach the oldest entry, cur=%d", lg.cur)
+		t.Fatalf("alt+right should reach the oldest entry, cur=%d", lg.cur)
 	}
-	key(tea.KeyCtrlUp)
+	key(tea.KeyUp)
 	if lg.cur >= len(lg.view)-1 {
-		t.Error("ctrl+up should page toward the newest")
+		t.Error("alt+up should page toward the newest")
 	}
-	key(tea.KeyCtrlDown)
-	key(tea.KeyCtrlLeft)
+	key(tea.KeyDown)
+	key(tea.KeyLeft)
 	if lg.cur != 0 {
-		t.Errorf("ctrl+left should reach the newest entry, cur=%d", lg.cur)
+		t.Errorf("alt+left should reach the newest entry, cur=%d", lg.cur)
 	}
 }
 

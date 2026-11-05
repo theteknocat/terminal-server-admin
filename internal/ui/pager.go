@@ -42,13 +42,13 @@ func (a *App) pagerKey(k string) tea.Cmd {
 		p.top--
 	case "down", "j":
 		p.top++
-	case "pgup":
+	case "pgup", "alt+up":
 		p.top -= rows
-	case "pgdown", " ":
+	case "pgdown", " ", "alt+down":
 		p.top += rows
-	case "g", "home":
+	case "g", "home", "alt+left":
 		p.top = 0
-	case "G", "end":
+	case "G", "end", "alt+right":
 		p.top = maxTop
 	case "left", "h", "shift+tab":
 		if n := len(p.buttons); n > 0 {
@@ -124,7 +124,7 @@ func (a *App) pagerView() string {
 	for len(lines) < rows {
 		lines = append(lines, "")
 	}
-	hint := "↑/↓ PgUp/PgDn scroll   g top   G end   esc close"
+	hint := "↑/↓ PgUp/PgDn (alt+↑/↓) scroll   g top   G end   esc close"
 	if p.edit != nil {
 		hint = "↑/↓ scroll   e edit   esc close"
 	}

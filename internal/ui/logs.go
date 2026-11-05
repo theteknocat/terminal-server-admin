@@ -606,13 +606,13 @@ func (a *App) logsKey(k string) tea.Cmd {
 		lg.move(lg.cur - 1)
 	case "down", "j":
 		lg.move(lg.cur + 1)
-	case "pgup", "ctrl+up":
+	case "pgup", "alt+up":
 		lg.move(lg.cur - vis)
-	case "pgdown", " ", "ctrl+down":
+	case "pgdown", " ", "alt+down":
 		lg.move(lg.cur + vis)
-	case "g", "home", "ctrl+home", "ctrl+left":
+	case "g", "home", "alt+left":
 		lg.move(0)
-	case "G", "end", "ctrl+end", "ctrl+right":
+	case "G", "end", "alt+right":
 		lg.move(len(lg.view) - 1)
 	case "enter":
 		if len(lg.view) > 0 {
@@ -1187,13 +1187,13 @@ func (a *App) pickerKey(k string) tea.Cmd {
 		p.sel = max(0, p.sel-1)
 	case "down", "j":
 		p.sel = min(n-1, p.sel+1)
-	case "pgup":
+	case "pgup", "alt+up":
 		p.sel = max(0, p.sel-5)
-	case "pgdown":
+	case "pgdown", "alt+down":
 		p.sel = min(n-1, p.sel+5)
-	case "g", "home":
+	case "g", "home", "alt+left":
 		p.sel = 0
-	case "G", "end":
+	case "G", "end", "alt+right":
 		p.sel = n - 1
 	case "esc", "q":
 		a.picker = nil

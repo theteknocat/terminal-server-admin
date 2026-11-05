@@ -98,13 +98,13 @@ func (a *App) phpKey(k string) tea.Cmd {
 		a.phpScroll = max(0, a.phpScroll-1)
 	case "down", "j":
 		a.phpScroll++
-	case "pgup", "ctrl+up":
+	case "pgup", "alt+up":
 		a.phpScroll = max(0, a.phpScroll-10)
-	case "pgdown", "ctrl+down":
+	case "pgdown", "alt+down":
 		a.phpScroll += 10
-	case "home", "g":
+	case "home", "g", "alt+left":
 		a.phpScroll = 0
-	case "end", "G":
+	case "end", "G", "alt+right":
 		a.phpScroll = 100000
 	case "r":
 		a.php = nil

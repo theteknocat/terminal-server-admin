@@ -57,17 +57,17 @@ func TestEditorSpeedAndColour(t *testing.T) {
 	}
 }
 
-func TestEditorCtrlArrowsPage(t *testing.T) {
+func TestEditorAltArrowsPage(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	e := &editor{title: "x"}
 	a.openEditor(e, strings.Repeat("line\n", 200))
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlDown})
+	a.Update(tea.KeyMsg{Type: tea.KeyDown, Alt: true})
 	if e.b.row != e.rows() {
-		t.Errorf("ctrl+down should move one page (%d rows), got row %d", e.rows(), e.b.row)
+		t.Errorf("alt+down should move one page (%d rows), got row %d", e.rows(), e.b.row)
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlUp})
+	a.Update(tea.KeyMsg{Type: tea.KeyUp, Alt: true})
 	if e.b.row != 0 {
-		t.Errorf("ctrl+up should move back, got row %d", e.b.row)
+		t.Errorf("alt+up should move back, got row %d", e.b.row)
 	}
 }
