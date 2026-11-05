@@ -68,6 +68,7 @@ type job struct {
 	okMsg         string
 	onOK          func() tea.Cmd
 	onFail        func(lines []string)
+	afterFail     func() tea.Cmd
 	cleanup       func()
 }
 
@@ -77,6 +78,7 @@ type jobSpec struct {
 	showLog                            bool
 	onOK                               func() tea.Cmd
 	onFail                             func(lines []string)
+	afterFail                          func() tea.Cmd // runs after a failed job (e.g. to re-read what a half-done change left behind)
 	cleanup                            func()
 }
 
@@ -111,6 +113,7 @@ type App struct {
 	siteCur   int
 	php       *phpData
 	pf        *phpForm
+	dd        *delDlg     // the delete-site dialog
 	nerd      bool        // Nerd Font icons in the menu
 	zones     map[int]int // content-pane screen line -> row index, from the last render (for clicks)
 	dz        map[int]int // the dialog being drawn: its clickable lines
@@ -265,6 +268,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.ns != nil {
 				return a, a.newSiteKey(m)
 			}
+			if a.dd != nil {
+				return a, a.ddKey(m)
+			}
 			if a.pf != nil {
 				return a, a.pfKey(m)
 			}
@@ -358,6 +364,8 @@ func (a *App) onKey(k string) tea.Cmd {
 			a.viewConfig()
 		case "n":
 			return a.openNewSite()
+		case "D":
+			return a.openDelete()
 		}
 	case secCerts:
 		return a.certsKey(k)
@@ -472,7 +480,7 @@ func (a *App) run(s jobSpec) tea.Cmd {
 		show = s.script
 	}
 	ch := a.src.Runner.Start(s.script)
-	a.job = &job{title: s.title, target: s.target, ch: ch, running: true, lines: []string{"$ " + show, ""}, okMsg: s.okMsg, onOK: s.onOK, onFail: s.onFail, cleanup: s.cleanup}
+	a.job = &job{title: s.title, target: s.target, ch: ch, running: true, lines: []string{"$ " + show, ""}, okMsg: s.okMsg, onOK: s.onOK, onFail: s.onFail, afterFail: s.afterFail, cleanup: s.cleanup}
 	a.showLog, a.follow = s.showLog, true
 	if s.target != "" {
 		a.status[s.target] = rowStat{kind: statRunning}
@@ -535,6 +543,9 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 				}
 				return nil
 			}}
+	}
+	if j.afterFail != nil {
+		return j.afterFail()
 	}
 	return nil
 }

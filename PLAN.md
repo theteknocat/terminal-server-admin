@@ -219,7 +219,7 @@ repo's own patterns), not a full grammar. Unknown constructs are shown raw, neve
 5. DONE: new-site wizard (port of `add-site.sh`; the script remains the reference; the app's www handling is a
    deliberate variation and must not be changed).
 6. DONE: Logs screen (nginx access + error, per-site log files, per-log paged loading, php-fpm and certbot logs); mouse support
-   (wheel, clicks, double-click opens; user-verified). NEXT: site deletion. Deploy is manual: `go build`, `scp` to
+   (wheel, clicks, double-click opens; user-verified); site deletion (`D`; verify on a throwaway site first). NEXT: to be chosen. Deploy is manual: `go build`, `scp` to
    `peter:/tmp/tsa-test.new` then `mv` over `/tmp/tsa-test` (one fixed name; `scp` cannot overwrite a running binary, `mv` can),
    then the user runs `sudo /tmp/tsa-test` or installs it to `/usr/local/bin/tsa` themselves. There is no Makefile.
 7. DONE: UI polish pass: redundant help text removed, docroot's `/var/www/vhosts/` shown as a fixed prefix, framework
@@ -271,12 +271,15 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
 ## Future refinements
 
 - Per-site log files: user-verified on all vhosts (2026-11-03). php-fpm and certbot logs: built as picker entries (see Logs above); certbot lines inside a site's own view are not built.
-- Site deletion (never built, not in the original plan; user wants it, 2026-11-03). Proposed: a destructive action on
-  a site, behind a confirmation that makes you type the domain. It backs the vhost up to `/var/backups/tsa`, removes the
-  vhost file, deletes the site's `<domain>.access.log` / `<domain>.error.log` and their rotated copies (decided), then
-  `nginx -t` and reload, restoring the vhost if the test fails. To decide before building: whether to also offer
-  `certbot delete --cert-name` (the rename flow leaves old certs behind, so likely yes, as a separate unticked option) and
-  the webroot, which defaults to being kept because mementopoodles.ca and lechiencollars.ca share one docroot and the
-  files may hold the only copy of a site. Snippets are never deleted: other sites may include them. Disabled vhosts
-  (`.conf.disabled`) and the leftover `foobar` test cert/webroot are the first things it would clean up.
+- Site deletion: BUILT (`D` on Sites), UNVERIFIED on the server. A dialog lists what will happen, with a red warning that the
+  certificate will be DELETED and a green note that the files will NOT be deleted. Decisions: the vhost is moved into
+  `/var/backups/tsa` as `<file>.deleted-<time>` (that is the backup), then `nginx -t` + reload, and if the test fails the vhost
+  goes straight back and nothing else is touched; only after that are the site's own `<domain>.access.log*` / `.error.log*`
+  (rotated copies too) deleted, then its certificate (`certbot delete`, always; skipped with a note when another vhost uses the
+  same cert name), then, only if ticked, the site's directory. The files option is off by default, offered only for a directory
+  directly under `/var/www/vhosts` that no other vhost uses (mementopoodles.ca and lechiencollars.ca share one, so neither can
+  delete it), and when ticked you must type the folder name instead of the domain. Otherwise you type the domain. Refuses vhost
+  files not named `<domain>.conf[.disabled]` and the catch-all. A failure in a late step (certificate, files) reports failure
+  but the vhost stays removed and the list refreshes. Snippets are never deleted. Disabled vhosts can be deleted too.
+  Still to decide/offer later: cleaning up the leftover `foobar` test cert and webroot (use this on a throwaway first).
 - Mouse support: BUILT and user-verified in Konsole (2026-11-05). Wheel scrolls lists, the diff review, output and editor; clicks select menu items, list rows (double-click opens), dialog buttons, tabs, form fields, radios and checkboxes, and place the editor cursor. Clickable rows carry invisible tags (`mouse.go`: `tag`/`harvest`) and the last drawn dialog position is remembered. Not done: clicks in the editor find bar, drag, right-click. The terminal needs a modifier (Shift in Konsole) for its own text selection. Keyboard stays fully functional.

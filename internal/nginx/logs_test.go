@@ -376,3 +376,86 @@ func TestPHPIniScript(t *testing.T) {
 		t.Errorf("bad file must be restored, no reload: got %q calls %q", got, calls)
 	}
 }
+
+func TestDeleteScript(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	stub := func(name, body string) {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+	}
+	stub("systemctl", `echo "systemctl $*" >> `+dir+`/calls`)
+	stub("certbot", `echo "certbot $*" >> `+dir+`/calls`)
+	setup := func(nginxOK bool) DeleteSpec {
+		for _, d := range []string{"vhosts.d", "logs", "www/foo.test/docroot", "lets/live/foo.test"} {
+			os.MkdirAll(filepath.Join(dir, d), 0o755)
+		}
+		os.WriteFile(filepath.Join(dir, "vhosts.d", "foo.test.conf"), []byte("server {}\n"), 0o644)
+		for _, f := range []string{"foo.test.access.log", "foo.test.error.log", "foo.test.access.log-20261101.gz", "other.test.access.log"} {
+			os.WriteFile(filepath.Join(dir, "logs", f), []byte("x"), 0o644)
+		}
+		os.WriteFile(filepath.Join(dir, "www", "foo.test", "docroot", "index.html"), []byte("hi"), 0o644)
+		os.Remove(filepath.Join(dir, "calls"))
+		if nginxOK {
+			stub("nginx", `exit 0`)
+		} else {
+			stub("nginx", `echo "nginx: [emerg] boom"; exit 1`)
+		}
+		return DeleteSpec{File: filepath.Join(dir, "vhosts.d", "foo.test.conf"), Domain: "foo.test", CertName: "foo.test",
+			LogDir: filepath.Join(dir, "logs"), RootBase: filepath.Join(dir, "www"), LetsDir: filepath.Join(dir, "lets")}
+	}
+	run := func(s DeleteSpec) (string, error) {
+		cmd := exec.Command("sh", "-c", DeleteScript(s, filepath.Join(dir, "bk")))
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	exists := func(p ...string) bool {
+		_, err := os.Stat(filepath.Join(append([]string{dir}, p...)...))
+		return err == nil
+	}
+
+	s := setup(true)
+	out, err := run(s)
+	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil || exists("vhosts.d", "foo.test.conf") || exists("logs", "foo.test.access.log") || exists("logs", "foo.test.error.log") || exists("logs", "foo.test.access.log-20261101.gz") {
+		t.Fatalf("vhost and its logs should be gone: %v\n%s", err, out)
+	}
+	if !exists("logs", "other.test.access.log") || !exists("www", "foo.test", "docroot", "index.html") {
+		t.Error("another site's log and the site's files must be left alone")
+	}
+	if !strings.Contains(string(calls), "reload nginx") || !strings.Contains(string(calls), "certbot delete --cert-name foo.test --non-interactive") || !strings.Contains(out, "Files were NOT deleted") {
+		t.Errorf("reload, cert delete and the files note expected:\n%s\n%s", calls, out)
+	}
+	bk, _ := filepath.Glob(filepath.Join(dir, "bk", "foo.test.conf.deleted-*"))
+	if len(bk) != 1 {
+		t.Error("the vhost should be kept in the backup directory")
+	}
+
+	s = setup(false) // nginx -t fails: everything goes back, nothing else is deleted
+	out, err = run(s)
+	calls, _ = os.ReadFile(filepath.Join(dir, "calls"))
+	if err == nil || !exists("vhosts.d", "foo.test.conf") || !exists("logs", "foo.test.access.log") || strings.Contains(string(calls), "certbot") {
+		t.Errorf("a failed nginx -t must restore the vhost and delete nothing:\n%s", out)
+	}
+
+	s = setup(true)
+	s.Root = filepath.Join(dir, "www", "foo.test")
+	if _, err = run(s); err != nil || exists("www", "foo.test") {
+		t.Error("with Root set the site's directory should be deleted")
+	}
+
+	for _, bad := range []string{filepath.Join(dir, "www"), filepath.Join(dir, "www", "a", "b"), "/etc", filepath.Join(dir, "www", "..", "x")} {
+		s = setup(true)
+		s.Root = bad
+		if s.Validate() == nil {
+			t.Errorf("Validate should refuse to delete %q", bad)
+		}
+	}
+	if (DeleteSpec{File: "/x/other.conf", Domain: "foo.test"}).Validate() == nil {
+		t.Error("a vhost file not named for the domain must be refused")
+	}
+	if SiteDir("/var/www/vhosts/drupal-multisite/docroot") != "/var/www/vhosts/drupal-multisite" || SiteDir("/var/www/html") != "" || SiteDir("/var/www/vhosts/") != "" {
+		t.Error("SiteDir")
+	}
+}

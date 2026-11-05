@@ -44,6 +44,9 @@ func (a *App) View() string {
 	if a.pf != nil {
 		place(a.pfView())
 	}
+	if a.dd != nil {
+		place(a.nm(a.ddView()))
+	}
 	if a.ns != nil {
 		place(a.nm(a.newSiteView()))
 	}
@@ -124,7 +127,7 @@ func (a *App) footer() string {
 	case a.section == secLogs:
 		hint = "↑/↓ select   ctrl+↑/↓ page   ctrl+←/→ top/end   enter details   a/e source   d 444   2-5 status   l choose log   / search   L live   r reload   c clear   esc menu   q quit"
 	case a.section == secSites:
-		hint = "↑/↓ select   enter settings   n new site   v view/edit   space enable/disable   ? help   o last output   r refresh   esc menu   q quit"
+		hint = "↑/↓ select   enter settings   n new site   D delete   v view/edit   space enable/disable   ? help   o last output   r refresh   esc menu   q quit"
 	default:
 		hint = "↑/↓ select   r refresh   esc menu   tab switch pane   q quit"
 	}

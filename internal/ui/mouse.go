@@ -150,6 +150,8 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 		return a.editorMouse(m, wheel, lx, ly, inDlg)
 	case a.ns != nil:
 		return a.newSiteMouse(wheel, lx, ly, inDlg)
+	case a.dd != nil:
+		return a.ddMouse(wheel, lx, ly, inDlg)
 	case a.pf != nil:
 		return a.pfMouse(wheel, lx, ly, inDlg)
 	case a.form != nil:
