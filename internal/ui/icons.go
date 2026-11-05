@@ -61,7 +61,7 @@ func (a *App) openIcons() {
 	if a.nerd {
 		sel = 1
 	}
-	a.modal = &modal{title: "Menu icons", sel: sel, buttons: []string{"Conventional", "Nerd Font", "Cancel"},
+	a.modal = &modal{title: "Icons", sel: sel, buttons: []string{"Conventional", "Nerd Font", "Cancel"},
 		body: []string{
 			row("Conventional  ", func(i int) string { return sections[i].icon }),
 			row("Nerd Font     ", func(i int) string { return nerdIcons[i] }),

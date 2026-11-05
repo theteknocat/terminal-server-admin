@@ -104,7 +104,7 @@ func TestIconChoice(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	a.focus = focusMenu
 	press(a, "I")
-	if a.modal == nil || a.modal.title != "Menu icons" {
+	if a.modal == nil || a.modal.title != "Icons" {
 		t.Fatal("I should open the icon dialog")
 	}
 	if v := ansi.Strip(a.View()); !strings.Contains(v, "Nerd Font") || !strings.Contains(v, "") {

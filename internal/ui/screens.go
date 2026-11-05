@@ -174,8 +174,14 @@ func typeIcon(t string) string {
 	return map[string]string{"static": "▣", "php": "λ", "proxy": "⇄", "redirect": "↪"}[t]
 }
 
-func typeCell(t string) string {
+// nerdTypeIcons: HTML5 for static, the PHP logo, exchange arrows for a proxy, a share arrow for a redirect.
+var nerdTypeIcons = map[string]string{"static": "\uf13b", "php": "\ue73d", "proxy": "\uf0ec", "redirect": "\uf064"}
+
+func typeCell(t string, nerd bool) string {
 	icon := typeIcon(t)
+	if n, ok := nerdTypeIcons[t]; ok && nerd {
+		icon = n
+	}
 	if icon == "" {
 		icon = "?"
 	}
@@ -220,7 +226,7 @@ func (a *App) sitesLines(w int) []string {
 				cert = daysBar(r.days)
 			}
 		}
-		line := a.mark(i, a.siteCur) + statIcon(a, "site:"+r.Domain) + dom.Render(pad(trunc(r.Domain, cd), cd)) + " " + state + " " + pad(typeCell(r.Type), 11) + " " + pad(cert, 14) + " " + webrootCell(r, cw)
+		line := a.mark(i, a.siteCur) + statIcon(a, "site:"+r.Domain) + dom.Render(pad(trunc(r.Domain, cd), cd)) + " " + state + " " + pad(typeCell(r.Type, a.nerd), 11) + " " + pad(cert, 14) + " " + webrootCell(r, cw)
 		l = append(l, a.selRow(line, i, a.siteCur, w))
 	}
 	if len(a.rows) == 0 {

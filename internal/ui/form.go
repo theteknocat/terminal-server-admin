@@ -878,7 +878,7 @@ func (a *App) formView() string {
 		l = append(l, "  "+fg(cAmber).Render("Custom")+"  "+fg(cMute).Render("hand-written routing (location /, fastcgi or proxy rules)."))
 		l = append(l, "  "+fg(cMute).Render("Remove it in the editor (v, then e) to let the form manage the type."))
 	default:
-		l = append(l, "  "+typeCell(f.row.Type))
+		l = append(l, "  "+typeCell(f.row.Type, a.nerd))
 	}
 	if f.www() {
 		l = append(l, "", head("Canonical host"))
