@@ -642,7 +642,7 @@ func (a *App) logsKey(k string) tea.Cmd {
 	case "2", "3", "4", "5":
 		lg.cls[int(k[0]-'2')] = !lg.cls[int(k[0]-'2')]
 		lg.rebuild()
-	case "s":
+	case "l":
 		a.openSitePicker()
 	case "/":
 		lg.searching = true
@@ -868,7 +868,7 @@ func (a *App) logsLines(w, h int) []string {
 	case lg.search != "":
 		search = fg(cAmber).Render(lg.search)
 	}
-	l = append(l, fg(cAccent).Bold(true).Render("s")+" "+fg(cText).Render("log: ")+fg(cAmber).Render(site)+"    "+
+	l = append(l, fg(cAccent).Bold(true).Render("l")+" "+fg(cText).Render("log: ")+fg(cAmber).Render(site)+"    "+
 		fg(cAccent).Bold(true).Render("/")+" "+fg(cText).Render("search: ")+search+"    "+
 		"")
 

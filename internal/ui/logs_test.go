@@ -125,7 +125,7 @@ func TestLogsFilters(t *testing.T) {
 	if lg.site != first {
 		t.Errorf("default is the first site in the logs alphabetically: %q vs %q", lg.site, first)
 	}
-	a.onKey("s") // the site list opens as a dialog
+	a.onKey("l") // the site list opens as a dialog
 	if a.picker == nil || len(a.picker.items) < 2 {
 		t.Fatal("s should open the site picker")
 	}
@@ -146,7 +146,7 @@ func TestLogsFilters(t *testing.T) {
 		}
 	}
 	chosen := lg.site
-	a.onKey("s")
+	a.onKey("l")
 	a.onKey("esc")
 	a.onKey("c")
 	if lg.site != chosen {
@@ -543,7 +543,7 @@ func TestLogsServerWideLogsInThePicker(t *testing.T) {
 	a.section, a.focus = secLogs, focusContent
 	drain(a, a.ensureLogs())
 	pick := func(label string) {
-		a.onKey("s")
+		a.onKey("l")
 		for i, it := range a.picker.items {
 			if it == label {
 				a.picker.sel = i
@@ -551,7 +551,7 @@ func TestLogsServerWideLogsInThePicker(t *testing.T) {
 		}
 		drain(a, a.onKey("enter"))
 	}
-	a.onKey("s")
+	a.onKey("l")
 	items := a.picker.items
 	a.onKey("esc")
 	last := items[len(items)-2:]

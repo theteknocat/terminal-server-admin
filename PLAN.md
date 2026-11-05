@@ -245,7 +245,7 @@ red, nginx's error shown above the hints), and the Logs screen including `H`, wh
 through the diff + safe-write pipeline (access lines now carry the site).
 
 Logs screen, as built: newest first; always one site selected (default: first alphabetically, never an address or
-catch-all); `s` opens a site picker; `L` live follow (poll every 2 s), `r` reload; filters for access/error, 2xx-5xx, `d`
+catch-all); `l` opens the log picker (sites, then the server-wide php-fpm and certbot logs); `L` live follow (poll every 2 s), `r` reload; filters for access/error, 2xx-5xx, `d`
 for 444 (connection dropped on purpose), text search; ctrl+arrows page and jump (terminals can't send the Mac Cmd key);
 Enter opens labelled details. Grouping: a vhost's names and any other subdomain of its main domain sit under that
 domain, with a HOST column (`-`, `www`, `api`, ...) that is amber when no vhost defines the hostname; hosts under domains
