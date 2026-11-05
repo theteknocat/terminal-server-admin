@@ -888,11 +888,6 @@ func (a *App) formView() string {
 			row(stopPHPMem, fg(cFaint).Render(pad("Memory limit", 19))+in(f.pMem, 8)+" MB"),
 			row(stopPHPExec, fg(cFaint).Render(pad("Max execution time", 19))+in(f.pExec, 8)+" seconds  "+fg(cMute).Render("0 = no limit")),
 			row(stopPHPVars, fg(cFaint).Render(pad("Max input vars", 19))+in(f.pVars, 8)))
-		if f.typ >= 0 && f.typeEditable && nginx.Types[f.typ] != "drupal" {
-			break
-		}
-		l = append(l, "", "  "+fg(cMute).Render("These reach PHP only if the site's PHP location contains:"), "    "+fg(cText).Render("fastcgi_param PHP_VALUE $site_php_value;"),
-			"  "+fg(cMute).Render("The generated snippets have it; add it by hand to your own (see help)."))
 	}
 	php := l
 

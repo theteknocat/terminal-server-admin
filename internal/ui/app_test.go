@@ -596,7 +596,7 @@ func TestFormTabs(t *testing.T) {
 	}
 	alt("2")
 	php := view()
-	for _, want := range []string{"Max upload size", "Max input size", "Memory limit", "Max execution time", "Max input vars", "PHP_VALUE $site_php_value"} {
+	for _, want := range []string{"Max upload size", "Max input size", "Memory limit", "Max execution time", "Max input vars"} {
 		if !strings.Contains(php, want) {
 			t.Errorf("php tab missing %q:\n%s", want, php)
 		}
