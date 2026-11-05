@@ -485,3 +485,34 @@ func TestLogsSwitchSiteDropsStaleAnswers(t *testing.T) {
 	}
 	_ = first
 }
+
+func TestLogsHeaderShowsRangeOfTotal(t *testing.T) {
+	now := time.Now()
+	var es []logs.Entry
+	for i := 0; i < 700; i++ {
+		st := 200
+		if i%10 == 0 {
+			st = 404
+		}
+		es = append(es, acc(now.Add(time.Duration(i-700)*time.Second), "a.dev", "/"+strconv.Itoa(i), st))
+	}
+	a := openLogs(t, &fakeFeed{load: es})
+	lg := a.lg
+	if lg.tally == nil {
+		t.Fatal("the total should be counted once the first page is in")
+	}
+	v := ansi.Strip(a.View())
+	if !strings.Contains(v, "of 700") || !strings.Contains(v, "1-") {
+		t.Errorf("header should read N-M of 700 while only %d are loaded:\n%s", len(lg.all), v)
+	}
+	a.onKey("4") // hide 4xx: 70 of the 700 are 404s
+	if got := lg.total(); got != 630 {
+		t.Errorf("the total should follow the status filters: %d", got)
+	}
+	a.onKey("4")
+	lg.move(5)
+	lg.top = 3
+	if !strings.Contains(lg.rangeText(10), "4-13 of 700") {
+		t.Errorf("range should follow the scroll position: %s", lg.rangeText(10))
+	}
+}

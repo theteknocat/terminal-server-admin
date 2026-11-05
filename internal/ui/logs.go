@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/cursor"
@@ -50,13 +51,15 @@ type logState struct {
 
 	ready, busy bool
 	err         error
-	gen         int         // bumped when a different site is opened: answers for an older one are dropped
-	more        bool        // older entries are still on disk
-	paging      bool        // a page of older entries is being fetched
-	keepAt      *logs.Entry // the entry to return to after a reload
-	stall       bool        // the last page added nothing visible: don't keep fetching until the reader moves again
-	low         int         // ids for entries added at the old end count down from here
-	hosts       []logs.Seen // sites and hosts spotted in the recent logs, before anything is loaded
+	gen         int          // bumped when a different site is opened: answers for an older one are dropped
+	more        bool         // older entries are still on disk
+	paging      bool         // a page of older entries is being fetched
+	tally       *logs.Tally  // all of the site\'s entries by kind, once counted
+	genA        atomic.Int64 // gen, readable from the counting goroutine
+	keepAt      *logs.Entry  // the entry to return to after a reload
+	stall       bool         // the last page added nothing visible: don't keep fetching until the reader moves again
+	low         int          // ids for entries added at the old end count down from here
+	hosts       []logs.Seen  // sites and hosts spotted in the recent logs, before anything is loaded
 	live        bool
 	updated     time.Time
 
@@ -73,7 +76,8 @@ type logState struct {
 }
 
 type logsMsg struct {
-	kind  string // "hosts", "open", "more" or "poll"
+	tally logs.Tally
+	kind  string // "hosts", "open", "more", "poll" or "count"
 	es    []logs.Entry
 	more  bool
 	err   error
@@ -144,6 +148,8 @@ func (a *App) openSite() tea.Cmd {
 		return nil
 	}
 	lg.gen++
+	lg.genA.Store(int64(lg.gen))
+	lg.tally = nil
 	lg.busy, lg.paging, lg.stall = true, false, false
 	gen, q, feed := lg.gen, lg.openQuery(), a.src.Logs
 	return func() tea.Msg {
@@ -182,9 +188,27 @@ func (a *App) pollLogs() tea.Cmd {
 	}
 }
 
+// countCmd counts all the site's entries in the background; the header shows the total when it arrives.
+func (a *App) countCmd() tea.Cmd {
+	lg := a.lg
+	gen, q, feed := lg.gen, lg.openQuery(), a.src.Logs
+	cancelled := func() bool { return lg.genA.Load() != int64(gen) }
+	return func() tea.Msg {
+		t, err := feed.Count(q, cancelled)
+		return logsMsg{kind: "count", tally: t, err: err, gen: gen}
+	}
+}
+
 func (a *App) onLogs(m logsMsg) tea.Cmd {
 	lg := a.lg
 	if lg == nil {
+		return nil
+	}
+	if m.kind == "count" {
+		if m.gen == lg.gen && m.err == nil {
+			t := m.tally
+			lg.tally = &t
+		}
 		return nil
 	}
 	if m.kind != "hosts" && m.gen != lg.gen {
@@ -229,6 +253,7 @@ func (a *App) onLogs(m logsMsg) tea.Cmd {
 			lg.keepAt = nil
 		}
 		lg.rebuild()
+		return a.countCmd()
 	case "more":
 		lg.paging, lg.more = false, m.more
 		before := len(lg.view)
@@ -249,6 +274,9 @@ func (a *App) onLogs(m logsMsg) tea.Cmd {
 		off := lg.cur - lg.top // where the selected row sits on screen: kept when new entries push it down
 		for _, e := range m.es {
 			lg.add(e)
+			if lg.tally != nil {
+				lg.tally.Add(e)
+			}
 		}
 		sort.SliceStable(lg.all, func(i, j int) bool { return lg.all[i].Time.Before(lg.all[j].Time) })
 		if n := len(lg.all) - logKeep; n > 0 {
@@ -713,6 +741,47 @@ func logLines(e lrow, w int) (string, string) {
 	return trunc(req, w), trunc(strings.Join(extra, "  ·  "), w)
 }
 
+// total is how many entries the site has that pass the source and status filters, or -1 when that isn't known:
+// before the count arrives, and while a text search (which only the loaded entries can answer) is active.
+func (lg *logState) total() int {
+	t := lg.tally
+	if t == nil || lg.search != "" {
+		return -1
+	}
+	n := 0
+	if lg.showErr {
+		n += t.Error
+	}
+	if lg.showAcc {
+		for c := 0; c < 4; c++ {
+			if lg.cls[c] {
+				n += t.Class[c]
+			}
+		}
+		if !lg.show444 && lg.cls[2] {
+			n -= t.N444
+		}
+		n += t.Other
+	}
+	return max(n, len(lg.view))
+}
+
+// rangeText is "40-52 of 18,204": the entries on screen out of everything the site has.
+func (lg *logState) rangeText(rows int) string {
+	if len(lg.view) == 0 {
+		return "0 of 0"
+	}
+	first, last := lg.top+1, min(len(lg.view), lg.top+rows)
+	of := count(len(lg.view))
+	switch tot := lg.total(); {
+	case tot >= 0:
+		of = count(tot)
+	case lg.more:
+		of = count(len(lg.view)) + "+"
+	}
+	return fmt.Sprintf("%s-%s of %s", count(first), count(last), of)
+}
+
 func chip(key, name string, on bool) string {
 	dot := fg(cDim).Render("○")
 	if on {
@@ -746,7 +815,7 @@ func (a *App) logsLines(w, h int) []string {
 	}
 	l = append(l, fg(cAccent).Bold(true).Render("s")+" "+fg(cText).Render("site: ")+fg(cAmber).Render(site)+"    "+
 		fg(cAccent).Bold(true).Render("/")+" "+fg(cText).Render("search: ")+search+"    "+
-		fg(cMute).Render(fmt.Sprintf("%s of %s", count(len(lg.view)), count(len(lg.all)))))
+		"")
 
 	hw := lg.prefixW()
 	c := logLayout(w, hw)
@@ -768,6 +837,7 @@ func (a *App) logsLines(w, h int) []string {
 		lg.top = lg.cur - rows + 1
 	}
 	lg.top = max(0, min(lg.top, len(lg.view)-rows))
+	l[1] += fg(cMute).Render(lg.rangeText(rows))
 	if len(lg.view) == 0 {
 		l = append(l, "", fg(cMute).Render("  No entries match these filters (c clears them)."))
 	}

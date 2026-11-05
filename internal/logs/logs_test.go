@@ -250,3 +250,47 @@ func pad2(n int) string {
 	}
 	return strconv.Itoa(n)
 }
+
+func TestCountMatchesWhatPagingReturns(t *testing.T) {
+	d := t.TempDir()
+	var acc, errs strings.Builder
+	statuses := []string{"200", "404", "444", "500", "301"}
+	for i := 0; i < 3000; i++ {
+		host := "other.test"
+		if i%3 == 0 {
+			host = "mine.test"
+		}
+		acc.WriteString(`1.1.1.1 - - [03/Nov/2026:10:00:00 -0600] "GET /p HTTP/1.1" ` + statuses[i%5] + ` 5 "https://mine.test/ref" "ua" "-" "` + host + `"` + "\n")
+	}
+	for i := 0; i < 200; i++ {
+		errs.WriteString(`2026/11/03 05:00:00 [error] 1#1: *1 boom` + "\nTrace\n" + `more, client: 1.1.1.1, server: mine.test, request: "GET / HTTP/1.1", host: "mine.test"` + "\n")
+	}
+	os.WriteFile(filepath.Join(d, "access.log"), []byte(acc.String()), 0o644)
+	os.WriteFile(filepath.Join(d, "error.log"), []byte(errs.String()), 0o644)
+	os.WriteFile(filepath.Join(d, "mine.test.access.log"), []byte(strings.Repeat(`1.1.1.1 - - [03/Nov/2026:11:00:00 -0600] "GET /own HTTP/1.1" 200 5 "-" "ua" "-" "mine.test"`+"\n", 50)), 0o644)
+	f := &Files{Dir: d}
+	q := Query{Site: "mine.test", Needle: "mine.test", Match: func(e Entry) bool { return e.Site == "mine.test" }}
+	tl, err := f.Count(q, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Open(q); err != nil {
+		t.Fatal(err)
+	}
+	var want Tally
+	for {
+		es, more, _ := f.Next(300)
+		for _, e := range es {
+			want.Add(e)
+		}
+		if !more {
+			break
+		}
+	}
+	if tl != want {
+		t.Errorf("the count must equal what paging returns (a referer naming the site must not count):\n count %+v\n paged %+v", tl, want)
+	}
+	if tl.Access != 1050 || tl.Error != 200 {
+		t.Errorf("unexpected totals: %+v", tl)
+	}
+}

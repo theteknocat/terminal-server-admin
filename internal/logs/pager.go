@@ -23,10 +23,11 @@ type Seen struct{ Log, Host string }
 
 // Feed is where the UI gets log entries: real files, fixtures or the demo generator.
 type Feed interface {
-	Open(q Query) error                // start reading one site, newest entries first
-	Next(n int) ([]Entry, bool, error) // the next n older entries, newest first; false = nothing older is left
-	Poll() ([]Entry, error)            // entries added to the opened site since Open/Poll, oldest first
-	Hosts() ([]Seen, error)            // sites and hosts seen in a quick look at the recent logs
+	Open(q Query) error                                  // start reading one site, newest entries first
+	Next(n int) ([]Entry, bool, error)                   // the next n older entries, newest first; false = nothing older is left
+	Poll() ([]Entry, error)                              // entries added to the opened site since Open/Poll, oldest first
+	Hosts() ([]Seen, error)                              // sites and hosts seen in a quick look at the recent logs
+	Count(q Query, cancelled func() bool) (Tally, error) // how many entries the site has in all, by kind
 }
 
 // Loader is the simple whole-list feed the demo and the tests use; Mem makes a Feed of one.
@@ -437,4 +438,20 @@ func (m *mem) Hosts() ([]Seen, error) {
 		}
 	}
 	return out, nil
+}
+
+func (m *mem) Count(q Query, cancelled func() bool) (Tally, error) {
+	var t Tally
+	if err := m.load(); err != nil {
+		return t, err
+	}
+	old := m.q
+	m.q = q
+	for _, e := range m.cache {
+		if m.in(e) {
+			t.Add(e)
+		}
+	}
+	m.q = old
+	return t, nil
 }
