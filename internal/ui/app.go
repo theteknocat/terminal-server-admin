@@ -110,6 +110,7 @@ type App struct {
 	rowsReady bool
 	siteCur   int
 	php       *phpData
+	pf        *phpForm
 	phpScroll int
 
 	certs        []certs.Cert
@@ -257,6 +258,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.ns != nil {
 				return a, a.newSiteKey(m)
 			}
+			if a.pf != nil {
+				return a, a.pfKey(m)
+			}
 			if a.form != nil {
 				return a, a.formKey(m)
 			}
@@ -351,7 +355,7 @@ func (a *App) onKey(k string) tea.Cmd {
 	case secLogs:
 		return a.logsKey(k)
 	case secPHP:
-		a.phpKey(k)
+		return a.phpKey(k)
 	}
 	return nil
 }

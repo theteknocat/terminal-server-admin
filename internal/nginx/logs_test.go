@@ -325,3 +325,54 @@ func TestExtrasScript(t *testing.T) {
 		t.Errorf("the snippet must be backed up first: %v", bk)
 	}
 }
+
+func TestSetIni(t *testing.T) {
+	in := "[PHP]\n;memory_limit = 128M\nmemory_limit = 128M\nupload_max_filesize = 2M\n;date.timezone =\n"
+	out := SetIni(in, "memory_limit", "256M")
+	if !strings.Contains(out, "\nmemory_limit = 256M\n") || strings.Count(out, "memory_limit") != 2 || !strings.Contains(out, ";memory_limit = 128M") {
+		t.Errorf("active line should change, comment stay:\n%s", out)
+	}
+	if out = SetIni(in, "date.timezone", "UTC"); !strings.Contains(out, "\ndate.timezone = UTC\n") || strings.Contains(out, ";date.timezone") {
+		t.Errorf("comment should activate:\n%s", out)
+	}
+	if out = SetIni(in, "max_input_vars", "5000"); !strings.HasSuffix(out, "max_input_vars = 5000\n") {
+		t.Errorf("should append:\n%q", out)
+	}
+	if SetIni(in, "upload_max_filesize", "2M") != in {
+		t.Error("same value must be a no-op")
+	}
+}
+
+func TestPHPIniScript(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	stub := func(name, body string) {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+	}
+	// the fake php complains when the ini file contains BAD
+	stub("php", `grep -q BAD "$2" && echo "PHP: syntax error in $2" || echo ok`)
+	stub("php-fpm", `exit 0`)
+	stub("systemctl", `echo "systemctl $*" >> `+dir+`/calls`)
+	run := func(content string) (string, string) {
+		ini, nw := filepath.Join(dir, "php.ini"), filepath.Join(dir, "new.ini")
+		os.WriteFile(ini, []byte("memory_limit = 128M\n"), 0o644)
+		os.WriteFile(nw, []byte(content), 0o644)
+		os.Remove(filepath.Join(dir, "calls"))
+		cmd := exec.Command("sh", "-c", PHPIniScript(ini, nw, filepath.Join(dir, "bk")))
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		b, _ := os.ReadFile(ini)
+		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		if (err == nil) != (strings.Contains(content, "BAD") == false) {
+			t.Errorf("content %q: err=%v\n%s", content, err, out)
+		}
+		return string(b), string(calls)
+	}
+	if got, calls := run("memory_limit = 256M\n"); got != "memory_limit = 256M\n" || !strings.Contains(calls, "reload php-fpm") {
+		t.Errorf("good file: got %q calls %q", got, calls)
+	}
+	if got, calls := run("memory_limit = BAD\n"); got != "memory_limit = 128M\n" || calls != "" {
+		t.Errorf("bad file must be restored, no reload: got %q calls %q", got, calls)
+	}
+}

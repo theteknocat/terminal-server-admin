@@ -29,6 +29,9 @@ func (a *App) View() string {
 	if a.form != nil {
 		screen = overlay(screen, a.formView(), a.w, a.h)
 	}
+	if a.pf != nil {
+		screen = overlay(screen, a.pfView(), a.w, a.h)
+	}
 	if a.ns != nil {
 		screen = overlay(screen, a.newSiteView(), a.w, a.h)
 	}
@@ -105,7 +108,7 @@ func (a *App) footer() string {
 	case a.section == secCerts:
 		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
 	case a.section == secPHP:
-		hint = "↑/↓ scroll   ctrl+↑/↓ page   r reload   esc menu   q quit"
+		hint = "↑/↓ scroll   ctrl+↑/↓ page   e edit defaults   r reload   esc menu   q quit"
 	case a.section == secLogs:
 		hint = "↑/↓ select   ctrl+↑/↓ page   ctrl+←/→ top/end   enter details   a/e source   d 444   2-5 status   s choose site   / search   L live   r reload   c clear   esc menu   q quit"
 	case a.section == secSites:

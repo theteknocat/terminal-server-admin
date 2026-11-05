@@ -23,8 +23,11 @@ type editor struct {
 	// a failed save leaves the text here; errMsg is nginx's complaint, errLine (1-based, 0 = unknown) where.
 	errMsg  string
 	errLine int
-	errRow  int // errLine's first screen row inside the text area (wrapped lines count), -1 = none
-	h       int // textarea rows available when no error row is showing
+	errRow  int                       // errLine's first screen row inside the text area (wrapped lines count), -1 = none
+	h       int                       // textarea rows available when no error row is showing
+	title   string                    // overrides the "Edit · <file>" title (files other than a vhost)
+	save    func(text string) tea.Cmd // overrides the vhost save pipeline
+	find    *findBar
 }
 
 const (
@@ -101,11 +104,14 @@ func (e *editor) paint() {
 	e.ta.FocusedStyle.CursorLineNumber = num
 	e.ta.Focus() // re-point the model at the styles above (Update leaves it reading a stale copy)
 	// the error takes a text row, so the shortcut hints stay visible
+	h := e.h
 	if e.errMsg != "" {
-		e.ta.SetHeight(max(3, e.h-1))
-	} else {
-		e.ta.SetHeight(e.h)
+		h--
 	}
+	if e.find != nil {
+		h -= len(e.find.view())
+	}
+	e.ta.SetHeight(max(3, h))
 }
 
 func (a *App) startEditor() tea.Cmd {
@@ -122,6 +128,11 @@ func (a *App) startEditor() tea.Cmd {
 		a.note("Cannot read " + nginx.Base(r.File) + ": " + err.Error())
 		return nil
 	}
+	return a.openEditor(&editor{row: r, orig: orig}, orig)
+}
+
+// openEditor shows e with text in it (e.orig is what the file holds now).
+func (a *App) openEditor(e *editor, text string) tea.Cmd {
 	ta := textarea.New()
 	ta.Prompt = ""
 	ta.CharLimit = 0
@@ -133,9 +144,10 @@ func (a *App) startEditor() tea.Cmd {
 	ta.FocusedStyle.CursorLineNumber = fg(cAccent).Background(cSelBg)
 	ta.FocusedStyle.Text = fg(cText)
 	ta.FocusedStyle.Base = lipgloss.NewStyle()
-	ta.SetValue(orig)
-	ta.CursorStart()
-	a.editor = &editor{ta: ta, row: r, orig: orig}
+	ta.SetValue(text) // leaves the cursor at the end
+	e.ta = ta
+	e.top()
+	a.editor = e
 	a.editor.errRow = -1
 	a.editor.ta.SetPromptFunc(0, func(i int) string { // tags the flagged row; i counts screen rows
 		if e := a.editor; e != nil && i == e.errRow {
@@ -157,8 +169,23 @@ func (e *editor) dirty() bool { return e.ta.Value() != e.orig }
 
 func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 	e := a.editor
+	if e.find != nil {
+		if ok, cmd := e.findKey(msg); ok {
+			e.paint()
+			return cmd
+		}
+	}
 	switch msg.String() {
+	case "ctrl+f", "ctrl+r":
+		if e.find == nil {
+			e.find = newFindBar(msg.String() == "ctrl+r")
+			e.paint()
+			return nil
+		}
 	case "ctrl+s":
+		if e.save != nil {
+			return e.save(e.ta.Value())
+		}
 		f, err := os.CreateTemp("", "tsa-*.conf")
 		if err != nil {
 			a.note(err.Error())
@@ -173,7 +200,7 @@ func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		a.modal = &modal{title: "Discard changes?", danger: true, buttons: []string{"Keep editing", "Discard"},
-			body: []string{nginx.Base(e.row.File), "", "You have unsaved edits."},
+			body: []string{e.name(), "", "You have unsaved edits."},
 			pick: func(i int) tea.Cmd {
 				if i == 1 {
 					a.editor = nil
@@ -209,13 +236,42 @@ func (a *App) editorView() string {
 			lines[i] = l
 		}
 	}
-	title := "Edit · " + nginx.Base(e.row.File)
+	title := "Edit · " + e.name()
 	if e.dirty() {
 		title += "  " + fg(cAmber).Render("● modified")
 	}
 	if e.errMsg != "" {
 		lines = append(lines, fg(cRed).Render(trunc("✖ "+e.errMsg+"  (config restored, edits kept)", ow-6)))
 	}
-	lines = append(lines, fg(cMute).Render("ctrl+s review & save   esc close   (no undo)"))
+	if e.find != nil {
+		lines = append(lines, e.find.view()...)
+	}
+	lines = append(lines, fg(cMute).Render("ctrl+s review & save   ctrl+f find   ctrl+r replace   esc close   (no undo)"))
 	return frame(title, lines, ow, oh, cAccent, cAccent)
+}
+
+// top puts the cursor on the first character of the file (SetValue leaves it at the end).
+func (e *editor) top() {
+	for i := 0; i < 200000 && (e.ta.Line() > 0 || e.ta.LineInfo().RowOffset > 0); i++ {
+		e.ta.CursorUp()
+	}
+	e.ta.CursorStart()
+}
+
+// name is the file being edited, for titles.
+func (e *editor) name() string {
+	if e.title != "" {
+		return e.title
+	}
+	return nginx.Base(e.row.File)
+}
+
+// failText shows why a save was rejected (the check's own output) without a line to flag.
+func (e *editor) failText(lines []string) {
+	e.errMsg, e.errLine, e.errRow = "", 0, -1
+	for _, l := range lastLines(lines, 3) {
+		e.errMsg += l + " "
+	}
+	e.errMsg = strings.TrimSpace(e.errMsg)
+	e.paint()
 }

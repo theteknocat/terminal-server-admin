@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"tsa/internal/nginx"
@@ -91,7 +92,7 @@ func (a *App) phpLines(w, h int) []string {
 	return l
 }
 
-func (a *App) phpKey(k string) {
+func (a *App) phpKey(k string) tea.Cmd {
 	switch k {
 	case "up", "k":
 		a.phpScroll = max(0, a.phpScroll-1)
@@ -107,7 +108,10 @@ func (a *App) phpKey(k string) {
 		a.phpScroll = 100000
 	case "r":
 		a.php = nil
+	case "e":
+		return a.openPHPForm()
 	}
+	return nil
 }
 
 // sortedExts normalises `php -m` output into a sorted, de-duplicated list of module names.

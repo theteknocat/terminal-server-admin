@@ -160,3 +160,57 @@ func ParseIniValues(files ...string) map[string]string {
 	}
 	return vals
 }
+
+// SetIni sets key = value in php.ini text: the last active assignment is rewritten in place; else the last commented
+// one (";key = ...") is activated; else the line is appended. Other lines are untouched.
+func SetIni(text, key, value string) string {
+	lines := strings.Split(text, "\n")
+	active := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(key) + `\s*=`)
+	commented := regexp.MustCompile(`^\s*;\s*` + regexp.QuoteMeta(key) + `\s*=`)
+	set := key + " = " + value
+	last, lastC := -1, -1
+	for i, l := range lines {
+		if active.MatchString(l) {
+			last = i
+		} else if commented.MatchString(l) {
+			lastC = i
+		}
+	}
+	switch {
+	case last >= 0:
+		lines[last] = set
+	case lastC >= 0:
+		lines[lastC] = set
+	default:
+		for len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		lines = append(lines, set, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// PHPIniScript replaces php.ini with newFile, then checks it before reloading php-fpm: backup -> write -> the file must
+// not produce more PHP startup errors than before -> php-fpm -t -> graceful reload. Any failure restores the backup.
+func PHPIniScript(file, newFile, backupDir string) string {
+	return "set -e\nB=" + sq(backupDir) + "\nF=" + sq(file) + "\nN=" + sq(newFile) + `
+mkdir -p -m 700 "$B"
+BK="$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
+cp -p "$F" "$BK"
+echo "Backed up $F to $BK"
+chk() { php -c "$F" -d display_startup_errors=1 -d display_errors=1 -r 'echo "ok";' 2>&1 || true; }
+BEFORE=$(chk)
+cat "$N" > "$F"
+echo "Wrote $F"
+AFTER=$(chk)
+if [ "$BEFORE" = "$AFTER" ] && php-fpm -t; then
+  systemctl reload php-fpm && echo "php-fpm reloaded"
+else
+  echo "php.ini check failed, restoring previous file"
+  [ "$BEFORE" = "$AFTER" ] || echo "$AFTER"
+  cat "$BK" > "$F"
+  echo "Restored"
+  exit 1
+fi
+`
+}

@@ -1,0 +1,100 @@
+package ui
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+)
+
+func press(a *App, keys ...string) {
+	for _, k := range keys {
+		var m tea.KeyMsg
+		switch k {
+		case "enter":
+			m = tea.KeyMsg{Type: tea.KeyEnter}
+		case "tab":
+			m = tea.KeyMsg{Type: tea.KeyTab}
+		case "down":
+			m = tea.KeyMsg{Type: tea.KeyDown}
+		case "ctrl+s":
+			m = tea.KeyMsg{Type: tea.KeyCtrlS}
+		case "ctrl+f":
+			m = tea.KeyMsg{Type: tea.KeyCtrlF}
+		case "ctrl+r":
+			m = tea.KeyMsg{Type: tea.KeyCtrlR}
+		case "ctrl+a":
+			m = tea.KeyMsg{Type: tea.KeyCtrlA}
+		case "backspace":
+			m = tea.KeyMsg{Type: tea.KeyBackspace}
+		default:
+			m = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		}
+		a.Update(m)
+	}
+}
+
+func TestPHPFormReview(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.section, a.focus = secPHP, focusContent
+	press(a, "e")
+	if a.pf == nil {
+		t.Fatal("e should open the form")
+	}
+	if os.Getenv("TSA_SHOW") != "" {
+		t.Log("\n" + ansi.Strip(a.View()))
+	}
+	// memory limit 256 -> 512
+	press(a, "backspace", "backspace", "backspace", "5", "1", "2")
+	press(a, "ctrl+s")
+	if a.pager == nil {
+		t.Fatalf("review diff should open (msg %q)", a.pf.msg)
+	}
+	d := strings.Join(a.pager.lines, "\n")
+	if !strings.Contains(d, "memory_limit = 512M") {
+		t.Errorf("diff:\n%s", d)
+	}
+}
+
+func TestEditorFindReplace(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	e := &editor{title: "php.ini", orig: ""}
+	a.openEditor(e, "alpha\nbeta Foo\ngamma\nfoo again\n")
+	press(a, "ctrl+f", "f", "o", "o")
+	if l, c := e.cursorPos(); l != 1 || c != 5 {
+		t.Errorf("first match should be line 1 col 5, got %d,%d", l, c)
+	}
+	press(a, "enter")
+	if l, c := e.cursorPos(); l != 3 || c != 0 {
+		t.Errorf("next match should be line 3 col 0, got %d,%d", l, c)
+	}
+	press(a, "enter") // wraps
+	if l, _ := e.cursorPos(); l != 1 {
+		t.Errorf("should wrap to line 1, got %d", l)
+	}
+	press(a, "ctrl+r", "tab", "b", "a", "r", "ctrl+a")
+	if v := e.ta.Value(); v != "alpha\nbeta bar\ngamma\nbar again\n" {
+		t.Errorf("replace all: %q", v)
+	}
+	press(a, "esc")
+	if e.find != nil {
+		t.Error("esc should close the bar")
+	}
+}
+
+func TestEditorOpensAtTop(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	e := &editor{title: "x"}
+	a.openEditor(e, strings.Repeat("a line that is here\n", 200))
+	if l, c := e.cursorPos(); l != 0 || c != 0 {
+		t.Errorf("cursor should open at the top, got line %d col %d", l, c)
+	}
+	if !strings.Contains(ansi.Strip(a.View()), "1 a line") {
+		t.Error("view should start at line 1")
+	}
+}
