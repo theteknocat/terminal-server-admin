@@ -125,6 +125,9 @@ func (a *App) loadHosts() tea.Cmd {
 func (lg *logState) openQuery() logs.Query {
 	gr := grouper{lg.grp, lg.own} // the maps are replaced, never edited, so this snapshot is safe off the UI goroutine
 	site := lg.site
+	if k := kindOf(site); k != "" { // a server-wide log: read whole, no site to cut it down to
+		return logs.Query{Kind: k}
+	}
 	q := logs.Query{Match: func(e logs.Entry) bool {
 		g := gr.group(e)
 		if site == siteNone {
@@ -355,11 +358,32 @@ func (lg *logState) active() []string {
 	return out
 }
 
+// kindOf is the server-wide log a picker name stands for ("(php-fpm)", "(certbot)"), or "".
+func kindOf(site string) string {
+	for _, k := range []string{logs.KindFPM, logs.KindCertbot} {
+		if site == logs.KindSite(k) {
+			return k
+		}
+	}
+	return ""
+}
+
+// noiseName is what the d toggle hides in that kind of view.
+func noiseName(site string) string {
+	switch kindOf(site) {
+	case logs.KindFPM:
+		return "notices"
+	case logs.KindCertbot:
+		return "debug"
+	}
+	return "444"
+}
+
 // isIdle reports a "host" that is not a site: a listen address ("0.0.0.0:443", "[::]:443") that nginx logs
 // when a connection fails before any vhost matched, "_" (the catch-all's name, logged for requests too
 // malformed to carry a Host), or a bare IP (someone reaching the server by address).
 func isIdle(s string) bool {
-	return s == "_" || s == siteOther || strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]") || net.ParseIP(s) != nil
+	return kindOf(s) != "" || s == "_" || s == siteOther || strings.HasPrefix(s, siteIdle) || strings.HasPrefix(s, "[::]") || net.ParseIP(s) != nil
 }
 
 // setVhosts learns which hostnames belong together: every server_name of a vhost maps to that vhost's main
@@ -465,6 +489,12 @@ func (lg *logState) hasNoSite() bool {
 }
 
 func (lg *logState) keep(r lrow, q string) bool {
+	if kindOf(lg.site) != "" { // php-fpm / certbot: levels, not status codes; d hides the chatty ones
+		if r.Src != kindOf(lg.site) || r.Noisy() && !lg.show444 {
+			return false
+		}
+		return q == "" || strings.Contains(strings.ToLower(r.Raw), q)
+	}
 	if r.Src == "access" && !lg.showAcc || r.Src == "error" && !lg.showErr {
 		return false
 	}
@@ -692,13 +722,15 @@ func twoLines(s string, w int) (string, string) {
 }
 
 func logStatusCell(e lrow) string {
-	if e.Src == "error" {
+	if e.Src != "access" {
 		c := cMute
 		switch e.Level {
-		case "emerg", "alert", "crit", "error":
+		case "emerg", "alert", "crit", "critical", "error":
 			c = cRed
-		case "warn":
+		case "warn", "warning":
 			c = cAmber
+		case "info":
+			c = cCyan
 		}
 		return fg(c).Render(pad(e.Level, 6))
 	}
@@ -717,6 +749,9 @@ func logStatusCell(e lrow) string {
 // logLines is the entry's two display lines at width w: errors wrap their message; access entries show the
 // request, then (if it left room) the referer and user agent.
 func logLines(e lrow, w int) (string, string) {
+	if e.Src == logs.KindFPM || e.Src == logs.KindCertbot {
+		return twoLines(e.Msg, w)
+	}
 	if e.Src == "error" {
 		t := e.Msg
 		if e.Request != "" {
@@ -747,6 +782,12 @@ func (lg *logState) total() int {
 	t := lg.tally
 	if t == nil || lg.search != "" {
 		return -1
+	}
+	if kindOf(lg.site) != "" {
+		if lg.show444 {
+			return max(t.Error, len(lg.view))
+		}
+		return max(t.Error-t.Noise, len(lg.view))
 	}
 	n := 0
 	if lg.showErr {
@@ -805,6 +846,9 @@ func (a *App) logsLines(w, h int) []string {
 		chip("a", "access", lg.showAcc) + "  " + chip("e", "error", lg.showErr) + "    " +
 			chip("d", "444", lg.show444) + " " + chip("2", "2xx", lg.cls[0]) + " " + chip("3", "3xx", lg.cls[1]) + " " + chip("4", "4xx", lg.cls[2]) + " " + chip("5", "5xx", lg.cls[3]) + "    " + live,
 	}
+	if kindOf(lg.site) != "" {
+		l[0] = chip("d", noiseName(lg.site), lg.show444) + "    " + live
+	}
 	site := siteLabel(lg.site)
 	search := fg(cMute).Render("none")
 	switch {
@@ -845,8 +889,13 @@ func (a *App) logsLines(w, h int) []string {
 	for p := lg.top; p < len(lg.view) && p < lg.top+rows; p++ {
 		r := lg.all[lg.view[p]]
 		src := fg(cAccent).Render("acc")
-		if r.Src == "error" {
+		switch r.Src {
+		case "error":
 			src = fg(cPurple).Render("err")
+		case logs.KindFPM:
+			src = fg(cPurple).Render("fpm")
+		case logs.KindCertbot:
+			src = fg(cCyan).Render("cb ")
 		}
 		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("Jan 02 15:04:05"), 15)) + " " + src + " " + logStatusCell(r) + " "
 		if c.client > 0 {
@@ -947,6 +996,11 @@ func (a *App) openLogDetail(e lrow) {
 		add("Bytes sent", count(int(e.Bytes)))
 		add("Referer", e.Referer)
 		add("User agent", e.Agent)
+	} else if e.Src == logs.KindFPM || e.Src == logs.KindCertbot {
+		add("Log", e.Src)
+		add("Level", e.Level)
+		add("Source", e.Host)
+		add("Message", e.Msg)
 	} else {
 		add("Log", "error")
 		add("Level", e.Level)
@@ -1043,12 +1097,17 @@ func (a *App) openSitePicker() {
 		}
 	}
 	for _, s := range lg.sites() {
-		if isIdle(s) {
+		if isIdle(s) && kindOf(s) == "" {
 			names = append(names, s)
 		}
 	}
 	if lg.hasNoSite() {
 		names = append(names, siteNone)
+	}
+	for _, s := range lg.sites() { // the server-wide logs last
+		if kindOf(s) != "" {
+			names = append(names, s)
+		}
 	}
 	sel := 0
 	for i, s := range names {
@@ -1062,6 +1121,7 @@ func (a *App) openSitePicker() {
 			return nil
 		}
 		lg.site = names[i]
+		lg.show444 = kindOf(lg.site) != logs.KindCertbot // certbot's debug lines are most of its log: start without them
 		lg.all, lg.view, lg.more = nil, nil, false
 		lg.cur, lg.top, lg.curID = 0, 0, 0
 		return a.openSite()
@@ -1125,6 +1185,8 @@ func (a *App) pickerView() string {
 // siteLabel is how a site is shown; the stored value stays the raw address.
 func siteLabel(s string) string {
 	switch {
+	case kindOf(s) != "":
+		return s
 	case s == siteOther:
 		return s
 	case s == "_":

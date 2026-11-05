@@ -13,6 +13,7 @@ import (
 // main logs hold every site, so their lines are cut down first by Needle (a cheap substring test on the raw line,
 // done before any parsing) and then by Match.
 type Query struct {
+	Kind   string // "" = an nginx site; KindFPM or KindCertbot = that server-wide log, read whole
 	Site   string
 	Needle string           // main-log lines must contain it ("" = no prefilter)
 	Match  func(Entry) bool // the final test for main-log entries (nil = keep all)
@@ -66,12 +67,7 @@ type backFile struct {
 }
 
 func newCursor(f *Files, s source, filt bool) *cursor {
-	c := &cursor{f: f, src: s, filt: filt, files: f.files(s.name)}
-	c.start = func(string) bool { return true }
-	if strings.HasSuffix(s.name, "error") {
-		c.start = isErrorStart
-	}
-	return c
+	return &cursor{f: f, src: s, filt: filt, files: f.files(f.dirOf(s), s.name), start: s.startOf()}
 }
 
 // isErrorStart is a cheap test for nginx's "2026/11/05 10:12:13 [error] ..." line start.
@@ -236,27 +232,11 @@ func (f *Files) Open(q Query) error {
 		}
 	}
 	f.q, f.cursors, f.live, f.off = q, nil, nil, map[string]int64{}
-	srcs := []struct {
-		s    source
-		filt bool
-	}{{source{"access", "", ParseAccess}, true}, {source{"error", "", ParseError}, true}}
-	if q.Site != "" {
-		for _, k := range []struct {
-			kind  string
-			parse func(string) (Entry, bool)
-		}{{"access", ParseAccess}, {"error", ParseError}} {
-			if _, err := os.Stat(filepath.Join(f.Dir, q.Site+"."+k.kind+".log")); err == nil {
-				srcs = append(srcs, struct {
-					s    source
-					filt bool
-				}{source{q.Site + "." + k.kind, q.Site, k.parse}, false})
-			}
-		}
-	}
+	srcs := f.sourcesFor(q)
 	for _, x := range srcs {
 		f.cursors = append(f.cursors, newCursor(f, x.s, x.filt))
 		f.live = append(f.live, x.s)
-		p := filepath.Join(f.Dir, x.s.name+".log")
+		p := filepath.Join(f.dirOf(x.s), x.s.name+".log")
 		if st, err := os.Stat(p); err == nil {
 			f.off[p] = st.Size()
 		}
@@ -294,7 +274,7 @@ func (f *Files) Next(n int) ([]Entry, bool, error) {
 func (f *Files) Poll() ([]Entry, error) {
 	var all []Entry
 	for _, s := range f.live {
-		p := filepath.Join(f.Dir, s.name+".log")
+		p := filepath.Join(f.dirOf(s), s.name+".log")
 		st, err := os.Stat(p)
 		if err != nil {
 			continue
@@ -339,6 +319,14 @@ func (f *Files) Hosts() ([]Seen, error) {
 	sort.Strings(m)
 	for _, p := range m {
 		out = append(out, Seen{Log: strings.TrimSuffix(filepath.Base(p), ".access.log")})
+	}
+	for _, k := range []struct{ dir, name, kind string }{{f.FPMDir, "error", KindFPM}, {f.CertbotDir, "letsencrypt", KindCertbot}} {
+		if k.dir == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(k.dir, k.name+".log")); err == nil {
+			out = append(out, Seen{Log: KindSite(k.kind)})
+		}
 	}
 	fh, err := os.Open(filepath.Join(f.Dir, "access.log"))
 	if err != nil {

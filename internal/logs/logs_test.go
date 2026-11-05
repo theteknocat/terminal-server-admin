@@ -294,3 +294,63 @@ func TestCountMatchesWhatPagingReturns(t *testing.T) {
 		t.Errorf("unexpected totals: %+v", tl)
 	}
 }
+
+func TestServerWideLogs(t *testing.T) {
+	d := t.TempDir()
+	fpm, cb := filepath.Join(d, "fpm"), filepath.Join(d, "cb")
+	os.MkdirAll(fpm, 0o755)
+	os.MkdirAll(cb, 0o755)
+	os.WriteFile(filepath.Join(fpm, "error.log"), []byte(`[03-Nov-2026 06:55:33] NOTICE: Terminating ...
+[03-Nov-2026 06:55:52] WARNING: [pool www] ACL set, listen.owner = 'webuser' is ignored
+[04-Nov-2026 06:44:30] NOTICE: fpm is running, pid 618
+`), 0o644)
+	os.WriteFile(filepath.Join(cb, "letsencrypt.log"), []byte(`2026-11-01 04:16:52,541:DEBUG:certbot._internal.main:certbot version: 3.1.0
+2026-11-01 04:16:52,565:INFO:certbot.ocsp:Cannot extract OCSP URI from /etc/letsencrypt/live/x/cert.pem
+2026-11-01 04:16:53,000:ERROR:certbot._internal.renewal:Failed to renew certificate x
+Traceback (most recent call last):
+  File "/usr/lib/python3.9/x.py", line 1, in <module>
+ValueError: boom
+2026-11-01 04:16:54,000:DEBUG:certbot._internal.main:done
+`), 0o644)
+	f := &Files{Dir: d, FPMDir: fpm, CertbotDir: cb}
+
+	hs, _ := f.Hosts()
+	got := map[string]bool{}
+	for _, h := range hs {
+		got[h.Log] = true
+	}
+	if !got["(php-fpm)"] || !got["(certbot)"] {
+		t.Errorf("both server-wide logs should be offered: %v", hs)
+	}
+
+	es, more := openAll(t, f, Query{Kind: KindFPM}, 10)
+	if len(es) != 3 || more || es[0].Level != "notice" || es[1].Level != "warning" || es[0].Log != "(php-fpm)" || !es[2].Time.Before(es[0].Time) {
+		t.Fatalf("php-fpm entries, newest first: %+v", es)
+	}
+	if !strings.Contains(es[1].Msg, "[pool www] ACL set") || !es[0].Noisy() || es[1].Noisy() {
+		t.Errorf("notices are the noise, warnings are not: %+v", es[1])
+	}
+
+	es, _ = openAll(t, f, Query{Kind: KindCertbot}, 10)
+	if len(es) != 4 {
+		t.Fatalf("the traceback belongs to the ERROR entry above it: %d entries", len(es))
+	}
+	var errE Entry
+	for _, e := range es {
+		if e.Level == "error" {
+			errE = e
+		}
+	}
+	if !strings.Contains(errE.Msg, "ValueError: boom") || strings.Count(errE.Raw, "\n") != 3 {
+		t.Errorf("traceback lines should stay with the entry: %q", errE.Raw)
+	}
+
+	tl, _ := f.Count(Query{Kind: KindCertbot}, nil)
+	if tl.Error != 4 || tl.Noise != 2 {
+		t.Errorf("certbot tally: %+v", tl)
+	}
+	tl, _ = f.Count(Query{Kind: KindFPM}, nil)
+	if tl.Error != 3 || tl.Noise != 2 {
+		t.Errorf("php-fpm tally: %+v", tl)
+	}
+}

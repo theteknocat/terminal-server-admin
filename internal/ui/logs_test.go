@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -522,5 +524,61 @@ func TestLogsHeaderShowsRangeOfTotal(t *testing.T) {
 	lg.top = 3
 	if !strings.Contains(lg.rangeText(10), "4-13 of 700") {
 		t.Errorf("range should follow the scroll position: %s", lg.rangeText(10))
+	}
+}
+
+func TestLogsServerWideLogsInThePicker(t *testing.T) {
+	d := t.TempDir()
+	for _, sub := range []string{"nginx", "fpm", "cb"} {
+		os.MkdirAll(filepath.Join(d, sub), 0o755)
+	}
+	os.WriteFile(filepath.Join(d, "nginx", "access.log"), []byte(`1.1.1.1 - - [03/Nov/2026:10:00:00 -0600] "GET / HTTP/1.1" 200 5 "-" "ua" "-" "a.dev"`+"\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "fpm", "error.log"), []byte("[03-Nov-2026 06:55:52] WARNING: [pool www] server reached pm.max_children setting (6)\n[03-Nov-2026 06:55:53] NOTICE: ready to handle connections\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "cb", "letsencrypt.log"), []byte("2026-11-01 04:16:52,541:DEBUG:certbot._internal.main:certbot version: 3.1.0\n2026-11-01 04:16:53,000:ERROR:certbot._internal.renewal:Failed to renew certificate x\n"), 0o644)
+
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 36})
+	a.src.Logs = &logs.Files{Dir: filepath.Join(d, "nginx"), FPMDir: filepath.Join(d, "fpm"), CertbotDir: filepath.Join(d, "cb")}
+	a.section, a.focus = secLogs, focusContent
+	drain(a, a.ensureLogs())
+	pick := func(label string) {
+		a.onKey("s")
+		for i, it := range a.picker.items {
+			if it == label {
+				a.picker.sel = i
+			}
+		}
+		drain(a, a.onKey("enter"))
+	}
+	a.onKey("s")
+	items := a.picker.items
+	a.onKey("esc")
+	last := items[len(items)-2:]
+	if last[0] != "(certbot)" && last[1] != "(certbot)" || last[0] != "(php-fpm)" && last[1] != "(php-fpm)" {
+		t.Errorf("both server-wide logs should come last in the picker: %v", items)
+	}
+
+	pick("(php-fpm)")
+	v := ansi.Strip(a.View())
+	if !strings.Contains(v, "pm.max_children") || !strings.Contains(v, "ready to handle") || !strings.Contains(v, "notices") {
+		t.Errorf("php-fpm view should list its entries and offer the notices toggle:\n%s", v)
+	}
+	a.onKey("d") // hide notices
+	if v = ansi.Strip(a.View()); strings.Contains(v, "ready to handle") || !strings.Contains(v, "1-1 of 1") {
+		t.Errorf("d should hide the notices and the range follow:\n%s", v)
+	}
+
+	pick("(certbot)")
+	v = ansi.Strip(a.View())
+	if !strings.Contains(v, "Failed to renew") || strings.Contains(v, "certbot version") {
+		t.Errorf("certbot starts without its debug lines:\n%s", v)
+	}
+	a.onKey("d")
+	if v = ansi.Strip(a.View()); !strings.Contains(v, "certbot version") {
+		t.Error("d should bring the debug lines back")
+	}
+	pick(siteOther) // the demo vhosts don't include a.dev
+	if v = ansi.Strip(a.View()); !strings.Contains(v, "GET /") || !strings.Contains(v, "444") {
+		t.Errorf("switching back restores the nginx filters:\n%s", v)
 	}
 }

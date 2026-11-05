@@ -59,9 +59,15 @@ Not a Webmin replacement.
    check (the file must not add PHP startup errors; `php-fpm -t`), then a graceful `systemctl reload php-fpm`, restoring
    the backup on any failure. Per-site overrides are in the next section.
 5. **Logs** — BUILT for nginx access + error: merged newest-first list, two lines per entry, always filtered to one
-   site (grouped by vhost, see Status), source/status/444/text filters, live follow, detail view. Still to do:
-   php-fpm `/var/log/php-fpm/www-error.log` and `www-slow.log` and certbot's log (root-only; not inspected yet), and
-   per-site log files (next section).
+   site (grouped by vhost, see Status), source/status/444/text filters, live follow, detail view. Loading is per site and
+   paged: only the selected site's files (plus matching lines of the shared logs, found by reading them backwards in chunks
+   and prefiltering raw lines) load, 200 entries at a time, more as you scroll (loading note at the bottom); the header shows
+   the on-screen range of the site's total (counted in the background, follows the filters). The picker also offers two
+   server-wide logs, read whole: `(php-fpm)` (`/var/log/php-fpm/error.log`, the FPM master's own messages: restarts, pm.max_children
+   warnings; `d` hides notices) and `(certbot)` (`/var/log/letsencrypt/letsencrypt.log` with its tracebacks, rotated copies
+   included; `d` hides the debug lines, hidden by default). Facts from the real server: there is no `www-error.log` and the slow
+   log is not active (`request_slowlog_timeout` is unset), so PHP errors in sites come through nginx's error log as "PHP message".
+   Per-site log files: next section. Not built: certbot lines shown inside a site's own view.
 
 Later (not MVP): SELinux denial viewer (`ausearch -m avc`, root), firewall view (allowlisted
 `firewall-cmd --list-all`), fail2ban bans, DB list/backup freshness, Umami compose status

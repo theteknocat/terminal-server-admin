@@ -111,8 +111,10 @@ func ParseError(line string) (Entry, bool) {
 
 // Files reads logs from one directory (normally /var/log/nginx). It is not safe for concurrent use.
 type Files struct {
-	Dir string
-	off map[string]int64 // current files: how far Poll has read
+	Dir        string
+	FPMDir     string           // php-fpm's log directory ("" = no php-fpm log)
+	CertbotDir string           // certbot's log directory ("" = no certbot log)
+	off        map[string]int64 // current files: how far Poll has read
 
 	q       Query
 	live    []source // what Poll reads: the opened site's current files
@@ -122,26 +124,66 @@ type Files struct {
 
 type source struct {
 	name  string // file name without ".log": "access", "error", "example.com.access"
-	site  string // "" for the main logs
+	site  string // "" for the main logs; the site (or "(php-fpm)", "(certbot)") for its own files
 	parse func(string) (Entry, bool)
+	dir   string                 // "" = the nginx log directory
+	start func(line string) bool // a line that begins an entry; nil = nginx's rule for the file name
 }
 
-// sources are the main access/error logs plus every per-site <domain>.access.log / <domain>.error.log.
-// It is looked up each time, so a site that starts logging while the screen is open is picked up.
-func (f *Files) sources() []source {
-	out := []source{{"access", "", ParseAccess}, {"error", "", ParseError}}
-	for _, k := range []struct {
-		kind  string
-		parse func(string) (Entry, bool)
-	}{{"access", ParseAccess}, {"error", ParseError}} {
-		m, _ := filepath.Glob(filepath.Join(f.Dir, "*."+k.kind+".log"))
-		sort.Strings(m)
-		for _, p := range m {
-			name := strings.TrimSuffix(filepath.Base(p), ".log")
-			out = append(out, source{name, strings.TrimSuffix(name, "."+k.kind), k.parse})
+// Kinds of server-wide log besides nginx's, which the picker offers as "(php-fpm)" and "(certbot)".
+const (
+	KindFPM     = "php-fpm"
+	KindCertbot = "certbot"
+)
+
+// KindSite is the picker name of a server-wide log.
+func KindSite(kind string) string { return "(" + kind + ")" }
+
+// srcFor lists what to read for a query: the nginx main logs (filtered) and the site's own files, or one
+// server-wide log. filt marks the shared logs whose lines must be cut down to the site.
+type srcFor struct {
+	s    source
+	filt bool
+}
+
+func (f *Files) sourcesFor(q Query) []srcFor {
+	switch q.Kind {
+	case KindFPM:
+		return []srcFor{{source{name: "error", site: KindSite(KindFPM), parse: ParseFPM, dir: f.FPMDir, start: isFPMStart}, false}}
+	case KindCertbot:
+		return []srcFor{{source{name: "letsencrypt", site: KindSite(KindCertbot), parse: ParseCertbot, dir: f.CertbotDir, start: isCertbotStart}, false}}
+	}
+	out := []srcFor{{source{name: "access", parse: ParseAccess}, true}, {source{name: "error", parse: ParseError}, true}}
+	if q.Site != "" {
+		for _, k := range []struct {
+			kind  string
+			parse func(string) (Entry, bool)
+		}{{"access", ParseAccess}, {"error", ParseError}} {
+			if _, err := os.Stat(filepath.Join(f.Dir, q.Site+"."+k.kind+".log")); err == nil {
+				out = append(out, srcFor{source{name: q.Site + "." + k.kind, site: q.Site, parse: k.parse}, false})
+			}
 		}
 	}
 	return out
+}
+
+// dirOf is where a source's files live.
+func (f *Files) dirOf(s source) string {
+	if s.dir != "" {
+		return s.dir
+	}
+	return f.Dir
+}
+
+// startOf is the rule telling whether a line begins an entry.
+func (s source) startOf() func(string) bool {
+	switch {
+	case s.start != nil:
+		return s.start
+	case strings.HasSuffix(s.name, "error"):
+		return isErrorStart
+	}
+	return func(string) bool { return true }
 }
 
 // tag marks entries with the site of the per-site file they came from.
@@ -169,10 +211,10 @@ func parseLines(lines []string, parse func(string) (Entry, bool)) []Entry {
 }
 
 // files lists name.log first, then rotated copies newest first.
-func (f *Files) files(name string) []string {
-	cur := filepath.Join(f.Dir, name+".log")
-	rot, _ := filepath.Glob(filepath.Join(f.Dir, name+".log-*"))
-	more, _ := filepath.Glob(filepath.Join(f.Dir, name+".log.*"))
+func (f *Files) files(dir, name string) []string {
+	cur := filepath.Join(dir, name+".log")
+	rot, _ := filepath.Glob(filepath.Join(dir, name+".log-*"))
+	more, _ := filepath.Glob(filepath.Join(dir, name+".log.*"))
 	rot = append(rot, more...)
 	sort.Sort(sort.Reverse(sort.StringSlice(rot))) // dateext names sort chronologically
 	return append([]string{cur}, rot...)
@@ -217,3 +259,48 @@ func sortByTime(es []Entry) {
 
 // maxTail caps how much of one file readLines reads.
 const maxTail = 8 << 20
+
+var (
+	fpmRe     = regexp.MustCompile(`(?s)^\[(\d\d-\w{3}-\d{4} \d\d:\d\d:\d\d)\] (\w+): (.*)$`)
+	certbotRe = regexp.MustCompile(`(?s)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+:(\w+):([^:]*):(.*)$`)
+)
+
+// ParseFPM parses a php-fpm master log line: "[01-Nov-2026 00:00:00] WARNING: [pool www] ...".
+func ParseFPM(line string) (Entry, bool) {
+	m := fpmRe.FindStringSubmatch(line)
+	if m == nil {
+		return Entry{}, false
+	}
+	t, err := time.ParseInLocation("02-Jan-2006 15:04:05", m[1], time.Local)
+	if err != nil {
+		return Entry{}, false
+	}
+	return Entry{Time: t, Src: KindFPM, Level: strings.ToLower(m[2]), Msg: m[3], Raw: line}, true
+}
+
+// ParseCertbot parses a certbot log line: "2026-11-01 04:16:52,541:DEBUG:certbot._internal.main:message". Python
+// tracebacks continue over several lines.
+func ParseCertbot(line string) (Entry, bool) {
+	m := certbotRe.FindStringSubmatch(line)
+	if m == nil {
+		return Entry{}, false
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04:05", m[1], time.Local)
+	if err != nil {
+		return Entry{}, false
+	}
+	return Entry{Time: t, Src: KindCertbot, Level: strings.ToLower(m[2]), Msg: m[4], Host: m[3], Raw: line}, true
+}
+
+func isFPMStart(l string) bool {
+	return len(l) > 22 && l[0] == '[' && l[3] == '-' && l[7] == '-' && l[12] == ' '
+}
+
+func isCertbotStart(l string) bool {
+	return len(l) > 24 && l[4] == '-' && l[7] == '-' && l[10] == ' ' && l[13] == ':' && l[19] == ','
+}
+
+// Noisy reports an entry that a "quiet" view hides: php-fpm notices, certbot debug lines.
+func (e Entry) Noisy() bool {
+	return e.Src == KindFPM && e.Level == "notice" || e.Src == KindCertbot && e.Level == "debug"
+}

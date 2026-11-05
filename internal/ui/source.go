@@ -67,7 +67,7 @@ func newSource(o Opts) Source {
 			return ver, sortedExts(string(out))
 		},
 		Runner:  sys.Exec{},
-		Logs:    &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx")},
+		Logs:    &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx"), FPMDir: filepath.Join(o.Root, "/var/log/php-fpm"), CertbotDir: filepath.Join(o.Root, "/var/log/letsencrypt")},
 		Metrics: func(int) sys.Metrics { return sys.ReadMetrics() },
 		Vhosts: func() ([]row, error) {
 			vs, err := nginx.List(o.Root)
