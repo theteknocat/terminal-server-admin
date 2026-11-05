@@ -98,3 +98,21 @@ func TestEditorOpensAtTop(t *testing.T) {
 		t.Error("view should start at line 1")
 	}
 }
+
+func TestIconChoice(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	a.focus = focusMenu
+	press(a, "I")
+	if a.modal == nil || a.modal.title != "Menu icons" {
+		t.Fatal("I should open the icon dialog")
+	}
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "Nerd Font") || !strings.Contains(v, "") {
+		t.Errorf("dialog should preview both sets:\n%s", v)
+	}
+	a.modal.pick(1)
+	a.modal = nil
+	if !a.nerd || !strings.Contains(a.View(), nerdIcons[1]) {
+		t.Error("menu should use the nerd icons")
+	}
+}

@@ -111,6 +111,7 @@ type App struct {
 	siteCur   int
 	php       *phpData
 	pf        *phpForm
+	nerd      bool // Nerd Font icons in the menu
 	phpScroll int
 
 	certs        []certs.Cert
@@ -158,6 +159,7 @@ type (
 func NewApp(o Opts) *App {
 	a := &App{opts: o, src: newSource(o), status: map[string]rowStat{}, services: map[string]string{}}
 	a.host, _ = os.Hostname()
+	a.nerd = loadNerd(o)
 	if o.Demo {
 		a.host = "vps-demo"
 		for i := -60; i < 0; i++ {
@@ -324,6 +326,8 @@ func (a *App) onKey(k string) tea.Cmd {
 			a.section = min(len(sections)-1, a.section+1)
 		case "enter", "right", "l":
 			a.focus = focusContent
+		case "I":
+			a.openIcons()
 		}
 		return nil
 	}

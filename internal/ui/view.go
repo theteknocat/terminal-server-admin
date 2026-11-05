@@ -104,7 +104,7 @@ func (a *App) footer() string {
 	case a.busy():
 		hint = fg(cAccent).Render(a.spinner()) + " " + a.job.title + "…   " + fg(cMute).Render("o watch output")
 	case a.focus == focusMenu:
-		hint = "↑/↓ section   enter open   tab switch pane   q quit"
+		hint = "↑/↓ section   enter open   I icons   tab switch pane   q quit"
 	case a.section == secCerts:
 		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
 	case a.section == secPHP:
@@ -129,7 +129,7 @@ func (a *App) footer() string {
 func (a *App) sideLines(h int) []string {
 	lines := []string{""}
 	for i, s := range sections {
-		txt := fmt.Sprintf(" %s  %s", s.icon, s.name)
+		txt := fmt.Sprintf(" %s  %s", a.icon(i), s.name)
 		switch {
 		case i == a.section && a.focus == focusMenu:
 			lines = append(lines, onBg(fg(cDark).Bold(true).Render(txt), sidebarW-4, cAccent))
