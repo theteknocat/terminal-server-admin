@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,19 +25,34 @@ func acc(t time.Time, site, path string, status int) logs.Entry {
 		Agent: "curl/8", Raw: `198.51.100.7 - - "GET ` + path + `"`}
 }
 
-func openLogs(t *testing.T, feed logs.Feed) *App {
+// drain runs a command and whatever it asks for next, as the program's event loop would.
+func drain(a *App, cmd tea.Cmd) {
+	for i := 0; cmd != nil && i < 20; i++ {
+		switch m := cmd().(type) {
+		case tea.BatchMsg:
+			for _, c := range m {
+				drain(a, c)
+			}
+			return
+		default:
+			_, cmd = a.Update(m)
+		}
+	}
+}
+
+func openLogs(t *testing.T, feed logs.Loader) *App {
 	t.Helper()
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	if feed != nil {
-		a.src.Logs = feed
+		a.src.Logs = logs.Mem(feed)
 	}
 	a.section, a.focus = secLogs, focusContent
 	cmd := a.ensureLogs()
 	if cmd == nil {
 		t.Fatal("entering Logs should start a load")
 	}
-	a.Update(cmd())
+	drain(a, cmd)
 	if a.lg == nil || !a.lg.ready {
 		t.Fatalf("logs not loaded: %+v", a.lg)
 	}
@@ -96,16 +112,28 @@ func TestLogsFilters(t *testing.T) {
 	if lg.site == "" || lg.site == siteIdle || lg.site == siteNone {
 		t.Fatalf("a real site is always selected, got %q", lg.site)
 	}
-	if first := lg.sites()[0]; lg.site != first && first != siteIdle {
-		t.Errorf("default is the first site alphabetically: %q vs %q", lg.site, first)
+	var first string
+	for _, s := range lg.active() {
+		if !isIdle(s) {
+			first = s
+			break
+		}
+	}
+	if lg.site != first {
+		t.Errorf("default is the first site in the logs alphabetically: %q vs %q", lg.site, first)
 	}
 	a.onKey("s") // the site list opens as a dialog
 	if a.picker == nil || len(a.picker.items) < 2 {
 		t.Fatal("s should open the site picker")
 	}
 	checkFrame(t, a, "site picker")
-	a.onKey("down")
-	a.onKey("enter")
+	act := lg.active() // pick another site that has entries
+	for i, it := range a.picker.items {
+		if it == siteLabel(act[1]) {
+			a.picker.sel = i
+		}
+	}
+	drain(a, a.onKey("enter"))
 	if a.picker != nil || lg.site == "" {
 		t.Fatal("enter picks the highlighted site")
 	}
@@ -387,4 +415,73 @@ func TestLogsPerSiteFileGroupsRenamedHosts(t *testing.T) {
 	if lg.key("www.new.ca") != "new.ca" {
 		t.Error("a vhost whose main name is www groups under the bare domain")
 	}
+}
+
+func TestLogsPageInAsYouScroll(t *testing.T) {
+	now := time.Now()
+	var es []logs.Entry
+	for i := 0; i < 700; i++ { // oldest first
+		es = append(es, acc(now.Add(time.Duration(i-700)*time.Second), "a.dev", "/"+strconv.Itoa(i), 200))
+	}
+	a := openLogs(t, &fakeFeed{load: es})
+	lg := a.lg
+	if len(lg.all) != logPage || !lg.more {
+		t.Fatalf("only the first page loads: %d entries, more %v", len(lg.all), lg.more)
+	}
+	if lg.all[len(lg.all)-1].Path != "/699" {
+		t.Error("the first page is the newest entries")
+	}
+	if cmd := a.ensureLogs(); cmd != nil {
+		t.Fatal("no fetch while the reader is far from the end")
+	}
+	lg.move(len(lg.view) - 1)
+	cmd := a.ensureLogs()
+	if cmd == nil || !lg.paging {
+		t.Fatal("reaching the end of what is loaded should fetch the next page")
+	}
+	if !strings.Contains(ansi.Strip(a.View()), "loading older") {
+		t.Error("a loading note should show while the page is fetched")
+	}
+	drain(a, cmd)
+	if len(lg.all) != 2*logPage || lg.paging {
+		t.Fatalf("second page should be in: %d entries", len(lg.all))
+	}
+	if got := lg.all[lg.view[lg.cur]].Path; got != "/500" {
+		t.Errorf("the cursor stays on the same entry while older ones are added, on %s", got)
+	}
+	for i := 0; i < 5 && lg.more; i++ {
+		lg.move(len(lg.view) - 1)
+		drain(a, a.ensureLogs())
+	}
+	if len(lg.all) != 700 || lg.more {
+		t.Errorf("all 700 should end up loaded, got %d more %v", len(lg.all), lg.more)
+	}
+	if !strings.Contains(ansi.Strip(a.View()), "start of the logs") {
+		t.Error("the end of the logs should be marked")
+	}
+}
+
+func TestLogsSwitchSiteDropsStaleAnswers(t *testing.T) {
+	now := time.Now()
+	var es []logs.Entry
+	for i := 0; i < 300; i++ {
+		es = append(es, acc(now.Add(time.Duration(i-300)*time.Second), "a.dev", "/a"+strconv.Itoa(i), 200))
+		es = append(es, acc(now.Add(time.Duration(i-300)*time.Second), "b.dev", "/b"+strconv.Itoa(i), 200))
+	}
+	a := openLogs(t, &fakeFeed{load: es})
+	lg := a.lg
+	first := lg.site
+	lg.move(len(lg.view) - 1)
+	stale := a.ensureLogs() // a page of the first site is on its way ...
+	if stale == nil {
+		t.Fatal("expected a page fetch")
+	}
+	lg.site = "something-else"
+	lg.gen++ // ... when another site is opened
+	before := len(lg.all)
+	a.Update(stale())
+	if len(lg.all) != before {
+		t.Error("an answer for the previous site must be dropped")
+	}
+	_ = first
 }

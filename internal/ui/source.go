@@ -219,7 +219,7 @@ func demoSource() Source {
 			return "", os.ErrNotExist
 		},
 		Runner:  sys.DemoRunner{},
-		Logs:    logs.NewDemo(),
+		Logs:    logs.Mem(logs.NewDemo()),
 		Metrics: sys.DemoMetrics,
 		Vhosts:  func() ([]row, error) { time.Sleep(300 * time.Millisecond); return rows, nil },
 		Certs:   func() ([]certs.Cert, error) { return append([]certs.Cert(nil), cs...), nil },

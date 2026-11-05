@@ -249,13 +249,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case servicesMsg:
 		a.services = m
 	case logsMsg:
-		a.onLogs(m)
+		return a, a.onLogs(m)
 	case jobMsg:
 		return a, a.onJob(m.ev)
 	case editDone:
 		return a, a.onEdited(m)
 	case tea.MouseMsg:
-		return a, a.onMouse(m)
+		return a, tea.Batch(a.onMouse(m), a.ensureLogs())
 	case tea.KeyMsg:
 		if m.String() == "f1" && a.modal == nil && a.pager == nil {
 			a.openHelp()

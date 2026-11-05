@@ -4,8 +4,10 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -58,7 +60,19 @@ func write(t *testing.T, dir, name string, lines ...string) {
 	}
 }
 
-func TestLoadMergesAndReadsRotated(t *testing.T) {
+func openAll(t *testing.T, f *Files, q Query, n int) ([]Entry, bool) {
+	t.Helper()
+	if err := f.Open(q); err != nil {
+		t.Fatal(err)
+	}
+	es, more, err := f.Next(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return es, more
+}
+
+func TestOpenMergesAndReadsRotated(t *testing.T) {
 	d := t.TempDir()
 	write(t, d, "access.log", acc)
 	write(t, d, "error.log", errL)
@@ -71,19 +85,19 @@ func TestLoadMergesAndReadsRotated(t *testing.T) {
 	fh.Close()
 
 	f := &Files{Dir: d}
-	es, err := f.Load(100)
-	if err != nil || len(es) != 3 {
-		t.Fatalf("got %d entries, err %v", len(es), err)
+	es, more := openAll(t, f, Query{}, 100)
+	if len(es) != 3 || more {
+		t.Fatalf("got %d entries, more %v", len(es), more)
 	}
-	if es[0].Time.After(es[1].Time) || es[1].Time.After(es[2].Time) {
-		t.Error("entries should be oldest first across both logs")
+	if es[0].Time.Before(es[1].Time) || es[1].Time.Before(es[2].Time) {
+		t.Error("entries should be newest first across both logs")
 	}
 	if es[1].Src != "error" { // 22:29:42 error sits between the old and new access lines
 		t.Errorf("order: %s %s %s", es[0].Src, es[1].Src, es[2].Src)
 	}
-	es, _ = (&Files{Dir: d}).Load(1)
-	if len(es) != 2 { // newest 1 per log
-		t.Errorf("want 1 per log, got %d", len(es))
+	es, more = openAll(t, &Files{Dir: d}, Query{}, 1)
+	if len(es) != 1 || !more {
+		t.Errorf("a page of 1 should leave more behind, got %d more %v", len(es), more)
 	}
 }
 
@@ -91,9 +105,7 @@ func TestPollSeesAppendsAndRotation(t *testing.T) {
 	d := t.TempDir()
 	write(t, d, "access.log", acc)
 	f := &Files{Dir: d}
-	if _, err := f.Load(10); err != nil {
-		t.Fatal(err)
-	}
+	openAll(t, f, Query{}, 10)
 	if es, _ := f.Poll(); len(es) != 0 {
 		t.Fatalf("nothing new yet, got %d", len(es))
 	}
@@ -110,9 +122,10 @@ func TestPollSeesAppendsAndRotation(t *testing.T) {
 	}
 }
 
-func TestLoadUnreadableDir(t *testing.T) {
-	if _, err := (&Files{Dir: "/nonexistent-dir"}).Load(10); err != nil {
-		t.Errorf("a missing directory is just no logs, got %v", err)
+func TestOpenUnreadableDir(t *testing.T) {
+	es, more := openAll(t, &Files{Dir: "/nonexistent-dir"}, Query{}, 10)
+	if len(es) != 0 || more {
+		t.Errorf("a missing directory is just no logs, got %d", len(es))
 	}
 }
 
@@ -147,25 +160,93 @@ func TestPerSiteLogs(t *testing.T) {
 	line := func(ip, path, host string) string {
 		return ip + ` - - [03/Nov/2026:10:00:00 -0600] "GET ` + path + ` HTTP/1.1" 200 5 "-" "ua" "-" "` + host + `"` + "\n"
 	}
-	w("access.log", line("1.1.1.1", "/main", "x.test"))
+	w("access.log", line("1.1.1.1", "/main", "x.test")+line("1.1.1.1", "/oldmain", "a.example"))
 	w("a.example.access.log", line("2.2.2.2", "/site", "a.example"))
 	w("a.example.access.log-20261102", line("2.2.2.2", "/rotated", "old.example"))
+	w("b.example.access.log", line("3.3.3.3", "/other", "b.example"))
 	f := &Files{Dir: dir}
-	es, err := f.Load(100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	es, _ := openAll(t, f, Query{Site: "a.example", Needle: "a.example", Match: func(e Entry) bool { return e.Site == "a.example" }}, 100)
 	got := map[string]string{}
 	for _, e := range es {
 		got[e.Path] = e.Log
 	}
-	if len(es) != 3 || got["/main"] != "" || got["/site"] != "a.example" || got["/rotated"] != "a.example" {
-		t.Fatalf("entries should be tagged with the site of their file: %v", got)
+	if len(es) != 3 || got["/oldmain"] != "" || got["/site"] != "a.example" || got["/rotated"] != "a.example" {
+		t.Fatalf("only the site's own files and its matching main-log lines: %v", got)
 	}
-	// a site that starts logging later is picked up from its first byte
-	w("b.example.access.log", line("3.3.3.3", "/new", "b.example"))
-	more, _ := f.Poll()
-	if len(more) != 1 || more[0].Log != "b.example" || more[0].Path != "/new" {
-		t.Fatalf("a new per-site file should be polled: %+v", more)
+	hs, _ := f.Hosts()
+	seen := map[Seen]bool{}
+	for _, h := range hs {
+		seen[h] = true
 	}
+	if !seen[Seen{Log: "a.example"}] || !seen[Seen{Log: "b.example"}] || !seen[Seen{Host: "x.test"}] {
+		t.Errorf("hosts and per-site logs should be listed without loading everything: %v", hs)
+	}
+}
+
+func TestPagingBackwardsFiltersWithoutLoadingEverything(t *testing.T) {
+	d := t.TempDir()
+	var acc, errs strings.Builder
+	for i := 0; i < 12000; i++ { // well over one 256 KB chunk
+		host := "other.test"
+		if i%2 == 0 {
+			host = "mine.test"
+		}
+		sec := i % 60
+		min := (i / 60) % 60
+		hr := i / 3600
+		acc.WriteString(`1.1.1.1 - - [03/Nov/2026:` + pad2(hr) + ":" + pad2(min) + ":" + pad2(sec) + ` -0600] "GET /p` + strconv.Itoa(i) + ` HTTP/1.1" 200 5 "-" "ua" "-" "` + host + `"` + "\n")
+	}
+	for i := 0; i < 3000; i++ { // three-line entries: some straddle a chunk boundary
+		sec := i % 60
+		min := (i / 60) % 60
+		errs.WriteString("2026/11/03 05:" + pad2(min) + ":" + pad2(sec) + ` [error] 1#1: *1 FastCGI sent in stderr: "PHP message: boom ` + strconv.Itoa(i) + "\nTrace line\nmore\" while reading response header, client: 1.1.1.1, server: mine.test, request: \"GET / HTTP/1.1\", host: \"mine.test\"\n")
+	}
+	write2 := func(name, body string) { os.WriteFile(filepath.Join(d, name), []byte(body), 0o644) }
+	write2("access.log", acc.String())
+	write2("error.log", errs.String())
+	f := &Files{Dir: d}
+	q := Query{Needle: "mine.test", Match: func(e Entry) bool { return e.Site == "mine.test" }}
+	if err := f.Open(q); err != nil {
+		t.Fatal(err)
+	}
+	var accN, errN int
+	var last time.Time
+	pages := 0
+	for {
+		es, more, err := f.Next(500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages++
+		for _, e := range es {
+			if !last.IsZero() && e.Time.After(last) {
+				t.Fatal("entries must come newest first across pages")
+			}
+			last = e.Time
+			if e.Src == "access" {
+				accN++
+				if e.Site != "mine.test" {
+					t.Fatal("other hosts must be filtered out")
+				}
+			} else {
+				errN++
+				if !strings.Contains(e.Raw, "Trace line") {
+					t.Fatalf("a multi-line error entry lost its continuation lines: %q", e.Raw)
+				}
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	if accN != 6000 || errN != 3000 || pages < 10 {
+		t.Errorf("want every matching entry exactly once over several pages: access %d error %d pages %d", accN, errN, pages)
+	}
+}
+
+func pad2(n int) string {
+	if n < 10 {
+		return "0" + strconv.Itoa(n)
+	}
+	return strconv.Itoa(n)
 }

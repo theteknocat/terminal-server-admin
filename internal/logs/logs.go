@@ -113,6 +113,11 @@ func ParseError(line string) (Entry, bool) {
 type Files struct {
 	Dir string
 	off map[string]int64 // current files: how far Poll has read
+
+	q       Query
+	live    []source // what Poll reads: the opened site's current files
+	cursors []*cursor
+	spent   int64 // bytes scanned by the current Next call
 }
 
 type source struct {
@@ -145,86 +150,6 @@ func tag(es []Entry, site string) []Entry {
 		es[i].Log = site
 	}
 	return es
-}
-
-// maxTail caps how much of one file is read, so a huge log can't swamp a small server.
-const maxTail = 8 << 20
-
-// Load returns up to want of the newest entries per log, oldest first, reading rotated files
-// (access.log-2026…, .gz) when the current one doesn't hold enough.
-func (f *Files) Load(want int) ([]Entry, error) {
-	f.off = map[string]int64{}
-	var all []Entry
-	var firstErr error
-	found := false
-	for _, s := range f.sources() {
-		files := f.files(s.name)
-		var got []Entry
-		for i, p := range files {
-			lines, end, err := readLines(p)
-			if err != nil {
-				if firstErr == nil && !os.IsNotExist(err) {
-					firstErr = err
-				}
-				continue
-			}
-			found = true
-			if i == 0 {
-				f.off[p] = end
-			}
-			got = append(tag(parseLines(lines, s.parse), s.site), got...)
-			if len(got) >= want {
-				break
-			}
-		}
-		if len(got) > want {
-			got = got[len(got)-want:]
-		}
-		all = append(all, got...)
-	}
-	if !found && firstErr != nil {
-		return nil, firstErr
-	}
-	sortByTime(all)
-	return all, nil
-}
-
-// Poll returns entries appended since the last Load/Poll. If a log was rotated it restarts that file.
-func (f *Files) Poll() ([]Entry, error) {
-	if f.off == nil {
-		f.off = map[string]int64{}
-	}
-	var all []Entry
-	for _, s := range f.sources() {
-		p := filepath.Join(f.Dir, s.name+".log")
-		st, err := os.Stat(p)
-		if err != nil {
-			continue
-		}
-		off := f.off[p]
-		if st.Size() < off {
-			off = 0 // rotated underneath us
-		}
-		if st.Size() == off {
-			continue
-		}
-		fh, err := os.Open(p)
-		if err != nil {
-			return all, err
-		}
-		fh.Seek(off, io.SeekStart)
-		data, _ := io.ReadAll(io.LimitReader(fh, maxTail))
-		fh.Close()
-		if n := strings.LastIndexByte(string(data), '\n'); n >= 0 {
-			data = data[:n+1] // never consume a half-written last line
-		} else {
-			continue
-		}
-		f.off[p] = off + int64(len(data))
-		all = append(all, tag(parseLines(strings.Split(strings.TrimRight(string(data), "\n"), "\n"), s.parse), s.site)...)
-	}
-	sortByTime(all)
-	return all, nil
 }
 
 // parseLines turns lines into entries. A line that doesn't start an entry continues the previous one:
@@ -290,8 +215,5 @@ func sortByTime(es []Entry) {
 	sort.SliceStable(es, func(i, j int) bool { return es[i].Time.Before(es[j].Time) })
 }
 
-// Feed is where the UI gets log entries: real files, fixtures or the demo generator.
-type Feed interface {
-	Load(want int) ([]Entry, error) // newest `want` per log, oldest first
-	Poll() ([]Entry, error)         // entries added since the last Load/Poll
-}
+// maxTail caps how much of one file readLines reads.
+const maxTail = 8 << 20

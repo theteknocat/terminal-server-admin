@@ -23,8 +23,9 @@ import (
 // following and a detail view.
 
 const (
-	logWant   = 5000  // entries loaded per log
-	logKeep   = 20000 // entries kept in memory while following
+	logPage   = 200   // entries fetched at a time; more load as you scroll down
+	logAhead  = 20    // start fetching when the cursor is this close to the end of what's loaded
+	logKeep   = 50000 // entries kept in memory while following
 	logPollEv = 8     // ticks (250ms) between live polls
 	nginxConf = "/etc/nginx/nginx.conf"
 	siteNone  = "(no site)"     // access lines from before log_format recorded the host
@@ -49,6 +50,13 @@ type logState struct {
 
 	ready, busy bool
 	err         error
+	gen         int         // bumped when a different site is opened: answers for an older one are dropped
+	more        bool        // older entries are still on disk
+	paging      bool        // a page of older entries is being fetched
+	keepAt      *logs.Entry // the entry to return to after a reload
+	stall       bool        // the last page added nothing visible: don't keep fetching until the reader moves again
+	low         int         // ids for entries added at the old end count down from here
+	hosts       []logs.Seen // sites and hosts spotted in the recent logs, before anything is loaded
 	live        bool
 	updated     time.Time
 
@@ -65,9 +73,12 @@ type logState struct {
 }
 
 type logsMsg struct {
-	es     []logs.Entry
-	err    error
-	reload bool
+	kind  string // "hosts", "open", "more" or "poll"
+	es    []logs.Entry
+	more  bool
+	err   error
+	gen   int
+	hosts []logs.Seen
 }
 
 func newLogState() *logState {
@@ -78,25 +89,83 @@ func newLogState() *logState {
 	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8, show444: true, seen: map[[2]string]bool{}}
 }
 
-// ensureLogs starts the first load when the Logs section comes on screen.
+// ensureLogs starts the first load when the Logs section comes on screen, and fetches the next page when the
+// reader nears the end of what is loaded.
 func (a *App) ensureLogs() tea.Cmd {
-	if a.section != secLogs || a.src.Logs == nil || a.lg != nil {
+	if a.section != secLogs || a.src.Logs == nil {
 		return nil
 	}
-	a.lg = newLogState()
-	return a.loadLogs()
+	if a.lg == nil {
+		a.lg = newLogState()
+		return a.loadHosts()
+	}
+	lg := a.lg
+	if lg.ready && lg.more && !lg.busy && !lg.stall && lg.cur >= len(lg.view)-logAhead {
+		return a.loadMore()
+	}
+	return nil
 }
 
-func (a *App) loadLogs() tea.Cmd {
+// loadHosts takes a quick look at which sites and hosts the logs hold; the first site opens when it answers.
+func (a *App) loadHosts() tea.Cmd {
 	lg := a.lg
-	if lg == nil || lg.busy {
-		return nil
-	}
 	lg.busy = true
 	feed := a.src.Logs
 	return func() tea.Msg {
-		es, err := feed.Load(logWant)
-		return logsMsg{es: es, err: err, reload: true}
+		h, err := feed.Hosts()
+		return logsMsg{kind: "hosts", hosts: h, err: err}
+	}
+}
+
+// openQuery describes the selected site for the feed: its own files in full, and the matching lines of the main logs.
+func (lg *logState) openQuery() logs.Query {
+	gr := grouper{lg.grp, lg.own} // the maps are replaced, never edited, so this snapshot is safe off the UI goroutine
+	site := lg.site
+	q := logs.Query{Match: func(e logs.Entry) bool {
+		g := gr.group(e)
+		if site == siteNone {
+			return g == ""
+		}
+		return g == site
+	}}
+	if site != siteNone && site != siteOther {
+		q.Needle = site
+		if !isIdle(site) {
+			q.Site = site // a real site: it may have its own log files
+		}
+	}
+	return q
+}
+
+// openSite loads the first page of the selected site.
+func (a *App) openSite() tea.Cmd {
+	lg := a.lg
+	if lg == nil {
+		return nil
+	}
+	lg.gen++
+	lg.busy, lg.paging, lg.stall = true, false, false
+	gen, q, feed := lg.gen, lg.openQuery(), a.src.Logs
+	return func() tea.Msg {
+		if err := feed.Open(q); err != nil {
+			return logsMsg{kind: "open", err: err, gen: gen}
+		}
+		es, more, err := feed.Next(logPage)
+		return logsMsg{kind: "open", es: es, more: more, err: err, gen: gen}
+	}
+}
+
+// loadMore fetches the next page of older entries of the open site.
+func (a *App) loadMore() tea.Cmd {
+	lg := a.lg
+	if lg == nil || lg.busy || !lg.more {
+		return nil
+	}
+	lg.busy, lg.paging = true, true
+	gen, feed := lg.gen, a.src.Logs
+	return func() tea.Msg {
+		es, more, err := feed.Next(logPage)
+		return logsMsg{kind: "more", es: es, more: more, err: err, gen: gen}
 	}
 }
 
@@ -106,68 +175,101 @@ func (a *App) pollLogs() tea.Cmd {
 		return nil
 	}
 	lg.busy = true
-	feed := a.src.Logs
+	gen, feed := lg.gen, a.src.Logs
 	return func() tea.Msg {
 		es, err := feed.Poll()
-		return logsMsg{es: es, err: err}
+		return logsMsg{kind: "poll", es: es, err: err, gen: gen}
 	}
 }
 
-func (a *App) onLogs(m logsMsg) {
+func (a *App) onLogs(m logsMsg) tea.Cmd {
 	lg := a.lg
 	if lg == nil {
-		return
+		return nil
+	}
+	if m.kind != "hosts" && m.gen != lg.gen {
+		if m.kind == "poll" || m.kind == "more" {
+			lg.busy, lg.paging = false, false
+		}
+		return nil // an answer for a site that is no longer open
 	}
 	lg.busy = false
 	if m.err != nil {
-		lg.err = m.err
-		lg.ready = true
-		return
+		lg.err, lg.ready, lg.paging = m.err, true, false
+		return nil
 	}
-	lg.err, lg.ready, lg.updated = nil, true, time.Now()
-	atNewest := lg.cur <= 0
-	off := lg.cur - lg.top // where the selected row sits on screen: kept when new entries push it down
-	var was *lrow
-	if m.reload {
-		if !atNewest {
-			r := lg.all[lg.view[lg.cur]]
-			was = &r
+	lg.err, lg.updated = nil, time.Now()
+	switch m.kind {
+	case "hosts":
+		lg.hosts = m.hosts
+		for _, h := range m.hosts {
+			lg.seen[[2]string{h.Log, h.Host}] = true
 		}
-		lg.all, lg.seen = nil, map[[2]string]bool{}
-	}
-	disordered := false
-	for _, e := range m.es {
-		if n := len(lg.all); n > 0 && e.Time.Before(lg.all[n-1].Time) {
-			disordered = true
+		lg.setVhosts(a.rows)
+		lg.ensureSite()
+		return a.openSite()
+	case "open":
+		lg.all, lg.next, lg.low = nil, 0, 0
+		lg.ready, lg.more = true, m.more
+		for i := len(m.es) - 1; i >= 0; i-- { // pages come newest first; the list is oldest first
+			lg.add(m.es[i])
 		}
-		lg.next++
-		lg.seen[[2]string{e.Log, e.Site}] = true
-		lg.all = append(lg.all, lrow{e, lg.next})
-	}
-	if disordered {
-		sort.SliceStable(lg.all, func(i, j int) bool { return lg.all[i].Time.Before(lg.all[j].Time) })
-	}
-	if n := len(lg.all) - logKeep; n > 0 {
-		lg.all = lg.all[n:]
-	}
-	if was != nil { // a reload hands out new ids: re-find the entry the reader was on
-		lg.curID = 0
-		for _, r := range lg.all {
-			if r.Time.Equal(was.Time) && r.Raw == was.Raw {
-				lg.curID = r.id
-				break
+		lg.setVhosts(a.rows)
+		lg.cur, lg.top, lg.curID = 0, 0, 0
+		if n := len(lg.all); n > 0 {
+			lg.curID = lg.all[n-1].id // the newest
+		}
+		if w := lg.keepAt; w != nil { // a reload: stay on the entry the reader was on, if it is still there
+			for _, r := range lg.all {
+				if r.Time.Equal(w.Time) && r.Raw == w.Raw {
+					lg.curID = r.id
+					break
+				}
 			}
+			lg.keepAt = nil
+		}
+		lg.rebuild()
+	case "more":
+		lg.paging, lg.more = false, m.more
+		before := len(lg.view)
+		older := make([]lrow, 0, len(m.es))
+		for _, e := range m.es { // newest first: each is older than the last, so its id counts down
+			lg.low--
+			lg.seen[[2]string{e.Log, e.Site}] = true
+			older = append(older, lrow{e, lg.low})
+		}
+		for i, j := 0, len(older)-1; i < j; i, j = i+1, j-1 {
+			older[i], older[j] = older[j], older[i]
+		}
+		lg.all = append(older, lg.all...)
+		lg.rebuild()
+		lg.stall = len(lg.view) == before
+	case "poll":
+		atNewest := lg.cur <= 0
+		off := lg.cur - lg.top // where the selected row sits on screen: kept when new entries push it down
+		for _, e := range m.es {
+			lg.add(e)
+		}
+		sort.SliceStable(lg.all, func(i, j int) bool { return lg.all[i].Time.Before(lg.all[j].Time) })
+		if n := len(lg.all) - logKeep; n > 0 {
+			lg.all = lg.all[n:]
+		}
+		lg.rebuild()
+		if atNewest && len(lg.view) > 0 { // following: stay on the newest entry
+			lg.cur, lg.top = 0, 0
+			lg.curID = lg.all[lg.view[0]].id
+		} else {
+			lg.top = max(0, lg.cur-off)
 		}
 	}
-	lg.setVhosts(a.rows)
-	lg.ensureSite()
-	lg.rebuild()
-	if atNewest && len(lg.view) > 0 { // following: stay on the newest entry
-		lg.cur, lg.top = 0, 0
-		lg.curID = lg.all[lg.view[0]].id
-	} else if !m.reload {
-		lg.top = max(0, lg.cur-off)
-	}
+	return nil
+}
+
+// add appends an entry at the new end of the list.
+func (lg *logState) add(e logs.Entry) {
+	lg.next++
+	lg.seen[[2]string{e.Log, e.Site}] = true
+	lg.all = append(lg.all, lrow{e, lg.next})
 }
 
 // ensureSite makes sure one site is always selected: the first alphabetically (not the catch-all 0.0.0.0),
@@ -184,16 +286,45 @@ func (lg *logState) ensureSite() {
 			return
 		}
 	}
-	lg.site = siteNone
-	for _, s := range ss {
-		if !isIdle(s) {
-			lg.site = s
+	// prefer a site the logs actually mention; a vhost with no traffic yet comes last
+	act := lg.active()
+	if len(act) == 0 && lg.hasNoSite() {
+		lg.site = siteNone // old logs from before the host was recorded
+		return
+	}
+	for _, list := range [][]string{act, ss} {
+		for _, s := range list {
+			if !isIdle(s) {
+				lg.site = s
+				return
+			}
+		}
+		if len(list) > 0 && len(act) > 0 {
+			lg.site = list[0]
 			return
 		}
 	}
-	if len(ss) > 0 {
-		lg.site = ss[0]
+	lg.site = siteNone
+}
+
+// active lists the sites that appear in the logs (not merely vhosts), alphabetically.
+func (lg *logState) active() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(e logs.Entry) {
+		if k := lg.group(e); k != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
 	}
+	for _, h := range lg.hosts {
+		add(logs.Entry{Log: h.Log, Site: h.Host})
+	}
+	for _, r := range lg.all {
+		add(r.Entry)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // isIdle reports a "host" that is not a site: a listen address ("0.0.0.0:443", "[::]:443") that nginx logs
@@ -225,14 +356,14 @@ func (lg *logState) setVhosts(rows []row) {
 // key is the filter group a host belongs to: a vhost's name -> its main domain; any other subdomain of a main
 // domain -> that domain (probes like remote.example.com); everything else -> siteOther.
 // Addresses and "_" stay as they are.
-func (lg *logState) key(host string) string {
-	if g, ok := lg.grp[host]; ok {
-		return g
+func (g grouper) key(host string) string {
+	if gr, ok := g.grp[host]; ok {
+		return gr
 	}
 	if host == "" || isIdle(host) {
 		return host
 	}
-	for _, d := range lg.own {
+	for _, d := range g.own {
 		if strings.HasSuffix(host, "."+d) {
 			return d
 		}
@@ -242,15 +373,24 @@ func (lg *logState) key(host string) string {
 
 // group is the site an entry belongs to: the per-site log file it came from (so a renamed site keeps its
 // history), else the group of its hostname. "" = no site recorded.
-func (lg *logState) group(e logs.Entry) string {
+func (g grouper) group(e logs.Entry) string {
 	if e.Log != "" {
 		return e.Log
 	}
 	if e.Site == "" {
 		return ""
 	}
-	return lg.key(e.Site)
+	return g.key(e.Site)
 }
+
+// grouper maps hosts to sites; a copy of it can be used off the UI goroutine.
+type grouper struct {
+	grp map[string]string
+	own []string
+}
+
+func (lg *logState) group(e logs.Entry) string { return grouper{lg.grp, lg.own}.group(e) }
+func (lg *logState) key(host string) string    { return grouper{lg.grp, lg.own}.key(host) }
 
 // prefix is what precedes the group's domain in a host: "-" for the domain itself, "www", "api", …;
 // a name that isn't under the domain (an old name before a rename) shows whole.
@@ -283,6 +423,11 @@ func (lg *logState) prefixW() int {
 }
 
 func (lg *logState) hasNoSite() bool {
+	for _, h := range lg.hosts {
+		if lg.group(logs.Entry{Log: h.Log, Site: h.Host}) == "" {
+			return true
+		}
+	}
 	for _, r := range lg.all {
 		if lg.group(r.Entry) == "" {
 			return true
@@ -348,20 +493,35 @@ func (lg *logState) move(to int) {
 	lg.curID = lg.all[lg.view[lg.cur]].id
 }
 
+// sites lists what can be selected: every vhost, the sites and hosts spotted in the recent logs, and what is loaded.
 func (lg *logState) sites() []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, r := range lg.all {
-		if k := lg.group(r.Entry); k != "" && !seen[k] {
+	add := func(k string) {
+		if k != "" && !seen[k] {
 			seen[k] = true
 			out = append(out, k)
 		}
+	}
+	for _, d := range lg.own {
+		add(d)
+	}
+	for _, h := range lg.hosts {
+		add(lg.group(logs.Entry{Log: h.Log, Site: h.Host}))
+	}
+	for _, r := range lg.all {
+		add(lg.group(r.Entry))
 	}
 	sort.Strings(out)
 	return out
 }
 
 func (lg *logState) hasSites() bool {
+	for _, h := range lg.hosts {
+		if lg.group(logs.Entry{Log: h.Log, Site: h.Host}) != "" {
+			return true
+		}
+	}
 	for _, r := range lg.all {
 		if lg.group(r.Entry) != "" {
 			return true
@@ -374,7 +534,7 @@ func (a *App) logsKey(k string) tea.Cmd {
 	lg := a.lg
 	if lg == nil || !lg.ready {
 		if k == "r" {
-			return a.loadLogs()
+			return a.openSite()
 		}
 		return nil
 	}
@@ -397,7 +557,11 @@ func (a *App) logsKey(k string) tea.Cmd {
 			a.openLogDetail(lg.all[lg.view[lg.cur]])
 		}
 	case "r":
-		return a.loadLogs()
+		if len(lg.view) > 0 {
+			e := lg.all[lg.view[lg.cur]].Entry
+			lg.keepAt = &e
+		}
+		return a.openSite()
 	case "L":
 		lg.live = !lg.live
 		if lg.live {
@@ -636,6 +800,12 @@ func (a *App) logsLines(w, h int) []string {
 	if lg.live {
 		foot = fg(cGreen).Render(a.spinner()+" following") + fg(cMute).Render("  "+lg.updated.Format("15:04:05"))
 	}
+	switch {
+	case lg.paging:
+		foot += "   " + fg(cAccent).Render(a.spinner()+" loading older entries…")
+	case !lg.more && len(lg.view) > 0:
+		foot += "   " + fg(cMute).Render("· start of the logs")
+	}
 	if !lg.hasSites() && len(lg.all) > 0 {
 		foot += fg(cAmber).Render("   access lines have no site yet: H adds $host to nginx's log_format")
 	}
@@ -795,14 +965,6 @@ type picker struct {
 
 func (a *App) openSitePicker() {
 	lg := a.lg
-	n := map[string]int{}
-	for _, r := range lg.all {
-		s := lg.group(r.Entry)
-		if s == "" {
-			s = siteNone
-		}
-		n[s]++
-	}
 	var names, items []string
 	for _, s := range lg.sites() { // alphabetical, the catch-all after the real sites
 		if !isIdle(s) {
@@ -814,22 +976,24 @@ func (a *App) openSitePicker() {
 			names = append(names, s)
 		}
 	}
-	if n[siteNone] > 0 {
+	if lg.hasNoSite() {
 		names = append(names, siteNone)
 	}
 	sel := 0
 	for i, s := range names {
-		items = append(items, fmt.Sprintf("%-28s %8s", siteLabel(s), count(n[s])))
+		items = append(items, siteLabel(s))
 		if s == lg.site {
 			sel = i
 		}
 	}
 	a.picker = &picker{title: "Show logs for", items: items, sel: sel, pick: func(i int) tea.Cmd {
+		if names[i] == lg.site {
+			return nil
+		}
 		lg.site = names[i]
-		lg.rebuild()
-		lg.move(0)
-		lg.top = 0
-		return nil
+		lg.all, lg.view, lg.more = nil, nil, false
+		lg.cur, lg.top, lg.curID = 0, 0, 0
+		return a.openSite()
 	}}
 }
 
