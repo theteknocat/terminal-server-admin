@@ -20,7 +20,7 @@ const (
 	vhostsRoot = "/var/www/vhosts"
 )
 
-var typeHints = map[string]string{"static": "files from the docroot", "drupal": "your snippets/drupal.conf", "laravel": "front controller; docroot must end in /public",
+var typeHints = map[string]string{"static": "files from the docroot", "drupal": "snippets/drupal.conf; docroot ends in /web or /docroot", "laravel": "front controller; docroot must end in /public",
 	"php": "front controller + php-fpm", "spa-api": "built SPA + a PHP API in ../api/public"}
 
 // newSite is the "add a site" dialog (key n on Sites). It collects a nginx.NewSpec; the vhost itself is
@@ -297,8 +297,8 @@ func (a *App) openNewReview(p nginx.NewPlan) tea.Cmd {
 	for i, s := range steps {
 		lines = append(lines, fmt.Sprintf("#  %d. %s", i+1, s))
 	}
-	if spec.Type == "laravel" && !strings.HasSuffix(p.Docroot, "/public") {
-		lines = append(lines, "# ⚠ Laravel serves from the app's public/ directory; this docroot doesn't end in /public.")
+	if w := nginx.DocrootWarning(spec.Type, p.Docroot); w != "" {
+		lines = append(lines, "# ⚠ "+w)
 	}
 	lines = append(lines, "", "# New file: "+p.File)
 	for _, l := range strings.Split(strings.TrimRight(p.Final, "\n"), "\n") {

@@ -811,7 +811,7 @@ func (a *App) formView() string {
 		l = append(l, lbl("Docroot", fg(cMute).Render("none (this site doesn't serve files from a root)")))
 	}
 	l = append(l, "", head("Site type"))
-	hints := map[string]string{"static": "files from the docroot", "drupal": "your snippets/drupal.conf", "laravel": "front controller; docroot must end in /public",
+	hints := map[string]string{"static": "files from the docroot", "drupal": "snippets/drupal.conf; docroot ends in /web or /docroot", "laravel": "front controller; docroot must end in /public",
 		"php": "front controller + php-fpm", "spa-api": "built SPA + a PHP API in ../api/public"}
 	switch {
 	case f.typeEditable:
@@ -828,8 +828,8 @@ func (a *App) formView() string {
 		}
 		if st.typ >= 0 && st.typ != f.init0.typ {
 			switch {
-			case nginx.Types[st.typ] == "laravel" && !strings.HasSuffix(st.docroot, "/public"):
-				l = append(l, "  "+fg(cAmber).Render("⚠ Laravel serves from the app's public/ directory; this docroot doesn't end in /public."))
+			case nginx.DocrootWarning(nginx.Types[st.typ], st.docroot) != "":
+				l = append(l, "  "+fg(cAmber).Render("⚠ "+nginx.DocrootWarning(nginx.Types[st.typ], st.docroot)))
 			case plan.Snippet != "":
 				l = append(l, "  "+fg(cAccent).Render("Will create "+plan.Snippet+" from a template (never overwritten later)."))
 			}

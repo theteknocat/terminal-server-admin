@@ -1,6 +1,9 @@
 package nginx
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // SnippetsDir holds the shared routing snippets that site types include.
 const SnippetsDir = "/etc/nginx/snippets"
@@ -124,6 +127,23 @@ location ~ /\.(?!well-known).* {
     deny all;
 }
 `
+	}
+	return ""
+}
+
+// DocrootWarning says when a docroot doesn't look like the web directory of that site type's framework ("" if fine or unknown).
+// The code is deployed one level up and only this directory is served.
+func DocrootWarning(typ, docroot string) string {
+	d := strings.TrimRight(docroot, "/")
+	switch typ {
+	case "laravel":
+		if !strings.HasSuffix(d, "/public") {
+			return "Laravel serves from the app's public/ directory; this docroot doesn't end in /public."
+		}
+	case "drupal":
+		if !strings.HasSuffix(d, "/web") && !strings.HasSuffix(d, "/docroot") {
+			return "Drupal serves from its web/ (or docroot/) directory; this docroot doesn't end in either."
+		}
 	}
 	return ""
 }
