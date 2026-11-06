@@ -25,6 +25,8 @@ var (
 	cTrack  = lipgloss.Color("#2a2f45")
 	cDark   = lipgloss.Color("#1a1b26")
 	cDim    = lipgloss.Color("#3b4261")
+	cPill   = lipgloss.Color("#3b4261") // extension tags: light enough to show on both the app's dark and a lighter terminal background
+	cPillFg = lipgloss.Color("#a9b1d6")
 	cFaint  = lipgloss.Color("#8089b0") // a little fainter than cText, still readable on the selection bar
 )
 
@@ -129,6 +131,9 @@ func pane(title string, lines []string, w, h int, active bool) string {
 }
 
 // overlay draws top centred over a dimmed, colour-stripped base.
+// unPill blanks the rounded ends of tags: dimming strips their background, which would leave bare half circles.
+var unPill = strings.NewReplacer("\ue0b6", " ", "\ue0b4", " ")
+
 func overlay(base, top string, w, h int) string {
 	bl := strings.Split(base, "\n")
 	for len(bl) < h {
@@ -142,7 +147,7 @@ func overlay(base, top string, w, h int) string {
 	x, y := max(0, (w-tw)/2), max(0, (h-len(tl))/2)
 	dim := fg(cDim)
 	for i := range bl {
-		plain := fitW(ansi.Strip(bl[i]), w)
+		plain := fitW(unPill.Replace(ansi.Strip(bl[i])), w)
 		if i >= y && i < y+len(tl) {
 			bl[i] = dim.Render(ansi.Truncate(plain, x, "")) + pad(tl[i-y], tw) + dim.Render(ansi.TruncateLeft(plain, x+tw, ""))
 		} else {

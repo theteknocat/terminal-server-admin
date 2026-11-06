@@ -78,22 +78,7 @@ func (a *App) phpLines(w, h int) []string {
 		}})
 	}
 	cs = append(cs, card{fmt.Sprintf("Extensions (%d)", len(d.exts)), false, func(in int) []string {
-		var l []string
-		line := ""
-		for _, e := range d.exts {
-			if line != "" && lipgloss.Width(line)+len(e)+2 > in {
-				l = append(l, fg(cText).Render(line))
-				line = ""
-			}
-			if line != "" {
-				line += "  "
-			}
-			line += e
-		}
-		if line != "" {
-			l = append(l, fg(cText).Render(line))
-		}
-		return l
+		return a.pills(d.exts, in)
 	}})
 	l := layoutCards(w, cs)
 	if over := len(l) - h; over > 0 {
@@ -140,4 +125,34 @@ func sortedExts(out string) []string {
 	}
 	sort.Slice(r, func(i, j int) bool { return strings.ToLower(r[i]) < strings.ToLower(r[j]) })
 	return r
+}
+
+// pills draws names as rounded tags, several to a line. With Nerd Fonts the ends are real half circles (powerline
+// glyphs); without them the tags are plain shaded blocks.
+func (a *App) pills(names []string, w int) []string {
+	var l []string
+	line, lw := "", 0
+	for _, n := range names {
+		var p string
+		pw := len([]rune(n)) + 2
+		body := lipgloss.NewStyle().Background(cPill).Foreground(cPillFg).Render(" " + n + " ")
+		if a.nerd {
+			end := lipgloss.NewStyle().Foreground(cPill)
+			p = end.Render("\ue0b6") + lipgloss.NewStyle().Background(cPill).Foreground(cPillFg).Render(n) + end.Render("\ue0b4")
+		} else {
+			p = body
+		}
+		if line != "" && lw+1+pw > w {
+			l = append(l, line)
+			line, lw = "", 0
+		}
+		if line != "" {
+			line, lw = line+" ", lw+1
+		}
+		line, lw = line+p, lw+pw
+	}
+	if line != "" {
+		l = append(l, line)
+	}
+	return l
 }

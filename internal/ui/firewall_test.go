@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/logs"
@@ -66,7 +67,7 @@ func TestBanFromLogNeedsClient(t *testing.T) {
 		t.Error("an entry without a client must not open the dialog")
 	}
 	a.banFromLog(logs.Entry{Client: "198.51.100.5", Method: "GET", Path: "/wp-login.php"})
-	if a.bd == nil || a.bd.target.Value() != "198.51.100.5" || !strings.Contains(a.bd.note.Value(), "wp-login") || a.bd.from != "logs" {
+	if a.bd == nil || a.bd.target.Value() != "198.51.100.5" || a.bd.note.Value() != "" || a.bd.from != "logs" {
 		t.Errorf("prefill: %+v", a.bd)
 	}
 }
@@ -205,5 +206,39 @@ func TestBlockAndUnblockUpdateTheScreen(t *testing.T) {
 	a.onJob(sys.Event{Done: true})
 	if len(a.fw.Bans) != n {
 		t.Fatalf("after unblock the list must shrink back: %d", len(a.fw.Bans))
+	}
+}
+
+func TestPills(t *testing.T) {
+	a := loadedApp(t)
+	names := []string{"curl", "gd", "mbstring", "openssl", "Zend OPcache"}
+	for _, nerd := range []bool{false, true} {
+		a.nerd = nerd
+		l := a.pills(names, 24)
+		if len(l) < 2 {
+			t.Errorf("nerd=%v: should wrap, got %d line(s)", nerd, len(l))
+		}
+		for _, ln := range l {
+			if w := lipgloss.Width(ln); w > 24 {
+				t.Errorf("nerd=%v: line %q is %d wide, limit 24", nerd, ansi.Strip(ln), w)
+			}
+		}
+		if got := strings.Contains(strings.Join(l, ""), ""); got != nerd {
+			t.Errorf("nerd=%v: rounded ends present=%v", nerd, got)
+		}
+	}
+}
+
+func TestDimmedBackgroundHasNoPillEnds(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
+	a.nerd = true
+	a.section = secPHP
+	if !strings.Contains(a.View(), "") {
+		t.Fatal("setup: the PHP screen should show rounded pill ends")
+	}
+	a.modal = &modal{title: "x", buttons: []string{"OK"}, pick: func(int) tea.Cmd { return nil }}
+	if strings.Contains(a.View(), "") || strings.Contains(a.View(), "") {
+		t.Error("pill ends must not survive in the dimmed background")
 	}
 }

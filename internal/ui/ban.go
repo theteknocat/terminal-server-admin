@@ -377,18 +377,14 @@ func tsaBans(s *firewall.Snapshot) []firewall.Ban {
 	return r
 }
 
-// banFromLog opens the block dialog for the client of a log entry, with what it asked for as the note.
+// banFromLog opens the block dialog for the client of a log entry. The note starts empty: the owner is recorded on its own.
 func (a *App) banFromLog(e logs.Entry) tea.Cmd {
 	ip := strings.Trim(strings.TrimSpace(e.Client), "[]")
 	if _, err := netip.ParseAddr(ip); err != nil {
 		a.note("This entry has no client address")
 		return nil
 	}
-	note := strings.TrimSpace(e.Method + " " + e.Path)
-	if e.Src == "error" {
-		note = e.Msg
-	}
-	cmd := a.openBan(ip, trunc(note, 100), "logs")
+	cmd := a.openBan(ip, "", "logs")
 	if a.bd != nil {
 		a.bd.links = logLinks(e.Agent, e.Referer, e.Path)
 	}
