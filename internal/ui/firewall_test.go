@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"tsa/internal/firewall"
 	"tsa/internal/logs"
 	"tsa/internal/sys"
 )
@@ -240,5 +242,94 @@ func TestDimmedBackgroundHasNoPillEnds(t *testing.T) {
 	a.modal = &modal{title: "x", buttons: []string{"OK"}, pick: func(int) tea.Cmd { return nil }}
 	if strings.Contains(a.View(), "") || strings.Contains(a.View(), "") {
 		t.Error("pill ends must not survive in the dimmed background")
+	}
+}
+
+func TestJailNamesDoNotRunIntoColumns(t *testing.T) {
+	a := fwApp(t)
+	a.fw.Jails = []firewall.Jail{{Name: "nginx-bad-request", TotalFailed: 3}, {Name: "sshd"}}
+	v := ansi.Strip(a.View())
+	for _, ln := range strings.Split(v, "\n") {
+		if strings.Contains(ln, "nginx-bad-request") && !strings.Contains(ln, "nginx-bad-request  ") {
+			t.Errorf("the jail name must be followed by a gap: %q", ln)
+		}
+	}
+	if !strings.Contains(v, "BANNED now / total") {
+		t.Error("jail table header missing")
+	}
+}
+
+func TestFirewallBoxesShareLeftSpacing(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 40}) // narrow: boxes stack
+	col := map[string]int{}
+	for _, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
+		for _, h := range []string{"PORT   ", "JAIL", "ADDRESS", "203.0.113.9", "198.51.100.23"} { // headers and rows, selected or not
+			if i := strings.Index(ln, h); i >= 0 {
+				col[h] = len([]rune(ln[:i]))
+			}
+		}
+	}
+	for h, c := range col {
+		if c != col["PORT   "] {
+			t.Errorf("%q starts at column %d, the Ports box at %d", h, c, col["PORT   "])
+		}
+	}
+	if len(col) != 5 {
+		t.Errorf("expected to find all headers and rows, found %v", col)
+	}
+}
+
+func TestLastBanShowsItsBoxBottom(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 24}) // too short for everything
+	for i := 0; i < 6; i++ {
+		a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: fmt.Sprintf("192.0.2.%d", i+10), Rule: "tsa"})
+	}
+	for i := 0; i < len(a.fw.Bans)+2; i++ {
+		press(a, "down")
+	}
+	lines := strings.Split(ansi.Strip(a.View()), "\n")
+	last := fmt.Sprintf("192.0.2.%d", 15)
+	at := -1
+	for i, ln := range lines {
+		if strings.Contains(ln, last) {
+			at = i
+		}
+	}
+	if at < 0 || at+1 >= len(lines) || !strings.Contains(lines[at+1], "│ ╰─") { // the box's own border, not the pane's
+		t.Fatalf("the last ban's box bottom border must be visible right below it (row %d)", at)
+	}
+	press(a, "up")
+	for i := 0; i < len(a.fw.Bans); i++ {
+		press(a, "up")
+	}
+	if !strings.Contains(ansi.Strip(a.View()), "ADDRESS") {
+		t.Error("with the first ban selected the box's header row must be visible")
+	}
+}
+
+func TestArrowsScrollThePageAtTheEndsOfTheList(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 24})
+	for i := 0; i < 6; i++ {
+		a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: fmt.Sprintf("192.0.2.%d", i+10), Rule: "tsa"})
+	}
+	if strings.Contains(ansi.Strip(a.View()), "Bans (") {
+		t.Fatal("setup: the Bans box should start below the fold")
+	}
+	for i := 0; i < 40; i++ { // down through the list and on to the bottom of the page (the app redraws after every key)
+		press(a, "down")
+		a.View()
+	}
+	if !strings.Contains(ansi.Strip(a.View()), "│ ╰─") || a.fwCur != len(a.fw.Bans)-1 {
+		t.Error("down at the last ban should scroll the page until the box's bottom border shows")
+	}
+	for i := 0; i < 60; i++ { // and all the way back up
+		press(a, "up")
+		a.View()
+	}
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "Ports · zone") || a.fwCur != 0 {
+		t.Errorf("up at the first ban should scroll the page back to the top (cur %d, scroll %d)", a.fwCur, a.fwScroll)
 	}
 }

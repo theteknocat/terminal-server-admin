@@ -126,16 +126,24 @@ func (a *App) fwLines(w, h int) []string {
 			if s.JailErr != "" {
 				l = append(l, fg(cRed).Render("not readable: "+s.JailErr))
 			}
+			if len(s.Jails) == 0 {
+				return l
+			}
+			nw := 6
 			for _, j := range s.Jails {
-				l = append(l, fg(cText).Render(pad(j.Name, 14))+fg(cMute).Render(fmt.Sprintf("banned %d now / %d total   failed %d now / %d total", j.CurBanned, j.TotalBanned, j.CurFailed, j.TotalFailed)))
+				nw = max(nw, len([]rune(j.Name))+2)
+			}
+			l = append(l, fg(cFaint).Render(pad("JAIL", nw)+pad("BANNED now / total", 22)+"FAILED now / total"))
+			for _, j := range s.Jails {
+				l = append(l, fg(cText).Render(pad(j.Name, nw))+fg(cMute).Render(pad(fmt.Sprintf("%d / %d", j.CurBanned, j.TotalBanned), 22)+fmt.Sprintf("%d / %d", j.CurFailed, j.TotalFailed)))
 			}
 			return l
 		}},
 		{fmt.Sprintf("Bans (%d)", len(s.Bans)), true, func(in int) []string {
 			if len(s.Bans) == 0 {
-				return []string{fg(cMute).Render("none   (b blocks an address or range)")}
+				return []string{"  " + fg(cMute).Render("none   (b blocks an address or range)")}
 			}
-			var l []string
+			l := []string{"  " + fg(cFaint).Render(pad("ADDRESS", 24)+pad("SOURCE", 22)+pad("ADDED", 12)+"NOTE")}
 			for i, b := range s.Bans {
 				src := "manual rule"
 				switch {
@@ -147,12 +155,15 @@ func (a *App) fwLines(w, h int) []string {
 						src += " (" + b.Note.From + ")"
 					}
 				}
-				extra := strings.TrimSpace(b.Note.Added + "  " + b.Note.Note)
+				note := b.Note.Note
 				if b.Note.Owner != "" {
-					extra += "  · " + b.Note.Owner
+					if note != "" {
+						note += "  · "
+					}
+					note += b.Note.Owner
 				}
-				txt := fg(cText).Render(pad(b.IP, 24)) + fg(cMute).Render(pad(src, 20)+extra)
-				if i == a.fwCur && a.focus == focusContent {
+				txt := fg(cText).Render(pad(b.IP, 24)) + fg(cMute).Render(pad(src, 22)+pad(b.Note.Added, 12)+note)
+				if i == a.fwCur && a.focus == focusContent { // same marker as the other screens; the other boxes are indented to line up with it
 					l = append(l, tag(i)+onBg(fg(cAccent).Render("▌ ")+txt, in, cSelBg))
 				} else {
 					l = append(l, tag(i)+"  "+txt)
@@ -161,15 +172,27 @@ func (a *App) fwLines(w, h int) []string {
 			return l
 		}},
 	}
+	for i := range cs {
+		if !strings.HasPrefix(cs[i].title, "Bans") { // the Bans rows carry the selection marker's two columns themselves
+			cs[i].body = indented(cs[i].body)
+		}
+	}
 	l := layoutCards(w, cs)
 	if a.fwFollow { // keep the selected ban on screen
 		a.fwFollow = false
 		for i, ln := range l {
 			if strings.HasPrefix(ln, tag(a.fwCur)) {
-				if i < a.fwScroll {
-					a.fwScroll = i
-				} else if i >= a.fwScroll+h {
-					a.fwScroll = i - h + 1
+				top, bottom := i, i
+				if a.fwCur == 0 {
+					top = i - 2 // the box's title and header row
+				}
+				if a.fwCur == len(s.Bans)-1 {
+					bottom = i + 1 // the box's bottom border
+				}
+				if top < a.fwScroll {
+					a.fwScroll = max(0, top)
+				} else if bottom >= a.fwScroll+h {
+					a.fwScroll = bottom - h + 1
 				}
 			}
 		}
@@ -192,15 +215,15 @@ func (a *App) fwKey(k string) tea.Cmd {
 		n = len(a.fw.Bans)
 	}
 	switch k {
-	case "up", "k":
-		if n > 0 {
-			a.fwCur, a.fwFollow = max(0, a.fwCur-1), true
+	case "up", "k": // moves the selection; at the first ban it carries on scrolling the page, so the top boxes can be reached
+		if n > 0 && a.fwCur > 0 {
+			a.fwCur, a.fwFollow = a.fwCur-1, true
 		} else {
 			a.fwScroll = max(0, a.fwScroll-1)
 		}
-	case "down", "j":
-		if n > 0 {
-			a.fwCur, a.fwFollow = min(n-1, a.fwCur+1), true
+	case "down", "j": // likewise at the last ban: the page scrolls on to the bottom
+		if n > 0 && a.fwCur < n-1 {
+			a.fwCur, a.fwFollow = a.fwCur+1, true
 		} else {
 			a.fwScroll++
 		}
@@ -264,4 +287,15 @@ func (a *App) askUnban() tea.Cmd {
 			return nil
 		}}
 	return nil
+}
+
+// indented gives a box's lines the two-column indent the selectable rows use for their marker.
+func indented(f func(int) []string) func(int) []string {
+	return func(in int) []string {
+		l := f(in - 2)
+		for i := range l {
+			l[i] = "  " + l[i]
+		}
+		return l
+	}
 }
