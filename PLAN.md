@@ -69,7 +69,7 @@ Not a Webmin replacement.
    included; `d` hides the debug lines, hidden by default). Facts from the real server: there is no `www-error.log` and the slow
    log is not active (`request_slowlog_timeout` is unset), so PHP errors in sites come through nginx's error log as "PHP message".
    Level names are shortened (`warn`, `crit`) to fit the status column; php-fpm and certbot rows have no client column; messages
-   are whitespace-trimmed. Per-site log files: next section. Not built: certbot lines shown inside a site's own view.
+   are whitespace-trimmed. Per-site log files: next section. Decided against (2026-11-05): certbot lines shown inside a site's own view (the certbot log picker entry is enough).
 
 Later (not MVP): SELinux denial viewer (`ausearch -m avc`, root), firewall view (allowlisted
 `firewall-cmd --list-all`), fail2ban bans, DB list/backup freshness, Umami compose status
@@ -157,7 +157,7 @@ pool changes. nginx expands `\n` in a quoted string to a newline, which PHP_VALU
   `location @api` in peter-epp.dev. Order matters: re-save every PHP vhost first (so each defines the variable), then add the line.
 - Works for mementopoodles.ca vs lechiencollars.ca although they share a docroot and the Drupal snippet (separate vhosts).
 - `PHP_VALUE` can be overridden by `ini_set()` in code (`PHP_ADMIN_VALUE` can't); default `PHP_VALUE`. Only settings that
-  are PHP_INI_PERDIR or looser work: not `opcache.*`, not pool settings.
+  are PHP_INI_PERDIR or looser work: not `opcache.*`, not pool settings. Showing or editing pool settings (`pm.max_children` etc.) in the PHP Settings screen: decided against (2026-11-05).
 - Fallback if it misbehaves: `.user.ini` in the docroot (awkward for the shared Drupal docroot).
 
 Settings offered (blank = inherit the server-wide php.ini value). Units: a plain number, always MB for sizes.
@@ -270,7 +270,7 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
 
 ## Future refinements
 
-- Per-site log files: user-verified on all vhosts (2026-11-03). php-fpm and certbot logs: built as picker entries (see Logs above); certbot lines inside a site's own view are not built.
+- Per-site log files: user-verified on all vhosts (2026-11-03). php-fpm and certbot logs: built as picker entries (see Logs above); certbot lines inside a site's own view: decided against.
 - Site deletion: BUILT (`D` on Sites), user-verified on a throwaway subdomain (2026-11-05). Open question, left as is for now: the backup of the vhost it keeps in `/var/backups/tsa` (never pruned). A dialog lists what will happen, with a red warning that the
   certificate will be DELETED and a green note that the files will NOT be deleted. Decisions: the vhost is moved into
   `/var/backups/tsa` as `<file>.deleted-<time>` (that is the backup), then `nginx -t` + reload, and if the test fails the vhost
