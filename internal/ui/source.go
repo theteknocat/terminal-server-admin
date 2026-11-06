@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"tsa/internal/certs"
+	"tsa/internal/firewall"
 	"tsa/internal/logs"
 	"tsa/internal/nginx"
 	"tsa/internal/sys"
@@ -34,6 +35,7 @@ type Source struct {
 	ReadConfig  func(file string) (string, error)
 	ReadFile    func(path string) (string, error) // snippets, the nginx defaults file, php.ini (under --root in fixture mode)
 	PHPIni      func() nginx.PHPIni               // the server-wide PHP values sites fall back to
+	Firewall    func() firewall.Snapshot          // firewalld + fail2ban state
 	PHPInfo     func() (string, []string)         // PHP version and loaded extensions
 	PHPFiles    func() []string                   // php.ini then the php.d files, as text, in load order
 	DNS         func(names []string) []string     // warnings; empty = fine
@@ -56,6 +58,7 @@ func newSource(o Opts) Source {
 		ReadFile:   func(p string) (string, error) { b, err := os.ReadFile(filepath.Join(o.Root, p)); return string(b), err },
 		PHPIni:     func() nginx.PHPIni { return nginx.ParsePHPIni(phpFiles(o.Root)...) },
 		PHPFiles:   func() []string { return phpFiles(o.Root) },
+		Firewall:   realFirewall(o.Root),
 		PHPInfo: func() (string, []string) {
 			var ver string
 			if out, err := exec.Command("php", "-v").Output(); err == nil {
@@ -193,6 +196,19 @@ func demoSource() Source {
 				return nginx.DefaultsFile("72"), nil
 			}
 			return "", os.ErrNotExist
+		},
+		Firewall: func() firewall.Snapshot {
+			return firewall.Snapshot{
+				Zone: firewall.Zone{Name: "public"},
+				Ports: []firewall.PortRow{{Port: 22, Via: "ssh"}, {Port: 80, Via: "http", Listen: "all addresses", Procs: []string{"nginx"}}, {Port: 443, Via: "https", Listen: "all addresses", Procs: []string{"nginx"}},
+					{Port: 2232, Via: "port", Listen: "all addresses", Procs: []string{"sshd"}}, {Port: 3306, Listen: "all addresses", Procs: []string{"mariadbd"}},
+					{Port: 8891, Via: "port", Listen: "loopback only", Procs: []string{"opendkim"}}, {Port: 9090, Via: "cockpit"}},
+				Findings: []firewall.Finding{{Warn: true, Text: "port 22 is open in the firewall but nothing listens on it"},
+					{Warn: true, Text: "port 9090 is open in the firewall but nothing listens on it"},
+					{Text: "port 8891 is open in the firewall but only listens on loopback"}},
+				Jails: []firewall.Jail{{Name: "sshd", CurFailed: 3, TotalFailed: 41, CurBanned: 2, TotalBanned: 17, Banned: []string{"203.0.113.9", "198.51.100.23"}}},
+				Bans:  []firewall.Ban{{IP: "203.0.113.9", Jail: "sshd"}, {IP: "198.51.100.23", Jail: "sshd"}, {IP: "192.0.2.0/24", Rule: "manual"}},
+			}
 		},
 		PHPInfo: func() (string, []string) {
 			return "8.3.36", sortedExts("bz2\ncalendar\nCore\nctype\ncurl\ndate\ndom\nexif\nfileinfo\nfilter\nftp\ngd\nmbstring\nmysqli\nopenssl\nPDO\nsodium\nxml\nZend OPcache\nzlib")

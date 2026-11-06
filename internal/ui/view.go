@@ -122,6 +122,8 @@ func (a *App) footer() string {
 		hint = "↑/↓ section   enter open   I icons   tab switch pane   q quit"
 	case a.section == secCerts:
 		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
+	case a.section == secFirewall:
+		hint = "↑/↓ scroll   alt+↑/↓ page   r reload   esc menu   q quit"
 	case a.section == secPHP:
 		hint = "↑/↓ scroll   alt+↑/↓ page   e edit defaults   r reload   esc menu   q quit"
 	case a.section == secLogs:
@@ -175,6 +177,8 @@ func (a *App) contentLines(w, h int) []string {
 		return a.logsLines(w, h)
 	case secPHP:
 		return a.phpLines(w, h)
+	case secFirewall:
+		return a.fwLines(w, h)
 	}
 	return a.overviewLines(w, h)
 }

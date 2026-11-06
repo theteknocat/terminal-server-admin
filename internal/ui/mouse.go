@@ -187,7 +187,7 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 	if wheel != 0 {
 		a.focus = focusContent
 		switch a.section {
-		case secSites, secCerts, secLogs, secPHP:
+		case secSites, secCerts, secLogs, secPHP, secFirewall:
 			return key("up", "down", wheelStep)
 		}
 		return nil

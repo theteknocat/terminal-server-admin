@@ -226,6 +226,42 @@ repo's own patterns), not a full grammar. Unknown constructs are shown raw, neve
    docroot warnings (Laravel `/public`, Drupal `/web` or `/docroot`), aligned fields, optional Nerd Font icons
    (`I` in the menu, kept in `/etc/tsa/config`).
 
+## Firewall screen (PLANNED 2026-11-05; nothing built)
+
+Scope chosen with the user after comparing Cockpit, Webmin's firewalld module, CSF/LFD and Juggernaut: a small screen, not a
+firewall manager. NOT in scope: editing ports/services (rarely changes), zones, country blocking, port redirects, rich-rule editor.
+Facts (read-only, 2026-11-05): firewalld running, zone `public` on eth0, services `cockpit dhcpv6-client http https ssh`, ports
+`2232/tcp 8891/tcp`, no rich rules/ipsets; fail2ban active, `/etc/fail2ban/jail.d/` holds only `00-firewalld.conf`; `fail2ban.log`
+is root-only. Not yet checked (needs root): `fail2ban-client status`, jail names, `jail.local`, fail2ban version
+(`fail2ban-client banned <IP>` needs >= 0.11), what `8891/tcp` is, whether cockpit is listening. The app runs as root, so it calls
+`firewall-cmd`, `fail2ban-client` and `ss -tlnp` directly.
+
+Sidebar entry `Firewall`, one scrolling screen, three blocks:
+
+1. Overview (read-only): firewalld state and default zone; open services/ports, each flagged by whether something LISTENS on it
+   (`ss -tlnp` against `firewall-cmd --list-services/--list-ports`, services expanded with `--info-service`): "open, nothing
+   listening" (e.g. `ssh` = 22 while sshd is on 2232, maybe `cockpit`) and "listening, not open" are the findings. Note Docker
+   publishes ports through its own iptables chains, outside firewalld, so loopback-only Umami (127.0.0.1:3000) is fine and not
+   reported. Jails with currently-banned / total-banned counts.
+2. Bans: one list = fail2ban bans (jail, IP, time left) + manual bans (firewalld permanent rich rules written by the app, marked
+   `manual`). Keys: `u` unban (fail2ban: `set <jail> unbanip`; manual: `--remove-rich-rule`), `b` ban an IP/CIDR (permanent
+   `rule family=... source address=... drop` + `--reload`), `/` search an IP.
+3. Search an IP: shows every place it appears: in which jail's banned list, a manual rich rule, the allowlist, and the last
+   matching `fail2ban.log` lines (rotated copies too, via the existing log reader). Answers "why can't they reach the site".
+
+Allowlist: fail2ban `ignoreip` in an app-owned `/etc/fail2ban/jail.d/99-tsa.local` (`[DEFAULT]` section, loopback kept), edited
+in the built-in editor through the existing diff-review/safe-write path (`ops.go`): backup -> write -> `fail2ban-client -t` ->
+restore on failure -> `fail2ban-client reload` (never restart). It only stops fail2ban bans, not manual rich rules, so `b` refuses
+loopback/private ranges and the IP of the current SSH session (`$SSH_CLIENT`), and `b` on an allowlisted IP warns.
+
+Code: `internal/firewall/` (parsers for `firewall-cmd`, `fail2ban-client status`, `ss -tlnp`; unit-tested on captured output in
+`testdata/`), `internal/ui/firewall.go` (screen + `b`/`u`/`/` dialogs), Source gets `Firewall func()` (real / fixture / demo with
+fake bans and the ssh-open-nothing-listening finding). The existing "fail2ban" status light stays.
+
+Build order: (1) capture real command output on the server (user runs `fail2ban-client status` + `status sshd` once) and save as
+fixtures; (2) parsers + tests; (3) Overview + Bans list, read-only, demo + fixture; (4) search; (5) unban + ban (dry-run first,
+user verifies on a throwaway IP); (6) allowlist editor. Write paths stay UNVERIFIED until the user runs them in their own tty.
+
 ## Testing
 
 - Unit tests: vhost parse/render round-trip on `testdata/` (including the managed-block rewrite

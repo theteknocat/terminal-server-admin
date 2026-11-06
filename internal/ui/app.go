@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/certs"
+	"tsa/internal/firewall"
 	"tsa/internal/nginx"
 	"tsa/internal/sys"
 )
@@ -32,13 +33,14 @@ const (
 	secCerts
 	secPHP
 	secLogs
+	secFirewall
 )
 
 var sections = []struct {
 	name, icon string
 	ready      bool
 }{
-	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "◇", true}, {"Logs", "▥", true},
+	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "◇", true}, {"Logs", "▥", true}, {"Firewall", "▦", true},
 }
 
 type statKind int
@@ -119,6 +121,8 @@ type App struct {
 	dz        map[int]int // the dialog being drawn: its clickable lines
 	dlg       *dlg        // where the top-most dialog was drawn
 	phpScroll int
+	fw        *firewall.Snapshot
+	fwScroll  int
 
 	certs        []certs.Cert
 	certsErr     error
@@ -373,6 +377,8 @@ func (a *App) onKey(k string) tea.Cmd {
 		return a.logsKey(k)
 	case secPHP:
 		return a.phpKey(k)
+	case secFirewall:
+		return a.fwKey(k)
 	}
 	return nil
 }
