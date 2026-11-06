@@ -164,3 +164,12 @@ func TestLookupParsers(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestJailRichRulesAreNotListedTwice(t *testing.T) {
+	bans := []Ban{{IP: "74.248.37.250", Rule: `rule family="ipv4" source address="74.248.37.250" reject`}, {IP: "192.0.2.7", Rule: "rule ..."},
+		{IP: "74.248.37.250", Jail: "tsa-probes"}, {IP: "216.25.88.0/21", Rule: "tsa"}}
+	got := dropJailRules(bans)
+	if len(got) != 3 || got[0].IP != "192.0.2.7" || got[1].Jail != "tsa-probes" {
+		t.Errorf("%+v", got)
+	}
+}

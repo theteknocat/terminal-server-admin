@@ -167,7 +167,27 @@ func Gather(run func(name string, args ...string) (string, error), read func(pat
 			s.Bans = append(s.Bans, Ban{IP: ip, Jail: j.Name})
 		}
 	}
+	s.Bans = dropJailRules(s.Bans)
 	return s
+}
+
+// dropJailRules removes the hand-made-looking rich rules that are really fail2ban's own: its ban action
+// (firewallcmd-rich-rules) adds one rich rule per ban, so a rule for an address a jail has banned is that ban, not a second one.
+func dropJailRules(bans []Ban) []Ban {
+	inJail := map[string]bool{}
+	for _, b := range bans {
+		if b.Jail != "" {
+			inJail[b.IP] = true
+		}
+	}
+	var out []Ban
+	for _, b := range bans {
+		if b.Jail == "" && b.Rule != "tsa" && inJail[b.IP] {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
 }
 
 // Findings compares open firewall ports with what listens. UDP is ignored. Docker-published ports bypass firewalld, so a
