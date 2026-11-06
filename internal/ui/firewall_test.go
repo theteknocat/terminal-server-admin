@@ -333,3 +333,16 @@ func TestArrowsScrollThePageAtTheEndsOfTheList(t *testing.T) {
 		t.Errorf("up at the first ban should scroll the page back to the top (cur %d, scroll %d)", a.fwCur, a.fwScroll)
 	}
 }
+
+func TestOverviewSiteTypeIconsFollowNerdSetting(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	a.nerd = true
+	if v := a.View(); !strings.Contains(v, nerdTypeIcons["php"]+" ") || strings.Contains(strings.Join(a.sitesCard(60), "\n"), "λ") {
+		t.Error("the Overview's site counts should use the Nerd Font type icons when enabled")
+	}
+	a.nerd = false
+	if !strings.Contains(strings.Join(a.sitesCard(60), "\n"), "λ") {
+		t.Error("without Nerd Fonts the plain icons stay")
+	}
+}

@@ -158,7 +158,7 @@ func (a *App) sitesCard(w int) []string {
 		types[r.Type]++
 	}
 	l = append(l, kv("Sites", fmt.Sprintf("%d total · %d enabled · %d disabled", len(a.rows), en, len(a.rows)-en), 7))
-	l = append(l, kv("", fmt.Sprintf("%s %d php  %s %d static  %s %d proxy", typeIcon("php"), types["php"], typeIcon("static"), types["static"], typeIcon("proxy"), types["proxy"]), 7), "")
+	l = append(l, kv("", fmt.Sprintf("%s %d php  %s %d static  %s %d proxy", typeGlyph("php", a.nerd), types["php"], typeGlyph("static", a.nerd), types["static"], typeGlyph("proxy", a.nerd), types["proxy"]), 7), "")
 	cs := append([]certs.Cert(nil), a.certs...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i].Days < cs[j].Days })
 	l = append(l, fg(cMute).Render("Certificates"))
@@ -177,11 +177,16 @@ func typeIcon(t string) string {
 // nerdTypeIcons: HTML5 for static, the PHP logo, exchange arrows for a proxy, a share arrow for a redirect.
 var nerdTypeIcons = map[string]string{"static": "\uf13b", "php": "\ue73d", "proxy": "\uf0ec", "redirect": "\uf064"}
 
-func typeCell(t string, nerd bool) string {
-	icon := typeIcon(t)
+// typeGlyph is a site type's icon: the Nerd Font one when those are enabled.
+func typeGlyph(t string, nerd bool) string {
 	if n, ok := nerdTypeIcons[t]; ok && nerd {
-		icon = n
+		return n
 	}
+	return typeIcon(t)
+}
+
+func typeCell(t string, nerd bool) string {
+	icon := typeGlyph(t, nerd)
 	if icon == "" {
 		icon = "?"
 	}
