@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"net/netip"
 	"os"
 	"reflect"
 	"strings"
@@ -86,5 +87,80 @@ func TestSSProcs(t *testing.T) {
 	ls := ParseSS("State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 128 0.0.0.0:2232 0.0.0.0:* users:((\"sshd\",pid=812,fd=3))\nLISTEN 0 128 [::]:2232 [::]:* users:((\"sshd\",pid=812,fd=4),(\"sshd\",pid=9,fd=5))\n")
 	if len(ls) != 2 || !reflect.DeepEqual(ls[0].Procs, []string{"sshd"}) || !reflect.DeepEqual(ls[1].Procs, []string{"sshd"}) {
 		t.Errorf("%+v", ls)
+	}
+}
+
+func TestBanTargets(t *testing.T) {
+	me := netip.MustParseAddr("203.0.113.7")
+	for in, want := range map[string]string{"1.2.3.4": "1.2.3.4/32", "1.2.3.77/24": "1.2.3.0/24", "::ffff:1.2.3.4": "1.2.3.4/32", "2001:db8::5": "2001:db8::5/128"} {
+		p, err := ParseTarget(in)
+		if err != nil || p.String() != want {
+			t.Errorf("%s -> %v %v, want %s", in, p, err, want)
+		}
+	}
+	if _, err := ParseTarget("nope"); err == nil {
+		t.Error("garbage accepted")
+	}
+	for _, bad := range []string{"127.0.0.1", "10.1.2.3", "192.168.0.0/16", "0.0.0.0/4", "203.0.113.0/24", "2001:db8::/16", "fe80::1"} {
+		p, _ := ParseTarget(bad)
+		if Refuse(p, me) == nil {
+			t.Errorf("%s should be refused", bad)
+		}
+	}
+	for _, ok := range []string{"8.8.8.8", "8.8.0.0/16", "2a00:1450::/32"} {
+		p, _ := ParseTarget(ok)
+		if err := Refuse(p, me); err != nil {
+			t.Errorf("%s refused: %v", ok, err)
+		}
+	}
+	if p, _ := ParseTarget("8.8.0.0/16"); !Wide(p) {
+		t.Error("/16 should be wide")
+	}
+	if p, _ := ParseTarget("8.8.8.0/24"); Wide(p) {
+		t.Error("/24 should not be wide")
+	}
+}
+
+func TestBanScripts(t *testing.T) {
+	p, _ := ParseTarget("8.8.8.0/24")
+	notes := WithNote(nil, p, Note{Note: "it's a bot", From: "logs"})
+	b := BanScript(p, notes)
+	for _, want := range []string{"--new-ipset=tsa-block --type=hash:net", `rule source ipset="tsa-block" drop`, "--add-entry='8.8.8.0/24'", "base64 -d > /etc/tsa/bans.json.new"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("ban script lacks %q:\n%s", want, b)
+		}
+	}
+	if strings.Contains(b, "it's a bot") { // the note travels base64-encoded, never raw in the shell
+		t.Error("note leaked into the script")
+	}
+	p6, _ := ParseTarget("2a00:1450::/32")
+	if b := BanScript(p6, nil); !strings.Contains(b, "tsa-block6") || !strings.Contains(b, "family=inet6") {
+		t.Error("v6 script")
+	}
+	u := UnbanScript(p, Without(notes, p))
+	if !strings.Contains(u, "--remove-entry='8.8.8.0/24'") || len(ParseNotes("{}")) != 0 {
+		t.Error("unban script")
+	}
+}
+
+func TestLookupParsers(t *testing.T) {
+	var in Info
+	ip := netip.MustParseAddr("8.8.8.8")
+	rd := `{"name":"GOGL","country":"US","cidr0_cidrs":[{"v4prefix":"8.8.8.0","length":24},{"v4prefix":"9.9.9.0","length":24}],
+	 "entities":[{"roles":["registrant"],"vcardArray":["vcard",[["version",{},"text","4.0"],["fn",{},"text","Google LLC"]]]}]}`
+	if err := parseRDAP([]byte(rd), ip, &in); err != nil || in.Registered.String() != "8.8.8.0/24" || in.Owner != "Google LLC (GOGL)" {
+		t.Errorf("rdap: %+v %v", in, err)
+	}
+	if err := parseCymru("15169 | 8.8.8.0/24 | US | arin | 2023-12-28", &in); err != nil || in.ASN != "15169" || in.Announced.String() != "8.8.8.0/24" {
+		t.Errorf("cymru: %+v", in)
+	}
+	if n := parseCymruAS("15169 | US | arin | 2000-03-30 | GOOGLE, US"); n != "GOOGLE, US" {
+		t.Errorf("as name %q", n)
+	}
+	if got := cymruName(ip); got != "8.8.8.8.origin.asn.cymru.com" {
+		t.Error(got)
+	}
+	if got := cymruName(netip.MustParseAddr("2001:db8::1")); !strings.HasPrefix(got, "1.0.0.0.") || !strings.HasSuffix(got, ".origin6.asn.cymru.com") {
+		t.Error(got)
 	}
 }

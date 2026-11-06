@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"net/netip"
 	"regexp"
 	"slices"
 	"sort"
@@ -10,7 +11,11 @@ import (
 
 // Ban is one blocked address: a fail2ban ban (Jail set) or a manual firewalld rich rule (Jail empty).
 type Ban struct {
-	IP, Jail, Rule string
+	IP     string // address or CIDR as shown
+	Jail   string // fail2ban jail; "" for the others
+	Rule   string // "tsa" for an entry of our ipset, else the text of a hand-made rich rule
+	Prefix netip.Prefix
+	Note   Note // tsa bans only
 }
 
 // PortRow is one line of the ports table.
@@ -35,6 +40,7 @@ type Snapshot struct {
 	Jails    []Jail
 	JailErr  string // fail2ban unreadable; firewalld part still shown
 	Bans     []Ban
+	Notes    map[string]Note // the notes file as read (tsa bans)
 	Findings []Finding
 }
 
@@ -120,6 +126,25 @@ func Gather(run func(name string, args ...string) (string, error), read func(pat
 	for _, r := range s.Zone.RichRules {
 		if ip, ok := ParseRich(r); ok {
 			s.Bans = append(s.Bans, Ban{IP: ip, Rule: r})
+		}
+	}
+	nt, _ := read(NotesPath)
+	s.Notes = ParseNotes(nt)
+	for _, set := range []string{"tsa-block", "tsa-block6"} {
+		eo, err := run("firewall-cmd", "--ipset="+set, "--get-entries")
+		if err != nil { // the ipset doesn't exist yet
+			continue
+		}
+		for _, e := range strings.Fields(eo) {
+			p, err := ParseTarget(e)
+			if err != nil {
+				continue
+			}
+			shown := p.String()
+			if p.IsSingleIP() {
+				shown = p.Addr().String()
+			}
+			s.Bans = append(s.Bans, Ban{IP: shown, Rule: "tsa", Prefix: p, Note: s.Notes[p.String()]})
 		}
 	}
 	out, err = run("fail2ban-client", "status")

@@ -57,33 +57,45 @@ func (a *App) phpLines(w, h int) []string {
 	if d.version != "" {
 		ver = "PHP " + d.version
 	}
-	l := []string{"", "  " + fg(cAccent).Bold(true).Render(ver) + fg(cMute).Render(fmt.Sprintf("   php-fpm · /etc/php.ini + %d in /etc/php.d", d.files))}
+	cs := []card{{"PHP", true, func(int) []string {
+		return []string{fg(cAccent).Bold(true).Render(ver) + fg(cMute).Render(fmt.Sprintf("   php-fpm · /etc/php.ini + %d in /etc/php.d", d.files))}
+	}}}
 	for _, g := range phpGroups {
-		l = append(l, "", "  "+fg(cAccent).Bold(true).Render(g.name))
-		for _, k := range g.keys {
-			v, ok := d.vals[k.key]
-			val := fg(cText).Render(v)
-			if !ok {
-				val = fg(cMute).Render(k.def + "  (default)")
-			} else if v == "" {
-				val = fg(cMute).Render("(empty)")
+		g := g
+		cs = append(cs, card{g.name, false, func(in int) []string {
+			var l []string
+			for _, k := range g.keys {
+				v, ok := d.vals[k.key]
+				val := fg(cText).Render(v)
+				if !ok {
+					val = fg(cMute).Render(k.def + "  (default)")
+				} else if v == "" {
+					val = fg(cMute).Render("(empty)")
+				}
+				l = append(l, fg(cFaint).Render(pad(k.key, 29))+val)
 			}
-			l = append(l, "    "+fg(cFaint).Render(pad(k.key, 30))+val)
-		}
+			return l
+		}})
 	}
-	l = append(l, "", "  "+fg(cAccent).Bold(true).Render(fmt.Sprintf("Extensions (%d)", len(d.exts))))
-	line := "   "
-	for _, e := range d.exts {
-		if lipgloss.Width(line)+len(e)+3 > w {
+	cs = append(cs, card{fmt.Sprintf("Extensions (%d)", len(d.exts)), false, func(in int) []string {
+		var l []string
+		line := ""
+		for _, e := range d.exts {
+			if line != "" && lipgloss.Width(line)+len(e)+2 > in {
+				l = append(l, fg(cText).Render(line))
+				line = ""
+			}
+			if line != "" {
+				line += "  "
+			}
+			line += e
+		}
+		if line != "" {
 			l = append(l, fg(cText).Render(line))
-			line = "   "
 		}
-		line += "  " + e
-	}
-	if strings.TrimSpace(line) != "" {
-		l = append(l, fg(cText).Render(line))
-	}
-	// scroll
+		return l
+	}})
+	l := layoutCards(w, cs)
 	if over := len(l) - h; over > 0 {
 		a.phpScroll = min(a.phpScroll, over)
 		return l[a.phpScroll : a.phpScroll+h]

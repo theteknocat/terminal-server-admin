@@ -21,8 +21,9 @@ type pager struct {
 	buttons []string
 	sel     int
 	pick    func(i int) tea.Cmd
-	cancel  func()         // esc/q: dismiss without choosing
-	edit    func() tea.Cmd // e (viewer only): built-in editor
+	cancel  func()                    // esc/q: dismiss without choosing
+	edit    func() tea.Cmd            // e (viewer only): built-in editor
+	extra   map[string]func() tea.Cmd // other keys that close the pager and start something (log entry: B blocks the client)
 }
 
 func (a *App) pagerRows() int {
@@ -37,6 +38,10 @@ func (a *App) pagerKey(k string) tea.Cmd {
 	p := a.pager
 	rows := a.pagerRows()
 	maxTop := max(0, len(p.lines)-rows)
+	if f, ok := p.extra[k]; ok {
+		a.pager = nil
+		return f()
+	}
 	switch k {
 	case "up", "k":
 		p.top--
@@ -127,6 +132,9 @@ func (a *App) pagerView() string {
 	hint := "↑/↓ PgUp/PgDn (alt+↑/↓) scroll   g top   G end   esc close"
 	if p.edit != nil {
 		hint = "↑/↓ scroll   e edit   esc close"
+	}
+	if p.extra["B"] != nil {
+		hint += "   B block this client"
 	}
 	if len(p.buttons) > 0 {
 		var btns []string

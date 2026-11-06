@@ -262,6 +262,21 @@ Build order: (1) capture real command output on the server (user runs `fail2ban-
 fixtures; (2) parsers + tests; (3) Overview + Bans list, read-only, demo + fixture; (4) search; (5) unban + ban (dry-run first,
 user verifies on a throwaway IP); (6) allowlist editor. Write paths stay UNVERIFIED until the user runs them in their own tty.
 
+### Firewall: bans, built 2026-11-05 (UNVERIFIED on the server: no write path has been run)
+
+Changed from the plan above: manual bans are NOT one rich rule each. They are entries of firewalld ipsets `tsa-block` (IPv4) and
+`tsa-block6` (IPv6), `hash:net`, each with one permanent `rule source ipset="..." drop` rich rule in the default zone. The first ban
+creates the ipset and rule and runs `firewall-cmd --reload` once (an ipset only exists at runtime after a reload; check
+`docker ps` and Umami afterwards, in case the reload disturbs Docker's rules). Later bans/unbans add/remove the entry both
+`--permanent` and at runtime, no reload. Notes (text, date, from `logs`/`manual`, owner) live in `/etc/tsa/bans.json`, written
+base64-encoded by the same job script. `b` on the Firewall screen and `B` on a log entry open the same dialog; `u` unblocks the
+selected row (fail2ban rows via `fail2ban-client set <jail> unbanip`; hand-made rich rules are not removed from here).
+Lookup: RDAP via rdap.org (registered block, owner) and Team Cymru DNS TXT (announced prefix, ASN); the dialog offers this
+address / registered block / announced prefix and copies the pick into the address field. Guards: refuses loopback/private/
+link-local, wider than /8 (v4) or /32 (v6), and any range containing this session's address (`SSH_CONNECTION`, else `who am i`;
+unknown = no guard); /16 or wider (v6 /48) needs Block pressed twice. Not built: allowlist (`ignoreip`), IP search, `B` inside the
+log detail view. The Firewall screen loads in the background with a spinner (`ensureFirewall`).
+
 ## Testing
 
 - Unit tests: vhost parse/render round-trip on `testdata/` (including the managed-block rewrite

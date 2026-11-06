@@ -150,6 +150,8 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 		return a.editorMouse(m, wheel, lx, ly, inDlg)
 	case a.ns != nil:
 		return a.newSiteMouse(wheel, lx, ly, inDlg)
+	case a.bd != nil:
+		return a.bdMouse(wheel, lx, ly, inDlg)
 	case a.dd != nil:
 		return a.ddMouse(wheel, lx, ly, inDlg)
 	case a.pf != nil:
@@ -206,6 +208,8 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 		if a.lg != nil {
 			a.lg.cur = i
 		}
+	case secFirewall:
+		a.fwCur = i
 	default:
 		return nil
 	}

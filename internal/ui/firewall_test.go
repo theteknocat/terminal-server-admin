@@ -1,10 +1,209 @@
 package ui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"tsa/internal/logs"
+	"tsa/internal/sys"
+)
 
 func TestFirewallFixtureSource(t *testing.T) {
 	s := newSource(Opts{Root: "../../testdata"}).Firewall()
 	if s.Err != "" || s.JailErr != "" || len(s.Jails) != 1 || len(s.Findings) != 4 {
 		t.Fatalf("%+v", s)
+	}
+}
+
+func fwApp(t *testing.T) *App {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.section, a.focus = secFirewall, focusContent
+	cmd := a.ensureFirewall()
+	if cmd == nil || a.fw != nil || !strings.Contains(ansi.Strip(a.View()), "Reading firewall state") {
+		t.Fatal("entering Firewall should show the loading line at once and start a load")
+	}
+	drain(a, cmd)
+	if a.fw == nil || a.fwLoading {
+		t.Fatal("firewall data did not arrive")
+	}
+	return a
+}
+
+func TestBanDialog(t *testing.T) {
+	a := fwApp(t)
+	press(a, "b")
+	if a.bd == nil {
+		t.Fatal("b should open the block dialog")
+	}
+	toButtons := func() { a.bd.at = a.bd.stops() - 1; a.bd.focus() }
+	for _, bad := range []string{"10.0.0.1", "127.0.0.1", "nonsense", "0.0.0.0/4"} {
+		a.bd.target.SetValue(bad)
+		toButtons()
+		press(a, "enter")
+		if a.bd == nil || a.job != nil || a.bd.msg == "" {
+			t.Fatalf("%q should be refused in the dialog (msg %q)", bad, a.bd.msg)
+		}
+	}
+	a.bd.target.SetValue("8.8.0.0/16") // wide: needs a second Block
+	press(a, "enter")
+	if a.bd == nil || a.job != nil || !strings.Contains(a.bd.msg, "wide") {
+		t.Fatalf("a /16 should ask for confirmation first (msg %q)", a.bd.msg)
+	}
+	a.bd.note.SetValue("test bot")
+	press(a, "enter")
+	if a.bd != nil || a.job == nil || !strings.Contains(a.job.lines[0], "8.8.0.0/16") {
+		t.Fatalf("second Block should start the job: bd=%v job=%v", a.bd, a.job)
+	}
+}
+
+func TestBanFromLogNeedsClient(t *testing.T) {
+	a := fwApp(t)
+	if cmd := a.banFromLog(logs.Entry{Client: ""}); cmd != nil || a.bd != nil {
+		t.Error("an entry without a client must not open the dialog")
+	}
+	a.banFromLog(logs.Entry{Client: "198.51.100.5", Method: "GET", Path: "/wp-login.php"})
+	if a.bd == nil || a.bd.target.Value() != "198.51.100.5" || !strings.Contains(a.bd.note.Value(), "wp-login") || a.bd.from != "logs" {
+		t.Errorf("prefill: %+v", a.bd)
+	}
+}
+
+func TestLogLinks(t *testing.T) {
+	got := logLinks(`Mozilla/5.0 (compatible; ScanBot/1.0; +https://example.com/scanner-info)`, "https://ref.example/x?a=1", "/p?u=https://example.com/scanner-info")
+	if len(got) != 2 || got[0] != "https://example.com/scanner-info" || got[1] != "https://ref.example/x?a=1" {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestBanDialogMouse(t *testing.T) {
+	a := fwApp(t)
+	drain(a, a.openBan("198.51.100.77", "", "logs"))
+	a.View()
+	at := func(s string) (x, y int) {
+		for y, ln := range a.dlg.lines {
+			if i := strings.Index(ln, s); i >= 0 {
+				return len([]rune(ln[:i])), y
+			}
+		}
+		t.Fatalf("%q not in dialog", s)
+		return
+	}
+	x, y := at("Registered block")
+	a.bdMouse(0, x, y, true)
+	if got := a.bd.target.Value(); got != "198.51.96.0/20" {
+		t.Fatalf("click on a range should copy it, got %q", got)
+	}
+	a.View()
+	x, y = at("Note")
+	a.bdMouse(0, x, y, true)
+	if a.bd.at != banNote {
+		t.Error("click on the Note row should focus it")
+	}
+	a.bd.target.SetValue("10.1.1.1")
+	a.View()
+	x, y = at("Block      Cancel")
+	a.bdMouse(0, x+1, y, true) // the Block button: refused for a private address, dialog stays
+	if a.bd == nil || a.bd.msg == "" {
+		t.Error("Block button should act (and refuse a private address)")
+	}
+	a.View()
+	x, y = at("Cancel")
+	a.bdMouse(0, x, y, true)
+	if a.bd != nil {
+		t.Error("Cancel button should close the dialog")
+	}
+}
+
+func TestFirewallClickSelectsBan(t *testing.T) {
+	a := fwApp(t)
+	a.View()
+	var row int
+	for y, id := range a.zones {
+		if id == 1 {
+			row = y
+		}
+	}
+	a.mainMouse(tea.MouseMsg{X: sidebarW + 10, Y: row + 4, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}, 0, nil)
+	if a.fwCur != 1 {
+		t.Errorf("click on the second ban should select it, fwCur=%d", a.fwCur)
+	}
+}
+
+func TestBanDialogLinks(t *testing.T) {
+	a := fwApp(t)
+	long := "https://scanner.example.com/about/our-internet-scanning-project/how-to-opt-out-of-scans/index.html"
+	drain(a, a.openBan("198.51.100.77", "", "logs"))
+	a.bd.links = []string{long}
+	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	v := a.View()
+	if !strings.Contains(ansi.Strip(v), long) {
+		t.Error("a link that fits the screen must be shown whole")
+	}
+	a.Update(tea.WindowSizeMsg{Width: 90, Height: 40})
+	v = a.View()
+	if !strings.Contains(v, "\x1b]8;;"+long+"\x1b\\") {
+		t.Error("a shortened link must still be a hyperlink to the full URL")
+	}
+	a.bd.looking = true
+	if !strings.Contains(ansi.Strip(a.View()), "Looking up the owner") {
+		t.Error("looking up line missing")
+	}
+}
+
+func TestBanDialogSmallTerminal(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 72, Height: 20})
+	long := "https://scanner.example.com/about/our-internet-scanning-project/how-to-opt-out-of-scans/index.html"
+	drain(a, a.openBan("198.51.100.77", "GET /", "logs"))
+	a.bd.links = []string{long}
+	v := ansi.Strip(a.View())
+	for _, want := range []string{"Block", "Cancel", "Link in log line", "198.51.100.77"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("%q missing from the 72x20 dialog:\n%s", want, v)
+		}
+	}
+	if raw := a.View(); strings.Count(raw, "\x1b]8;;"+long+"\x1b\\") < 2 {
+		t.Error("a wrapped link: every line must carry the full URL")
+	}
+}
+
+func TestBanFromLogDetail(t *testing.T) {
+	a := fwApp(t)
+	e := lrow{Entry: logs.Entry{Src: "access", Client: "198.51.100.5", Method: "GET", Path: "/x"}}
+	a.openLogDetail(e)
+	if a.pager == nil || a.pager.extra["B"] == nil {
+		t.Fatal("the detail view should offer B")
+	}
+	press(a, "B")
+	if a.pager != nil || a.bd == nil || a.bd.target.Value() != "198.51.100.5" {
+		t.Errorf("B in the detail view should open the block dialog: pager=%v bd=%v", a.pager, a.bd)
+	}
+}
+
+func TestBlockAndUnblockUpdateTheScreen(t *testing.T) {
+	a := fwApp(t)
+	n := len(a.fw.Bans)
+	a.openBan("198.51.100.0/24", "bot", "logs")
+	a.bd.at = a.bd.stops() - 1
+	press(a, "enter")
+	if a.job == nil {
+		t.Fatal("block should start a job")
+	}
+	a.onJob(sys.Event{Done: true})
+	if len(a.fw.Bans) != n+1 {
+		t.Fatalf("after a successful block the Bans list must update: %d -> %d", n, len(a.fw.Bans))
+	}
+	a.fwCur = len(a.fw.Bans) - 1
+	a.askUnban()
+	a.modalKey("enter")
+	if a.job == nil {
+		t.Fatal("unblock should start a job")
+	}
+	a.onJob(sys.Event{Done: true})
+	if len(a.fw.Bans) != n {
+		t.Fatalf("after unblock the list must shrink back: %d", len(a.fw.Bans))
 	}
 }

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -123,6 +124,11 @@ type App struct {
 	phpScroll int
 	fw        *firewall.Snapshot
 	fwScroll  int
+	fwCur     int  // selected row of the Bans list
+	fwFollow  bool // scroll so the selected ban is visible
+	bd        *banDlg
+	fwLoading bool
+	me        netip.Addr // the address this admin is logged in from (unknown = invalid)
 
 	certs        []certs.Cert
 	certsErr     error
@@ -178,6 +184,9 @@ func NewApp(o Opts) *App {
 	}
 	a.sample(0)
 	a.info = a.src.Info()
+	if a.canWrite() {
+		a.me = sessionIP()
+	}
 	return a
 }
 
@@ -259,10 +268,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.onLogs(m)
 	case jobMsg:
 		return a, a.onJob(m.ev)
+	case fwMsg:
+		a.fw, a.fwLoading = &m.s, false
+		a.fwCur = min(a.fwCur, max(0, len(m.s.Bans)-1))
+		return a, nil
+	case lookupMsg:
+		a.onLookup(m)
+		return a, nil
 	case editDone:
 		return a, a.onEdited(m)
 	case tea.MouseMsg:
-		return a, tea.Batch(a.onMouse(m), a.ensureLogs())
+		return a, tea.Batch(a.onMouse(m), a.ensureLogs(), a.ensureFirewall())
 	case tea.KeyMsg:
 		if m.String() == "f1" && a.modal == nil && a.pager == nil {
 			a.openHelp()
@@ -271,6 +287,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.modal == nil && a.pager == nil && m.String() != "ctrl+c" {
 			if a.ns != nil {
 				return a, a.newSiteKey(m)
+			}
+			if a.bd != nil {
+				return a, a.bdKey(m)
 			}
 			if a.dd != nil {
 				return a, a.ddKey(m)
@@ -288,7 +307,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, a.logsSearchKey(m)
 			}
 		}
-		return a, tea.Batch(a.onKey(m.String()), a.ensureLogs())
+		return a, tea.Batch(a.onKey(m.String()), a.ensureLogs(), a.ensureFirewall())
 	}
 	return a, nil
 }

@@ -121,6 +121,12 @@ func demoSteps(script string) []step {
 		add("NEXT                        LEFT      LAST                        PASSED  UNIT                ACTIVATES",
 			"Wed 2026-10-15 03:41:00 UTC 5h 12min  Wed 2026-10-14 15:41:00 UTC 6h ago  certbot-renew.timer certbot-renew.service", "",
 			"1 timers listed.")
+	case strings.Contains(script, "--remove-entry"):
+		add("Unblocked (demo)", "Note removed")
+	case strings.Contains(script, "--add-entry"):
+		add("Blocked (demo)", "Note saved")
+	case strings.Contains(script, "unbanip"):
+		add("1")
 	default:
 		add("(demo) nothing to do")
 	}

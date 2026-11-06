@@ -109,7 +109,13 @@ func frame(title string, lines []string, w, h int, bc lipgloss.Color, tc lipglos
 		if i < len(lines) {
 			l = lines[i]
 		}
-		out = append(out, b.Render("│")+" "+fitW(l, w-4)+" "+b.Render("│"))
+		pre := ""
+		if strings.HasPrefix(l, "\x00") { // a click tag must stay at the start of the screen line
+			if j := strings.Index(l, "\x01"); j > 0 {
+				pre, l = l[:j+1], l[j+1:]
+			}
+		}
+		out = append(out, pre+b.Render("│")+" "+fitW(l, w-4)+" "+b.Render("│"))
 	}
 	out = append(out, b.Render("╰"+strings.Repeat("─", w-2)+"╯"))
 	return strings.Join(out, "\n")

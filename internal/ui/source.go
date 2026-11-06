@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,7 @@ type Source struct {
 	ReadConfig  func(file string) (string, error)
 	ReadFile    func(path string) (string, error) // snippets, the nginx defaults file, php.ini (under --root in fixture mode)
 	PHPIni      func() nginx.PHPIni               // the server-wide PHP values sites fall back to
+	Lookup      func(netip.Addr) firewall.Info    // owner and ranges of an address
 	Firewall    func() firewall.Snapshot          // firewalld + fail2ban state
 	PHPInfo     func() (string, []string)         // PHP version and loaded extensions
 	PHPFiles    func() []string                   // php.ini then the php.d files, as text, in load order
@@ -59,6 +61,7 @@ func newSource(o Opts) Source {
 		PHPIni:     func() nginx.PHPIni { return nginx.ParsePHPIni(phpFiles(o.Root)...) },
 		PHPFiles:   func() []string { return phpFiles(o.Root) },
 		Firewall:   realFirewall(o.Root),
+		Lookup:     realLookup(o.Root),
 		PHPInfo: func() (string, []string) {
 			var ver string
 			if out, err := exec.Command("php", "-v").Output(); err == nil {
@@ -197,8 +200,13 @@ func demoSource() Source {
 			}
 			return "", os.ErrNotExist
 		},
+		Lookup: func(ip netip.Addr) firewall.Info {
+			time.Sleep(600 * time.Millisecond)
+			p := netip.PrefixFrom(ip, 24).Masked()
+			return firewall.Info{Owner: "Example Hosting Ltd (EXAMPLE-NET)", Country: "NL", ASN: "64500", ASName: "EXAMPLE-AS, NL", Registered: netip.PrefixFrom(ip, 20).Masked(), Announced: p}
+		},
 		Firewall: func() firewall.Snapshot {
-			return firewall.Snapshot{
+			return firewall.Snapshot{Notes: map[string]firewall.Note{},
 				Zone: firewall.Zone{Name: "public"},
 				Ports: []firewall.PortRow{{Port: 22, Via: "ssh"}, {Port: 80, Via: "http", Listen: "all addresses", Procs: []string{"nginx"}}, {Port: 443, Via: "https", Listen: "all addresses", Procs: []string{"nginx"}},
 					{Port: 2232, Via: "port", Listen: "all addresses", Procs: []string{"sshd"}}, {Port: 3306, Listen: "all addresses", Procs: []string{"mariadbd"}},

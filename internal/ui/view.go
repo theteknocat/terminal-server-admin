@@ -47,6 +47,9 @@ func (a *App) View() string {
 	if a.dd != nil {
 		place(a.nm(a.ddView()))
 	}
+	if a.bd != nil {
+		place(a.bdView())
+	}
 	if a.ns != nil {
 		place(a.nm(a.newSiteView()))
 	}
@@ -123,11 +126,11 @@ func (a *App) footer() string {
 	case a.section == secCerts:
 		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
 	case a.section == secFirewall:
-		hint = "↑/↓ scroll   alt+↑/↓ page   r reload   esc menu   q quit"
+		hint = "↑/↓ select ban   b block address/range   u unblock   alt+↑/↓ page   r reload   esc menu   q quit"
 	case a.section == secPHP:
 		hint = "↑/↓ scroll   alt+↑/↓ page   e edit defaults   r reload   esc menu   q quit"
 	case a.section == secLogs:
-		hint = "↑/↓ select   alt+↑/↓ page   alt+←/→ top/end   enter details   a/e source   d 444   2-5 status   l choose log   / search   L live   r reload   c clear   esc menu   q quit"
+		hint = "↑/↓ select   alt+↑/↓ page   alt+←/→ top/end   enter details   a/e source   d 444   2-5 status   l choose log   B block IP   / search   L live   r reload   c clear   esc menu   q quit"
 	case a.section == secSites:
 		hint = "↑/↓ select   enter settings   n new site   D delete   v view/edit   space enable/disable   ? help   o last output   r refresh   esc menu   q quit"
 	default:

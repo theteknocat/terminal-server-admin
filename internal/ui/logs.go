@@ -618,6 +618,10 @@ func (a *App) logsKey(k string) tea.Cmd {
 		if len(lg.view) > 0 {
 			a.openLogDetail(lg.all[lg.view[lg.cur]])
 		}
+	case "B":
+		if len(lg.view) > 0 {
+			return a.banFromLog(lg.all[lg.view[lg.cur]].Entry)
+		}
 	case "r":
 		if len(lg.view) > 0 {
 			e := lg.all[lg.view[lg.cur]].Entry
@@ -1070,6 +1074,9 @@ func (a *App) openLogDetail(e lrow) {
 		}
 	}
 	a.pager = &pager{title: "Log entry · " + e.Src, lines: l, raw: true}
+	if e.Src == "access" || e.Src == "error" {
+		a.pager.extra = map[string]func() tea.Cmd{"B": func() tea.Cmd { return a.banFromLog(e.Entry) }}
+	}
 }
 
 func statusColor(s int) lipgloss.Style {
