@@ -276,3 +276,17 @@ func TestAllowFileRoundTrip(t *testing.T) {
 		t.Fatal(a, err)
 	}
 }
+
+func TestMatchBan(t *testing.T) {
+	r := Ban{IP: "192.0.2.0/24", Rule: "tsa", Note: Note{Note: "Palo Alto scanner", Owner: "Example Net"}}
+	j := Ban{IP: "203.0.113.9", Jail: "sshd"}
+	for _, c := range []struct {
+		b    Ban
+		q    string
+		want bool
+	}{{r, "", true}, {r, "192.0.2.77", true}, {j, "192.0.2.77", false}, {r, "192.0.0.0/16", true}, {r, "palo", true}, {r, "EXAMPLE", true}, {j, "sshd", true}, {j, "palo", false}, {j, "203.0.113.9", true}} {
+		if got := MatchBan(c.b, c.q); got != c.want {
+			t.Errorf("MatchBan(%s, %q) = %v", c.b.IP, c.q, got)
+		}
+	}
+}

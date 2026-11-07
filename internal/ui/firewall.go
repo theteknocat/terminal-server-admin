@@ -91,11 +91,11 @@ func (a *App) fwStore(m fwMsg) {
 	if m.quiet && m.s.Err != "" && a.fw != nil && a.fw.Err == "" {
 		return
 	}
-	old := a.fw
-	a.fw, a.allowPend = &m.s, nil
-	if old != nil && a.fwCur < len(old.Bans) {
-		sel := old.Bans[a.fwCur]
-		for i, b := range m.s.Bans {
+	old, oldVis := a.fw, a.visBans()
+	a.fw, a.allowPend, a.allowDel, a.banDel = &m.s, nil, "", ""
+	if old != nil && a.fwCur < len(oldVis) {
+		sel := oldVis[a.fwCur]
+		for i, b := range a.visBans() {
 			if b.IP == sel.IP && b.Jail == sel.Jail {
 				a.fwCur = i
 			}
@@ -108,7 +108,7 @@ func (a *App) fwStore(m fwMsg) {
 			}
 		}
 	}
-	a.fwCur = min(a.fwCur, max(0, len(m.s.Bans)-1))
+	a.fwCur = min(a.fwCur, max(0, len(a.visBans())-1))
 }
 
 // loadFirewall reads the state off the UI thread; the screen shows a spinner until fwMsg arrives.
@@ -139,7 +139,8 @@ func (a *App) fwLines(w, h int) []string {
 			return []string{fg(cRed).Render("not readable: " + s.Err)}
 		}}}), h)
 	}
-	a.fwCur = min(a.fwCur, max(0, len(s.Bans)-1))
+	vis := a.visBans()
+	a.fwCur = min(a.fwCur, max(0, len(vis)-1))
 	a.allowCur = min(a.allowCur, max(0, len(s.Allow)-1))
 	cs := []card{
 		{"Ports · zone " + s.Zone.Name, false, func(in int) []string {
@@ -244,6 +245,10 @@ func (a *App) fwLines(w, h int) []string {
 			l = append(l, "  "+fg(cMute).Render(pad(trunc(base, aw-2), aw)+pad("built in", 18)+"jail.local"))
 			for i, x := range s.Allow {
 				txt := fg(cText).Render(pad(x.Addr, aw)) + fg(cMute).Render(pad(x.Added, 18)+x.Note)
+				if x.Addr == a.allowDel { // being removed: faded, with a spinner where the date goes
+					l = append(l, tag(allowTag+i)+"  "+fg(cFaint).Render(pad(x.Addr, aw)+pad(a.spinner()+" removing…", 18)+x.Note))
+					continue
+				}
 				if i == a.allowCur && a.focus == focusContent && a.cfocus == stopAllow {
 					l = append(l, tag(allowTag+i)+onBg(fg(cAccent).Render("▌")+" "+txt, in, cSelBg))
 				} else {
@@ -255,14 +260,21 @@ func (a *App) fwLines(w, h int) []string {
 			}
 			return l
 		}},
-		{fmt.Sprintf("Bans (%d)", len(s.Bans)), true, func(in int) []string {
-			if len(s.Bans) == 0 {
-				return []string{"  " + fg(cMute).Render("none   (") + k("b") + fg(cMute).Render(" blocks an address or range)")}
+		{a.bansTitle(len(vis), len(s.Bans)), true, func(in int) []string {
+			bar := a.fwSearchBar(in)
+			if len(vis) == 0 {
+				if a.fwQuery != "" {
+					return append(bar, "  "+fg(cMute).Render("no ban matches"))
+				}
+				return append(bar, "  "+fg(cMute).Render("none   (")+k("b")+fg(cMute).Render(" blocks an address or range)"))
 			}
-			type brow struct{ addr, src, started, expires, note string }
+			type brow struct {
+				addr, src, started, expires, note string
+				del                               bool // being unblocked
+			}
 			var rows []brow
 			aw, sw, dw, ew := len("ADDRESS")+2, len("SOURCE")+2, len("STARTED")+2, len("EXPIRES")+2 // columns grow to fit their longest value
-			for _, b := range s.Bans {
+			for _, b := range vis {
 				src := "manual rule"
 				switch {
 				case b.Jail != "":
@@ -287,11 +299,15 @@ func (a *App) fwLines(w, h int) []string {
 				case !b.Since.IsZero():
 					started, expires = b.Since.Format("2006-01-02 15:04"), until(b.Until)
 				}
-				rows = append(rows, brow{b.IP, src, started, expires, note})
+				del := a.banDel == b.IP+"|"+b.Jail
+				if del {
+					started = a.spinner() + " unblocking…"
+				}
+				rows = append(rows, brow{b.IP, src, started, expires, note, del})
 				aw, sw, dw, ew = max(aw, len([]rune(b.IP))+2), max(sw, len([]rune(src))+2), max(dw, len([]rune(started))+2), max(ew, len([]rune(expires))+2)
 			}
-			kinds := firewall.Groups(s.Bans, 3)
-			var l []string
+			kinds := firewall.Groups(vis, 3)
+			l := bar
 			grouped := false
 			for _, k := range kinds {
 				grouped = grouped || k != firewall.GroupNone
@@ -307,6 +323,10 @@ func (a *App) fwLines(w, h int) []string {
 				// the bracket takes the second column of the two the list reserves for the selection marker, so nothing shifts
 				br := fg(cAmber).Render(map[int]string{firewall.GroupNone: " ", firewall.GroupStart: "╭", firewall.GroupMid: "│", firewall.GroupEnd: "╰"}[kinds[i]])
 				txt := fg(cText).Render(pad(r.addr, aw)) + fg(cMute).Render(pad(r.src, sw)+pad(r.started, dw)+pad(r.expires, ew)+r.note)
+				if r.del { // being unblocked: faded, no selection bar
+					l = append(l, tag(i)+" "+br+fg(cFaint).Render(pad(r.addr, aw)+pad(r.src, sw)+pad(r.started, dw)+pad(r.expires, ew)+r.note))
+					continue
+				}
 				if i == a.fwCur && a.focus == focusContent && a.cfocus == stopBans { // same marker as the other screens; the other boxes are indented to line up with it
 					l = append(l, tag(i)+onBg(fg(cAccent).Render("▌")+br+txt, in, cSelBg))
 				} else {
@@ -328,6 +348,18 @@ func (a *App) fwLines(w, h int) []string {
 		if a.cfocus == stopAllow {
 			want = tag(allowTag + a.allowCur)
 		}
+		if a.fwTop { // the search line: bring the top of the Bans box into view, whether or not any row matches
+			a.fwTop = false
+			for i, ln := range l {
+				if strings.Contains(ansi.Strip(ln), "╭─ Bans") {
+					if i < a.fwScroll || i+3 >= a.fwScroll+h {
+						a.fwScroll = i
+					}
+					break
+				}
+			}
+			want = "no row to follow" // matches no line
+		}
 		for i, ln := range l {
 			if strings.HasPrefix(ln, want) {
 				top, bottom := i, i
@@ -335,7 +367,7 @@ func (a *App) fwLines(w, h int) []string {
 					for top = i; top > 0 && !strings.Contains(ansi.Strip(l[top]), "╭─ Bans"); top-- { // back up to the box's title line
 					}
 				}
-				if a.cfocus == stopBans && a.fwCur == len(s.Bans)-1 {
+				if a.cfocus == stopBans && a.fwCur == len(vis)-1 {
 					for j := i + 1; j < len(l); j++ { // down to the box's bottom border (the cluster hint can sit in between)
 						if bottom = j; strings.Contains(ansi.Strip(l[j]), "╰") {
 							break
@@ -363,10 +395,7 @@ func (a *App) fwScrolled(l []string, h int) []string {
 }
 
 func (a *App) fwKey(k string) tea.Cmd {
-	n := 0
-	if a.fw != nil {
-		n = len(a.fw.Bans)
-	}
+	n := len(a.visBans())
 	if a.cfocus == stopAllow {
 		switch k {
 		case "up", "k":
@@ -439,6 +468,10 @@ func (a *App) fwKey(k string) tea.Cmd {
 		return a.openBan("", "", "manual")
 	case "a":
 		return a.openAllow()
+	case "/":
+		if a.cfocus == stopBans {
+			return a.startFwSearch()
+		}
 	case "u":
 		if a.cfocus == stopBans {
 			return a.askUnban()
@@ -449,10 +482,11 @@ func (a *App) fwKey(k string) tea.Cmd {
 
 // askUnban confirms and removes the selected ban: a fail2ban ban or one of our own blocks.
 func (a *App) askUnban() tea.Cmd {
-	if a.fw == nil || len(a.fw.Bans) == 0 {
+	vis := a.visBans()
+	if len(vis) == 0 {
 		return nil
 	}
-	b := a.fw.Bans[min(a.fwCur, len(a.fw.Bans)-1)]
+	b := vis[min(a.fwCur, len(vis)-1)]
 	if !a.canWrite() {
 		a.note("Writes are disabled in --dry-run / fixture mode")
 		return nil
@@ -476,7 +510,7 @@ func (a *App) askUnban() tea.Cmd {
 					keep = append(keep, o)
 				}
 			}
-			a.fw.Bans = keep
+			a.fw.Bans, a.banDel = keep, ""
 			return nil
 		}
 		return a.loadFirewall()
@@ -484,6 +518,7 @@ func (a *App) askUnban() tea.Cmd {
 	a.modal = &modal{title: "Unblock " + b.IP + "?", buttons: []string{"Unblock", "Cancel"}, body: []string{b.IP + " (" + map[bool]string{true: "fail2ban " + b.Jail, false: "blocked by tsa"}[b.Jail != ""] + ")", "will be able to reach the server again."},
 		pick: func(i int) tea.Cmd {
 			if i == 0 {
+				a.banDel = b.IP + "|" + b.Jail
 				return a.run(spec)
 			}
 			return nil

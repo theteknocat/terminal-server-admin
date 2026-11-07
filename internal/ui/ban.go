@@ -520,10 +520,11 @@ func hyperlink(url, text string) string {
 // banNetwork (B on a ban in the list) opens the Block dialog for the selected ban's whole /24 network, with the lookup
 // describing that ban's address.
 func (a *App) banNetwork() tea.Cmd {
-	if a.fw == nil || len(a.fw.Bans) == 0 {
+	vis := a.visBans()
+	if len(vis) == 0 {
 		return nil
 	}
-	b := a.fw.Bans[min(a.fwCur, len(a.fw.Bans)-1)]
+	b := vis[min(a.fwCur, len(vis)-1)]
 	ip := strings.SplitN(b.IP, "/", 2)[0]
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {

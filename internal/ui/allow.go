@@ -128,7 +128,7 @@ func (a *App) allowJob(title, okMsg string, list []firewall.Allowed, lift []fire
 				a.cfocus, a.allowCur = stopAllow, 0
 			}
 			if a.opts.Demo {
-				a.fw.Allow, a.allowPend = list, nil
+				a.fw.Allow, a.allowPend, a.allowDel = list, nil, ""
 				var keep []firewall.Ban
 				for _, b := range a.fw.Bans {
 					lifted := false
@@ -192,6 +192,7 @@ func (a *App) askAllowRemove() tea.Cmd {
 			if i != 0 {
 				return nil
 			}
+			a.allowDel = x.Addr
 			return a.allowJob("Remove "+x.Addr, x.Addr+" can be banned again", firewall.AllowRemove(a.fw.Allow, x.Addr), nil)
 		}}
 	return nil

@@ -135,8 +135,10 @@ func (a *App) footer() string {
 		items = append([]string{"1:↑/↓ select", "1:enter/R renew", "2:F force", "2:d dry-run", "2:t timer", "3:o last output"}, tail...)
 	case a.section == secFirewall && a.cfocus == stopAllow:
 		items = append(append(append([]string{}, nav...), "1:u remove", "1:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
+	case a.section == secFirewall && a.fwSearching:
+		items = []string{"1:enter keep filter", "0:esc clear filter"}
 	case a.section == secFirewall && a.cfocus == stopBans:
-		items = append(append(append([]string{}, nav...), "1:enter details", "1:u unblock", "2:B block its network", "2:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
+		items = append(append(append([]string{}, nav...), "1:enter details", "1:u unblock", "1:/ search", "2:B block its network", "2:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secFirewall:
 		items = append(append(append([]string{}, scroll...), "1:space/enter expand or collapse", "2:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secPHP:

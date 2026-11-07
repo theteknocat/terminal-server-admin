@@ -131,32 +131,38 @@ type App struct {
 	loadH, memH []float64
 	samples     int
 
-	rows      []row
-	rowsErr   error
-	rowsReady bool
-	siteCur   int
-	php       *phpData
-	pf        *phpForm
-	dd        *delDlg     // the delete-site dialog
-	nerd      bool        // Nerd Font icons in the menu
-	zones     map[int]int // content-pane screen line -> row index, from the last render (for clicks)
-	dz        map[int]int // the dialog being drawn: its clickable lines
-	dlg       *dlg        // where the top-most dialog was drawn
-	phpScroll int
-	fw        *firewall.Snapshot
-	fwScroll  int
-	fwCur     int  // selected row of the Bans list
-	fwFollow  bool // scroll so the selected ban is visible
-	bd        *banDlg
-	bdet      *banDetail
-	folds     foldState         // which collapsible boxes are open (kept only while the app runs)
-	stops     []int             // the focus stops of the current screen, in display order
-	allowPend *firewall.Allowed // an entry being saved: shown faded with a spinner until the new list arrives
-	fwAt      time.Time         // when the firewall data last arrived
-	allowCur  int               // selected row of the Allow list
-	cfocus    int               // the stop that has the keyboard in the content pane
-	fwLoading bool
-	me        netip.Addr // the address this admin is logged in from (unknown = invalid)
+	rows        []row
+	rowsErr     error
+	rowsReady   bool
+	siteCur     int
+	php         *phpData
+	pf          *phpForm
+	dd          *delDlg     // the delete-site dialog
+	nerd        bool        // Nerd Font icons in the menu
+	zones       map[int]int // content-pane screen line -> row index, from the last render (for clicks)
+	dz          map[int]int // the dialog being drawn: its clickable lines
+	dlg         *dlg        // where the top-most dialog was drawn
+	phpScroll   int
+	fw          *firewall.Snapshot
+	fwScroll    int
+	fwCur       int  // selected row of the Bans list
+	fwFollow    bool // scroll so the selected ban is visible
+	bd          *banDlg
+	bdet        *banDetail
+	folds       foldState         // which collapsible boxes are open (kept only while the app runs)
+	stops       []int             // the focus stops of the current screen, in display order
+	allowPend   *firewall.Allowed // an entry being saved: shown faded with a spinner until the new list arrives
+	fwAt        time.Time         // when the firewall data last arrived
+	fwTop       bool              // after the search changes: scroll the top of the Bans box into view
+	fwQuery     string            // the Bans search filter ("" = none)
+	fwSearching bool              // the search line has the keyboard
+	fwIn        textinput.Model
+	banDel      string // the ban being unblocked (IP|jail): its row shows faded with a spinner
+	allowDel    string // an allowed address being removed: its row shows faded with a spinner
+	allowCur    int    // selected row of the Allow list
+	cfocus      int    // the stop that has the keyboard in the content pane
+	fwLoading   bool
+	me          netip.Addr // the address this admin is logged in from (unknown = invalid)
 
 	certs        []certs.Cert
 	certsErr     error
@@ -347,6 +353,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.editor != nil {
 				return a, a.editorKey(m)
 			}
+			if a.fwSearching && a.section == secFirewall && a.focus == focusContent {
+				return a, a.fwSearchKey(m)
+			}
 			if a.lg != nil && a.lg.searching && a.section == secLogs && a.focus == focusContent && !a.showLog {
 				return a, a.logsSearchKey(m)
 			}
@@ -404,6 +413,10 @@ func (a *App) onKey(k string) tea.Cmd {
 		case "I":
 			a.openIcons()
 		}
+		return nil
+	}
+	if k == "esc" && a.section == secFirewall && a.fwQuery != "" { // esc first drops a Bans filter
+		a.clearFwSearch()
 		return nil
 	}
 	if k == "esc" || k == "left" || k == "h" {
@@ -596,7 +609,7 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 		}
 		return nil
 	}
-	a.allowPend = nil // a failed save: the faded row goes
+	a.allowPend, a.allowDel, a.banDel = nil, "", "" // a failed save: the faded row goes
 	if strings.HasPrefix(j.target, "site:") {
 		delete(a.status, j.target) // a failed site change is rolled back: nothing changed, so nothing to show (the dialog says why)
 	} else {

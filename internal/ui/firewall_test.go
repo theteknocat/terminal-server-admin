@@ -827,3 +827,93 @@ func TestFirewallRefreshesWhenStaleAndKeepsSelection(t *testing.T) {
 		t.Fatal("a failed automatic refresh keeps the data on screen")
 	}
 }
+
+func TestBansSearch(t *testing.T) {
+	a := fwApp(t)
+	press(a, "/")
+	if !a.fwSearching {
+		t.Fatal("/ on the Bans list opens the search")
+	}
+	press(a, "2", "0", "3")
+	if n := len(a.visBans()); n != 1 || a.visBans()[0].IP != "203.0.113.9" {
+		t.Fatalf("typing filters as you go: %+v", a.visBans())
+	}
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "Bans (1 of 3)") {
+		t.Fatalf("the title should show the filter:\n%s", v)
+	}
+	press(a, "enter")
+	if a.fwSearching || a.fwQuery != "203" {
+		t.Fatal("enter keeps the filter and leaves the search line")
+	}
+	a.askUnban() // acts on the filtered selection, not the first of all
+	if a.modal == nil || !strings.Contains(strings.Join(a.modal.body, " "), "203.0.113.9") {
+		t.Fatalf("unblock must act on the selected filtered row: %+v", a.modal)
+	}
+	a.modal = nil
+	press(a, "esc")
+	if a.fwQuery != "" || a.focus != focusContent {
+		t.Fatal("esc clears the filter first and stays on the screen")
+	}
+	press(a, "/")
+	for _, r := range "192.0.2.77" {
+		press(a, string(r))
+	}
+	if n := len(a.visBans()); n != 1 || a.visBans()[0].IP != "192.0.2.0/24" {
+		t.Fatalf("an address finds the range that contains it: %+v", a.visBans())
+	}
+	press(a, "esc")
+	if len(a.visBans()) != len(a.fw.Bans) {
+		t.Fatal("esc while typing clears the filter")
+	}
+}
+
+func TestAllowRemovalShowsFadedRow(t *testing.T) {
+	a := fwApp(t)
+	a.cfocus, a.allowCur = stopAllow, 0
+	press(a, "u")
+	a.modal.sel = 0
+	a.modalKey("enter")
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "removing…") {
+		t.Fatalf("the row should show as removing while the job runs:\n%s", v)
+	}
+	a.onJob(sys.Event{Done: true})
+	if a.allowDel != "" || len(a.fw.Allow) != 0 {
+		t.Fatalf("after the job the row is gone: %q %d", a.allowDel, len(a.fw.Allow))
+	}
+}
+
+func TestUnblockShowsFadedRow(t *testing.T) {
+	a := fwApp(t)
+	a.fwCur = 0
+	a.askUnban()
+	a.modalKey("enter")
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "unblocking…") {
+		t.Fatalf("the ban row should show as unblocking while the job runs:\n%s", v)
+	}
+	a.onJob(sys.Event{Done: true})
+	if a.banDel != "" {
+		t.Fatal("the faded state ends with the job")
+	}
+}
+
+func TestSearchLineIsVisibleAndScrollsIntoView(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 40})
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "/ search: none") {
+		t.Fatalf("the Bans box should show that it can be searched:\n%s", v)
+	}
+	for _, h := range []int{22, 26, 30} { // short windows: the Bans box starts below the fold
+		a = fwApp(t)
+		a.Update(tea.WindowSizeMsg{Width: 110, Height: h})
+		a.fwScroll = 0
+		press(a, "/")
+		v := ansi.Strip(a.View())
+		if !strings.Contains(v, "╭─ Bans") || !strings.Contains(v, "/ search: [") {
+			t.Fatalf("height %d: opening the search must bring the top of the Bans box into view:\n%s", h, v)
+		}
+		press(a, "z", "z", "z") // nothing matches: the box must stay in view
+		if v = ansi.Strip(a.View()); !strings.Contains(v, "╭─ Bans") || !strings.Contains(v, "no ban matches") {
+			t.Fatalf("height %d: an empty result must keep the box in view:\n%s", h, v)
+		}
+	}
+}

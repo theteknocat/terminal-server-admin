@@ -32,11 +32,12 @@ type banDetail struct {
 
 // openBanDetail (enter on a ban): what is known at once is shown now, the database history and the owner fill in behind it.
 func (a *App) openBanDetail() tea.Cmd {
-	if a.fw == nil || len(a.fw.Bans) == 0 {
+	vis := a.visBans()
+	if len(vis) == 0 {
 		return nil
 	}
-	i := min(a.fwCur, len(a.fw.Bans)-1)
-	d := &banDetail{ban: a.fw.Bans[i], idx: i}
+	i := min(a.fwCur, len(vis)-1)
+	d := &banDetail{ban: vis[i], idx: i}
 	a.bdet = d
 	a.pager = &pager{title: "Ban · " + d.ban.IP, raw: true, more: []string{"1:B block address/range", "1:u unblock"}}
 	a.pager.extra = map[string]func() tea.Cmd{
