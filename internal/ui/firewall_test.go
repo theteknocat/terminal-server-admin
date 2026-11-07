@@ -722,3 +722,39 @@ func TestArrowsCrossBetweenAllowListAndBans(t *testing.T) {
 		t.Fatal("with an empty allow list, up from the first ban just scrolls")
 	}
 }
+
+func TestFirewallRefreshesWhenStaleAndKeepsSelection(t *testing.T) {
+	a := fwApp(t)
+	a.opts.Demo = false
+	a.fwAt = time.Now()
+	if a.fwStale() {
+		t.Fatal("fresh data is not stale")
+	}
+	a.fwAt = time.Now().Add(-time.Minute)
+	if !a.fwStale() {
+		t.Fatal("old data on the Firewall screen should refresh")
+	}
+	a.section = secSites
+	if a.fwStale() {
+		t.Fatal("no refresh while another screen is showing")
+	}
+	a.bd = &banDlg{}
+	if !a.fwStale() {
+		t.Fatal("a dialog that checks against the data keeps it fresh too")
+	}
+	a.bd = nil
+	a.section = secFirewall
+	a.fwCur = 1
+	sel := a.fw.Bans[1].IP
+	s := *a.fw
+	s.Bans = append([]firewall.Ban{{IP: "9.9.9.9", Rule: "tsa"}}, s.Bans...)
+	a.fwStore(fwMsg{s: s, quiet: true})
+	if a.fw.Bans[a.fwCur].IP != sel {
+		t.Fatalf("the selected ban must stay selected when the list shifts: %s", a.fw.Bans[a.fwCur].IP)
+	}
+	bad := firewall.Snapshot{Err: "boom"}
+	a.fwStore(fwMsg{s: bad, quiet: true})
+	if a.fw.Err != "" {
+		t.Fatal("a failed automatic refresh keeps the data on screen")
+	}
+}

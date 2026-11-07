@@ -53,7 +53,63 @@ func realFirewall(root string) func() firewall.Snapshot {
 	return func() firewall.Snapshot { return firewall.Gather(run, read) }
 }
 
-type fwMsg struct{ s firewall.Snapshot }
+type fwMsg struct {
+	s     firewall.Snapshot
+	quiet bool // an automatic refresh: a failed read keeps what is on screen
+}
+
+// fwEvery is how old the firewall data may get while it is being looked at (the Firewall screen or a dialog that checks against it).
+const fwEvery = 30 * time.Second
+
+// fwStale is true when the data is on screen (or being checked against) and older than fwEvery.
+func (a *App) fwStale() bool {
+	watching := a.section == secFirewall || a.bd != nil
+	return watching && !a.opts.Demo && a.fw != nil && !a.fwLoading && !a.busy() && !a.fwAt.IsZero() && time.Since(a.fwAt) >= fwEvery
+}
+
+// loadFirewallQuiet refreshes in the background; the screen keeps the old data, with no spinner.
+func (a *App) loadFirewallQuiet() tea.Cmd {
+	if a.fwLoading || a.src.Firewall == nil {
+		return nil
+	}
+	a.fwLoading = true
+	f := a.src.Firewall
+	return func() tea.Msg { return fwMsg{f(), true} }
+}
+
+// loadFirewallIfMissing loads the data for a dialog that opens before the Firewall screen ever did.
+func (a *App) loadFirewallIfMissing() tea.Cmd {
+	if a.fw == nil {
+		return a.loadFirewall()
+	}
+	return nil
+}
+
+// fwStore takes in new data. The selected ban and allowed address stay selected by identity, since the lists can change under the cursor.
+func (a *App) fwStore(m fwMsg) {
+	a.fwLoading, a.fwAt = false, time.Now()
+	if m.quiet && m.s.Err != "" && a.fw != nil && a.fw.Err == "" {
+		return
+	}
+	old := a.fw
+	a.fw, a.allowPend = &m.s, nil
+	if old != nil && a.fwCur < len(old.Bans) {
+		sel := old.Bans[a.fwCur]
+		for i, b := range m.s.Bans {
+			if b.IP == sel.IP && b.Jail == sel.Jail {
+				a.fwCur = i
+			}
+		}
+	}
+	if old != nil && a.allowCur < len(old.Allow) {
+		for i, x := range m.s.Allow {
+			if x.Addr == old.Allow[a.allowCur].Addr {
+				a.allowCur = i
+			}
+		}
+	}
+	a.fwCur = min(a.fwCur, max(0, len(m.s.Bans)-1))
+}
 
 // loadFirewall reads the state off the UI thread; the screen shows a spinner until fwMsg arrives.
 func (a *App) loadFirewall() tea.Cmd {
@@ -62,7 +118,7 @@ func (a *App) loadFirewall() tea.Cmd {
 	}
 	a.fwLoading = true
 	f := a.src.Firewall
-	return func() tea.Msg { return fwMsg{f()} }
+	return func() tea.Msg { return fwMsg{s: f()} }
 }
 
 // ensureFirewall starts the first load when the Firewall section comes on screen, and again after a change dropped the data.

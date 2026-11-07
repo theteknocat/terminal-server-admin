@@ -151,7 +151,8 @@ type App struct {
 	folds     foldState         // which collapsible boxes are open (kept only while the app runs)
 	stops     []int             // the focus stops of the current screen, in display order
 	allowPend *firewall.Allowed // an entry being saved: shown faded with a spinner until the new list arrives
-	allowCur  int               // selected row of the Never banned list
+	fwAt      time.Time         // when the firewall data last arrived
+	allowCur  int               // selected row of the Allow list
 	cfocus    int               // the stop that has the keyboard in the content pane
 	fwLoading bool
 	me        netip.Addr // the address this admin is logged in from (unknown = invalid)
@@ -267,6 +268,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.sample(a.samples)
 		}
 		if a.tick%40 == 0 {
+		if a.fwStale() {
+			cmds = append(cmds, a.loadFirewallQuiet())
+		}
 			cmds = append(cmds, a.loadServices())
 		}
 		if a.lg != nil && a.lg.live && a.section == secLogs && a.tick%logPollEv == 0 {
@@ -295,8 +299,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case jobMsg:
 		return a, a.onJob(m.ev)
 	case fwMsg:
-		a.fw, a.fwLoading, a.allowPend = &m.s, false, nil
-		a.fwCur = min(a.fwCur, max(0, len(m.s.Bans)-1))
+		a.fwStore(m)
 		return a, nil
 	case banHistMsg:
 		a.onBanDetail(m.ip, func(d *banDetail) { d.recs, d.recsDone = m.recs, true })
