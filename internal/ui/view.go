@@ -14,6 +14,9 @@ var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"
 
 func (a *App) spinner() string { return spinFrames[a.tick%len(spinFrames)] }
 
+// Version is the app version shown at the foot of the menu; main sets it.
+var Version = "dev"
+
 func (a *App) View() string {
 	if a.w < 72 || a.h < 20 {
 		return lipgloss.Place(max(a.w, 1), max(a.h, 1), lipgloss.Center, lipgloss.Center, "Terminal too small (need 72x20)")
@@ -197,7 +200,7 @@ func (a *App) sideLines(h int) []string {
 	for len(lines) < h-1 {
 		lines = append(lines, "")
 	}
-	return append(lines, fg(cDim).Render(" tsa 0.2"))
+	return append(lines, fg(cDim).Render(" tsa "+Version))
 }
 
 func (a *App) contentLines(w, h int) []string {

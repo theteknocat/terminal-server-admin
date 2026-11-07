@@ -13,7 +13,8 @@ import (
 	"tsa/internal/ui"
 )
 
-const version = "0.1.0"
+// version is shown by --version and at the foot of the menu; set at build time with -ldflags "-X main.version=..." if wanted.
+var version = "0.3.0"
 
 func main() {
 	root := flag.String("root", "", "use a fixture dir instead of the live system")
@@ -23,6 +24,7 @@ func main() {
 	ver := flag.Bool("version", false, "print version")
 	flag.Parse()
 	applyColor(*color)
+	ui.Version = version
 	if *ver {
 		fmt.Println("tsa", version)
 		return
