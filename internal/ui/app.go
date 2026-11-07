@@ -93,13 +93,14 @@ type modal struct {
 	sel     int
 	danger  bool
 	pick    func(i int) tea.Cmd
-	// optional text fields (a labelled input each): typing goes to the focused one; check, if set, vets them when the
-	// first button is chosen and returns what is wrong ("" = fine), which is shown and keeps the dialog open
+	// optional text fields (a labelled input each): typing goes to the focused one. live, if set, judges them as they
+	// are typed: its lines show under the fields and the first button works only while it is ready. corner, if set,
+	// draws a small indicator at the top right (a spinner while data loads).
 	labels []string
 	inputs []textinput.Model
 	at     int
-	check  func() string
-	err    string
+	live   func() ckResult
+	corner func() string
 }
 
 // focusInput moves the typing focus to field i.
@@ -267,10 +268,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.samples++
 			a.sample(a.samples)
 		}
-		if a.tick%40 == 0 {
 		if a.fwStale() {
 			cmds = append(cmds, a.loadFirewallQuiet())
 		}
+		if a.tick%40 == 0 {
 			cmds = append(cmds, a.loadServices())
 		}
 		if a.lg != nil && a.lg.live && a.section == secLogs && a.tick%logPollEv == 0 {
@@ -323,7 +324,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch m.String() {
 			case "esc", "enter", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c":
 			default: // anything else is typing
-				md.err = ""
 				md.inputs[md.at], _ = md.inputs[md.at].Update(m)
 				return a, nil
 			}
@@ -754,10 +754,8 @@ func (a *App) modalKey(k string) tea.Cmd {
 		case "left", "right":
 			return nil
 		case "enter":
-			if m.check != nil && m.sel == 0 {
-				if m.err = m.check(); m.err != "" {
-					return nil
-				}
+			if m.live != nil && m.sel == 0 && !m.live().ready {
+				return nil
 			}
 		}
 	}

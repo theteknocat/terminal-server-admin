@@ -202,7 +202,9 @@ func (a *App) modalView() string {
 	var btns []string
 	for i, b := range m.buttons {
 		st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if i == m.sel {
+		if i == 0 && m.live != nil && !m.live().ready { // not usable yet
+			st = lipgloss.NewStyle().Background(cSelBg).Foreground(cFaint).Padding(0, 2)
+		} else if i == m.sel {
 			c := cAccent
 			if m.danger {
 				c = cRed
@@ -230,8 +232,23 @@ func (a *App) modalView() string {
 			}
 			lines = append(lines, "  "+lab+"["+pad(in.View(), in.Width+1)+"]")
 		}
-		if m.err != "" {
-			lines = append(lines, "", "  "+fg(cRed).Render(m.err))
+		if m.live != nil {
+			r := m.live()
+			c := cAmber
+			if r.bad {
+				c = cRed
+			}
+			lines = append(lines, "")
+			for _, ln := range r.lines {
+				for _, w := range wrap(ln, iw-4) {
+					lines = append(lines, "  "+fg(c).Render(w))
+				}
+			}
+		}
+	}
+	if m.corner != nil { // top right, on the heading line
+		if c := m.corner(); c != "" && len(lines) > 1 {
+			lines[1] += strings.Repeat(" ", max(1, iw+1-lipgloss.Width(lines[1])-lipgloss.Width(c))) + c
 		}
 	}
 	help := "  ←/→ choose   enter confirm   esc cancel"

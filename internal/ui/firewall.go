@@ -63,7 +63,7 @@ const fwEvery = 30 * time.Second
 
 // fwStale is true when the data is on screen (or being checked against) and older than fwEvery.
 func (a *App) fwStale() bool {
-	watching := a.section == secFirewall || a.bd != nil
+	watching := a.section == secFirewall || a.bd != nil || (a.modal != nil && a.modal.live != nil)
 	return watching && !a.opts.Demo && a.fw != nil && !a.fwLoading && !a.busy() && !a.fwAt.IsZero() && time.Since(a.fwAt) >= fwEvery
 }
 

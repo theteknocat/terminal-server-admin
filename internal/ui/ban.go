@@ -73,7 +73,7 @@ func (a *App) openBan(ip, note, from string) tea.Cmd {
 	d := &banDlg{from: from, target: newInput(ip, 36, 60), note: newInput(note, 36, 120)}
 	d.focus()
 	a.bd = d
-	return a.banLookup()
+	return tea.Batch(a.banLookup(), a.loadFirewallIfMissing())
 }
 
 // banLookup starts the owner/range lookup for whatever the address field holds.
@@ -265,6 +265,10 @@ func (a *App) bdRun() tea.Cmd {
 		d.msg = err.Error()
 		return nil
 	}
+	ck, _, ov := a.blockCheck(d.target.Value())
+	if !ck.ready { // still loading, or the address collides with the Allow list: the button does nothing
+		return nil
+	}
 	if firewall.Wide(p) && !d.wideOK {
 		d.wideOK = true
 		d.msg = fmt.Sprintf("/%d is a wide range: choose Block again to confirm", p.Bits())
@@ -283,7 +287,11 @@ func (a *App) bdRun() tea.Cmd {
 	}
 	notes := firewall.WithNote(cur, p, n)
 	a.bd = nil
-	return a.run(jobSpec{title: "Block " + p.String(), target: "fw:" + p.String(), okMsg: "Blocked " + p.String(), script: firewall.BanScript(p, notes),
+	script := firewall.BanScript(p, notes)
+	if len(ov.Drop) > 0 { // the block first, then the allowed entries it replaces
+		script += firewall.AllowScript(a.fw.AllowBase, removeAllowed(a.fw.Allow, ov.Drop))
+	}
+	return a.run(jobSpec{title: "Block " + p.String(), target: "fw:" + p.String(), okMsg: "Blocked " + p.String(), script: script,
 		show: "firewall-cmd --permanent --ipset=" + firewall.SetName(p) + " --add-entry=" + p.String() + " (+ runtime), note saved to " + firewall.NotesPath,
 		onOK: func() tea.Cmd {
 			if a.opts.Demo && a.fw != nil {
@@ -292,6 +300,7 @@ func (a *App) bdRun() tea.Cmd {
 					shown = p.Addr().String()
 				}
 				a.fw.Notes = notes
+				a.fw.Allow = removeAllowed(a.fw.Allow, ov.Drop)
 				a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: shown, Rule: "tsa", Prefix: p, Note: notes[p.String()]})
 				return nil
 			}
@@ -326,9 +335,23 @@ func (a *App) bdView() string {
 	if !tight {
 		l = append(l, "")
 	}
-	l = append(l, "  "+fg(cAccent).Bold(true).Render("Block an address or range"))
+	head := "  " + fg(cAccent).Bold(true).Render("Block an address or range")
+	if c := a.fwCorner(); c != "" { // top right: loading, or the firewall state can't be read
+		head += strings.Repeat(" ", max(1, iw+1-lipgloss.Width(head)-lipgloss.Width(c))) + c
+	}
+	l = append(l, head)
 	l = gap(l)
 	l = append(l, field(banTarget, "Address / range", d.target), field(banNote, "Note", d.note))
+	ck, _, _ := a.blockCheck(d.target.Value())
+	for _, ln := range ck.lines {
+		c := cAmber
+		if ck.bad {
+			c = cRed
+		}
+		for _, w := range wrap(ln, iw-4) {
+			l = append(l, "  "+fg(c).Render(w))
+		}
+	}
 	l = gap(l)
 	switch {
 	case d.looking:
@@ -395,7 +418,9 @@ func (a *App) bdView() string {
 	var btns []string
 	for i, b := range banButtons {
 		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if d.isButtons() && i == d.btn {
+		if i == 0 && !ck.ready { // not usable yet: the firewall data is loading, or the address collides with the Allow list
+			s = lipgloss.NewStyle().Background(cSelBg).Foreground(cFaint).Padding(0, 2)
+		} else if d.isButtons() && i == d.btn {
 			s = lipgloss.NewStyle().Background(cRed).Foreground(cDark).Bold(true).Padding(0, 2)
 			if i == 1 {
 				s = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)

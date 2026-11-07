@@ -487,7 +487,7 @@ func TestCollapsibleBoxes(t *testing.T) {
 	}
 	press(a, "tab")
 	if a.cfocus != stopAllow {
-		t.Fatalf("tab should move to the Never banned list, got %d", a.cfocus)
+		t.Fatalf("tab should move to the Allow list, got %d", a.cfocus)
 	}
 	press(a, "tab")
 	if a.cfocus != stopBans {
@@ -644,7 +644,7 @@ func TestNeverBannedAddAndRemove(t *testing.T) {
 	a := fwApp(t)
 	a.cfocus = stopAllow
 	if !strings.Contains(ansi.Strip(a.View()), "Allow list (1)") {
-		t.Fatal("the Never banned box should list the demo entry")
+		t.Fatal("the Allow list box should list the demo entry")
 	}
 	press(a, "a")
 	if a.modal == nil || len(a.modal.inputs) != 2 {
@@ -652,12 +652,12 @@ func TestNeverBannedAddAndRemove(t *testing.T) {
 	}
 	a.modal.inputs[0].SetValue("nonsense")
 	press(a, "enter")
-	if a.modal == nil || a.modal.err == "" {
-		t.Fatal("a bad address must keep the dialog open with a message")
+	if a.modal == nil || a.job != nil {
+		t.Fatal("an incomplete address must keep the dialog open and start nothing")
 	}
 	a.modal.inputs[0].SetValue("203.0.113.7")
 	press(a, "enter")
-	if a.modal == nil || !strings.Contains(a.modal.err, "already") {
+	if a.modal == nil || a.job != nil || !strings.Contains(strings.Join(a.modal.live().lines, " "), "already") {
 		t.Fatal("a duplicate must be refused")
 	}
 	a.modal.inputs[0].SetValue("198.51.100.4")
@@ -720,6 +720,75 @@ func TestArrowsCrossBetweenAllowListAndBans(t *testing.T) {
 	press(a, "up")
 	if a.cfocus != stopBans {
 		t.Fatal("with an empty allow list, up from the first ban just scrolls")
+	}
+}
+
+func TestAllowAndBlockCheckAgainstTheOtherList(t *testing.T) {
+	a := fwApp(t)
+	// allow an address that is banned: its ban goes with it
+	press(a, "a")
+	a.modal.inputs[0].SetValue("203.0.113.9")
+	if r := a.modal.live(); !r.ready || !strings.Contains(strings.Join(r.lines, " "), "lifts the ban on 203.0.113.9") {
+		t.Fatalf("allowing a banned address should lift the ban: %+v", r)
+	}
+	nb := len(a.fw.Bans)
+	press(a, "enter")
+	a.onJob(sys.Event{Done: true})
+	if len(a.fw.Bans) != nb-1 || len(a.fw.Allow) != 2 {
+		t.Fatalf("ban lifted and address allowed: bans %d, allow %d", len(a.fw.Bans), len(a.fw.Allow))
+	}
+	// inside a hand-made range: refused outright
+	press(a, "a")
+	a.modal.inputs[0].SetValue("192.0.2.5")
+	if r := a.modal.live(); r.ready || !r.bad {
+		t.Fatalf("an address inside a blocked range can't be allowed: %+v", r)
+	}
+	press(a, "enter")
+	if a.modal == nil || a.busy() {
+		t.Fatal("the button must do nothing while the check fails")
+	}
+	a.modal = nil
+	// block an allowed address: it leaves the Allow list
+	a.openBan("203.0.113.7", "", "manual")
+	if ck, _, _ := a.blockCheck("203.0.113.7"); !ck.ready || len(ck.lines) != 1 {
+		t.Fatalf("blocking an allowed address should say it removes it: %+v", ck)
+	}
+	a.bd.at = a.bd.stops() - 1
+	press(a, "enter")
+	a.onJob(sys.Event{Done: true})
+	for _, x := range a.fw.Allow {
+		if x.Addr == "203.0.113.7" {
+			t.Fatal("the blocked address must leave the Allow list")
+		}
+	}
+	// block inside a wider allowed range: refused
+	a.fw.Allow = append(a.fw.Allow, firewall.Allowed{Addr: "198.51.100.0/24"})
+	if ck, _, _ := a.blockCheck("198.51.100.50"); ck.ready || !ck.bad {
+		t.Fatalf("blocking inside an allowed range must be refused: %+v", ck)
+	}
+}
+
+func TestDialogWaitsForFirewallData(t *testing.T) {
+	a := fwApp(t)
+	a.fw = nil
+	a.fwLoading = false
+	cmd := a.openBan("203.0.113.50", "", "logs")
+	if cmd == nil || !a.fwLoading {
+		t.Fatal("opening the dialog without data should start a load")
+	}
+	a.bd.at = a.bd.stops() - 1
+	press(a, "enter")
+	if a.bd == nil || a.job != nil {
+		t.Fatal("Block must wait for the data")
+	}
+	drain(a, cmd)
+	if a.fw == nil {
+		t.Fatal("data should have arrived")
+	}
+	a.bd.at = a.bd.stops() - 1
+	press(a, "enter")
+	if a.job == nil {
+		t.Fatal("with the data in and no collision, Block works")
 	}
 }
 

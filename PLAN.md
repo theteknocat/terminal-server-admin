@@ -274,7 +274,7 @@ selected row (fail2ban rows via `fail2ban-client set <jail> unbanip`; hand-made 
 Lookup: RDAP via rdap.org (registered block, owner) and Team Cymru DNS TXT (announced prefix, ASN); the dialog offers this
 address / registered block / announced prefix and copies the pick into the address field. Guards: refuses loopback/private/
 link-local, wider than /8 (v4) or /32 (v6), and any range containing this session's address (`SSH_CONNECTION`, else `who am i`;
-unknown = no guard); /16 or wider (v6 /48) needs Block pressed twice. Allowlist built (Firewall screen, "Never banned" box, `a` adds the session address, `u` removes; drop-in `jail.d/99-tsa-allow.local`, `fail2ban-client -t` then `reload`; no expiry by decision). Not built: IP search, `B` inside the
+unknown = no guard); /16 or wider (v6 /48) needs Block pressed twice. Allowlist built (Firewall screen, "Allow list" box, `a` adds the session address, `u` removes; drop-in `jail.d/99-tsa-allow.local`, `fail2ban-client -t` then `reload`; no expiry by decision). Not built: IP search, `B` inside the
 log detail view. The Firewall screen loads in the background with a spinner (`ensureFirewall`).
 
 ## Testing
