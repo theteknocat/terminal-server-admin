@@ -181,8 +181,9 @@ func TestBanTimesClustersHistory(t *testing.T) {
 		t.Errorf("%v", m)
 	}
 	bans := []Ban{{IP: "195.178.110.1"}, {IP: "195.178.110.9"}, {IP: "195.178.110.31"}, {IP: "45.148.10.5"}, {IP: "216.25.88.0/21"}, {IP: "45.148.10.6"}}
-	if got := Clusters(bans, 3); len(got) != 1 || got[0] != "195.178.110.0/24 ×3" {
-		t.Errorf("%v", got)
+	SortBans(bans)
+	if got := Groups(bans, 3); !reflect.DeepEqual(got, []int{GroupNone, GroupNone, GroupStart, GroupMid, GroupEnd, GroupNone}) {
+		t.Errorf("%v %v", got, bans)
 	}
 	r := ParseHistory(`[{"jail":"tsa-probes","time":1794010019,"bantime":86400,"count":2,"matches":["1.2.3.4 - - [x] \"GET /wp-json/ HTTP/1.1\" 444 0"]}]`)
 	if len(r) != 1 || r[0].Count != 2 || r[0].Length != 24*time.Hour || len(r[0].Matches) != 1 {

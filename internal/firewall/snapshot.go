@@ -1,7 +1,6 @@
 package firewall
 
 import (
-	"fmt"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -189,6 +188,7 @@ func Gather(run func(name string, args ...string) (string, error), read func(pat
 		}
 	}
 	s.Bans = dropJailRules(s.Bans)
+	SortBans(s.Bans)
 	return s
 }
 
@@ -298,40 +298,65 @@ func ParseBanTimes(out string) map[string][2]time.Time {
 	return m
 }
 
-// Clusters lists the /24 networks (IPv4) holding at least min bans, biggest first, as "a.b.c.0/24 ×n".
-func Clusters(bans []Ban, min int) []string {
-	count := map[string]int{}
-	for _, b := range bans {
-		if strings.Contains(b.IP, "/") {
-			continue
-		}
-		a, err := netip.ParseAddr(b.IP)
-		if err != nil || !a.Is4() {
-			continue
-		}
-		count[netip.PrefixFrom(a, 24).Masked().String()]++
+// Network24 is the /24 network of a single IPv4 address (not of a CIDR entry).
+func Network24(ip string) (netip.Prefix, bool) {
+	if strings.Contains(ip, "/") {
+		return netip.Prefix{}, false
 	}
-	type kv struct {
-		k string
-		n int
+	a, err := netip.ParseAddr(ip)
+	if err != nil || !a.Is4() {
+		return netip.Prefix{}, false
 	}
-	var l []kv
-	for k, n := range count {
-		if n >= min {
-			l = append(l, kv{k, n})
+	return netip.PrefixFrom(a, 24).Masked(), true
+}
+
+// SortBans orders bans by address, so bans from one network sit next to each other.
+func SortBans(bans []Ban) {
+	base := func(b Ban) netip.Addr {
+		a, err := netip.ParseAddr(strings.SplitN(b.IP, "/", 2)[0])
+		if err != nil {
+			return netip.Addr{}
 		}
+		return a
 	}
-	sort.Slice(l, func(i, j int) bool {
-		if l[i].n != l[j].n {
-			return l[i].n > l[j].n
+	sort.SliceStable(bans, func(i, j int) bool {
+		if c := base(bans[i]).Compare(base(bans[j])); c != 0 {
+			return c < 0
 		}
-		return l[i].k < l[j].k
+		return bans[i].IP < bans[j].IP
 	})
-	var out []string
-	for _, e := range l {
-		out = append(out, fmt.Sprintf("%s ×%d", e.k, e.n))
+}
+
+// Group kinds for Groups.
+const (
+	GroupNone = iota
+	GroupStart
+	GroupMid
+	GroupEnd
+)
+
+// Groups marks, for each ban, whether it is part of a run of at least min neighbouring single IPv4 bans in one /24
+// (bans must already be sorted): the first, a middle one or the last of the run.
+func Groups(bans []Ban, min int) []int {
+	kinds := make([]int, len(bans))
+	for i := 0; i < len(bans); {
+		n, ok := Network24(bans[i].IP)
+		j := i + 1
+		for ok && j < len(bans) {
+			if m, ok2 := Network24(bans[j].IP); !ok2 || m != n {
+				break
+			}
+			j++
+		}
+		if ok && j-i >= min {
+			kinds[i], kinds[j-1] = GroupStart, GroupEnd
+			for k := i + 1; k < j-1; k++ {
+				kinds[k] = GroupMid
+			}
+		}
+		i = j
 	}
-	return out
+	return kinds
 }
 
 // readConfig asks fail2ban for a jail's settings. Anything it can't answer is left out (HasCfg stays false if nothing came back).

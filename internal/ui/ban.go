@@ -35,7 +35,9 @@ type banDlg struct {
 	at, btn      int
 	wideOK       bool // the wide-range warning was shown and the user pressed Block again
 	msg          string
-	links        []string // http(s) links found in the log line (user agent, referer, request)
+	links        []string   // http(s) links found in the log line (user agent, referer, request)
+	seed         netip.Addr // a member address to look up when the field holds a network (the lookup then describes a real host)
+	extra        *banChoice // the network the dialog was opened for, offered among the choices
 }
 
 const (
@@ -81,6 +83,9 @@ func (a *App) banLookup() tea.Cmd {
 		return nil
 	}
 	ip := p.Addr()
+	if d.seed.IsValid() {
+		ip, d.seed = d.seed, netip.Addr{}
+	}
 	if d.ip == ip && (d.looking || d.info != nil) {
 		return nil
 	}
@@ -102,6 +107,9 @@ func (a *App) onLookup(m lookupMsg) {
 	d.looking, d.info = false, &m.info
 	single := netip.PrefixFrom(m.ip, m.ip.BitLen())
 	d.choices = []banChoice{{"This address only", m.ip.String()}}
+	if d.extra != nil && d.extra.val != m.ip.String() {
+		d.choices = append(d.choices, *d.extra)
+	}
 	add := func(label string, p netip.Prefix) {
 		if p.IsValid() && p != single && !(len(d.choices) > 1 && d.choices[len(d.choices)-1].val == p.String()) {
 			d.choices = append(d.choices, banChoice{label, p.String()})
@@ -431,4 +439,31 @@ func (a *App) bdMouse(wheel, lx, ly int, inDlg bool) tea.Cmd {
 // hyperlink makes text a terminal hyperlink (OSC 8) to url, so ctrl+click opens the whole link even when the text is cut short.
 func hyperlink(url, text string) string {
 	return "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\"
+}
+
+// banNetwork (B on a ban in the list) opens the Block dialog for the selected ban's whole /24 network, with the lookup
+// describing that ban's address.
+func (a *App) banNetwork() tea.Cmd {
+	if a.fw == nil || len(a.fw.Bans) == 0 {
+		return nil
+	}
+	b := a.fw.Bans[min(a.fwCur, len(a.fw.Bans)-1)]
+	ip := strings.SplitN(b.IP, "/", 2)[0]
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return nil
+	}
+	net, ok := firewall.Network24(b.IP)
+	if !ok { // IPv6 or a range already: nothing to widen, block it as it is
+		return a.openBan(b.IP, "", "manual")
+	}
+	if !a.canWrite() {
+		a.note("Writes are disabled in --dry-run / fixture mode")
+		return nil
+	}
+	d := &banDlg{from: "manual", target: newInput(net.String(), 36, 60), note: newInput("", 36, 120), seed: addr,
+		extra: &banChoice{"This /24 network", net.String()}}
+	d.focus()
+	a.bd = d
+	return a.banLookup()
 }

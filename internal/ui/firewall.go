@@ -210,17 +210,28 @@ func (a *App) fwLines(w, h int) []string {
 				rows = append(rows, brow{b.IP, src, started, expires, note})
 				aw, sw, dw, ew = max(aw, len([]rune(b.IP))+2), max(sw, len([]rune(src))+2), max(dw, len([]rune(started))+2), max(ew, len([]rune(expires))+2)
 			}
-			l := []string{"  " + fg(cFaint).Render(pad("ADDRESS", aw)+pad("SOURCE", sw)+pad("STARTED", dw)+pad("EXPIRES", ew)+"NOTE")}
+			kinds := firewall.Groups(s.Bans, 3)
+			var l []string
+			grouped := false
+			for _, k := range kinds {
+				grouped = grouped || k != firewall.GroupNone
+			}
+			if grouped { // a hint above the list, only when there is a group to explain
+				for _, p := range wrap("Bans bracketed together share a network: press B on one to block the whole network.", max(10, in-2)) {
+					l = append(l, "  "+fg(cMute).Render(p))
+				}
+				l = append(l, "")
+			}
+			l = append(l, "  "+fg(cFaint).Render(pad("ADDRESS", aw)+pad("SOURCE", sw)+pad("STARTED", dw)+pad("EXPIRES", ew)+"NOTE"))
 			for i, r := range rows {
+				// the bracket takes the second column of the two the list reserves for the selection marker, so nothing shifts
+				br := fg(cAmber).Render(map[int]string{firewall.GroupNone: " ", firewall.GroupStart: "╭", firewall.GroupMid: "│", firewall.GroupEnd: "╰"}[kinds[i]])
 				txt := fg(cText).Render(pad(r.addr, aw)) + fg(cMute).Render(pad(r.src, sw)+pad(r.started, dw)+pad(r.expires, ew)+r.note)
 				if i == a.fwCur && a.focus == focusContent && a.cfocus == stopBans { // same marker as the other screens; the other boxes are indented to line up with it
-					l = append(l, tag(i)+onBg(fg(cAccent).Render("▌ ")+txt, in, cSelBg))
+					l = append(l, tag(i)+onBg(fg(cAccent).Render("▌")+br+txt, in, cSelBg))
 				} else {
-					l = append(l, tag(i)+"  "+txt)
+					l = append(l, tag(i)+" "+br+txt)
 				}
-			}
-			if cl := firewall.Clusters(s.Bans, 3); len(cl) > 0 {
-				l = append(l, "", "  "+fg(cFaint).Render("Several bans in one /24 (enter on one, then B, can block the owner's whole range): ")+fg(cAmber).Render(trunc(strings.Join(cl, "   "), max(10, in-90))))
 			}
 			return l
 		}},
@@ -237,7 +248,8 @@ func (a *App) fwLines(w, h int) []string {
 			if strings.HasPrefix(ln, tag(a.fwCur)) {
 				top, bottom := i, i
 				if a.fwCur == 0 {
-					top = i - 2 // the box's title and header row
+					for top = i; top > 0 && !strings.Contains(ansi.Strip(l[top]), "╭─ Bans"); top-- { // back up to the box's title line
+					}
 				}
 				if a.fwCur == len(s.Bans)-1 {
 					for j := i + 1; j < len(l); j++ { // down to the box's bottom border (the cluster hint can sit in between)
@@ -307,6 +319,10 @@ func (a *App) fwKey(k string) tea.Cmd {
 		a.fwScroll, a.fwCur = 0, 0
 	case "end", "G", "alt+right":
 		a.fwScroll, a.fwCur = 100000, max(0, n-1)
+	case "B": // block the whole /24 network of the selected ban
+		if a.cfocus == stopBans {
+			return a.banNetwork()
+		}
 	case "r":
 		return a.loadFirewall() // the old data stays on screen until the new arrives
 	case "b":

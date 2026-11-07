@@ -371,7 +371,7 @@ func TestBansColumnsFitTheirLongestValue(t *testing.T) {
 		}
 	}
 	if i, j := strings.Index(hdr, "STARTED"), strings.Index(row, "2026-11-05"); i < 0 || i != j {
-		t.Errorf("ADDED header (col %d) and the dates (col %d) must line up", i, j)
+		t.Errorf("STARTED header (col %d) and the dates (col %d) must line up", i, j)
 	}
 }
 
@@ -570,5 +570,68 @@ func TestPHPExtensionsCollapse(t *testing.T) {
 	press(a, " ")
 	if v := ansi.Strip(a.View()); !strings.Contains(v, "▸ Extensions") || strings.Contains(v, "mbstring") {
 		t.Errorf("space should collapse the extensions:\n%s", v)
+	}
+}
+
+func TestBansGroupedByNetwork(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 80})
+	a.fw.Bans = nil
+	for _, ip := range []string{"45.148.10.5", "195.178.110.4", "195.178.110.9", "195.178.110.31", "45.148.10.18", "8.8.4.4", "45.148.10.77", "45.148.10.200"} {
+		a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: ip, Jail: "tsa-probes"})
+	}
+	firewall.SortBans(a.fw.Bans) // as Gather does
+	v := ansi.Strip(a.View())
+	lines := strings.Split(v, "\n")
+	find := func(ip string) string {
+		for _, ln := range lines {
+			if strings.Contains(ln, ip+" ") {
+				return ln
+			}
+		}
+		t.Fatalf("%s not shown:\n%s", ip, v)
+		return ""
+	}
+	// two groups follow each other (45.148.10.x ×4 then 195.178.110.x ×3): the closing and the opening bracket separate them
+	for ip, want := range map[string]string{"45.148.10.5": "╭", "45.148.10.18": "│", "45.148.10.200": "╰", "195.178.110.4": "╭", "195.178.110.31": "╰"} {
+		ln := find(ip)
+		i := strings.Index(ln, ip)
+		if !strings.Contains(ln[i-3:i], want) {
+			t.Errorf("%s should carry %q in the marker columns: %q", ip, want, ln)
+		}
+	}
+	if ln := find("8.8.4.4"); strings.ContainsAny(ln, "╭│╰") && strings.Contains(ln[strings.Index(ln, "8.8.4.4")-3:], "╭") {
+		t.Errorf("a lone ban gets no bracket: %q", ln)
+	}
+	// nothing shifts: the address starts in the same column as the header and as the other boxes' text
+	col := func(s, sub string) int { return len([]rune(s[:strings.Index(s, sub)])) }
+	if col(find("8.8.4.4"), "8.8.4.4") != col(find("195.178.110.4"), "195.178.110.4") {
+		t.Error("grouped and ungrouped rows must start in the same column")
+	}
+	if !strings.Contains(v, "bracketed together share a network") {
+		t.Error("the hint above the list is missing")
+	}
+	a.fw.Bans = a.fw.Bans[:1]
+	if strings.Contains(ansi.Strip(a.View()), "bracketed together") {
+		t.Error("no groups, no hint")
+	}
+}
+
+func TestBlockWholeNetworkFromTheList(t *testing.T) {
+	a := fwApp(t)
+	a.fw.Bans = []firewall.Ban{{IP: "195.178.110.4", Jail: "tsa-probes"}, {IP: "195.178.110.9", Jail: "tsa-probes"}}
+	a.fwCur = 1
+	cmd := a.banNetwork()
+	if a.bd == nil || a.bd.target.Value() != "195.178.110.0/24" {
+		t.Fatalf("B should open the dialog with the /24: %+v", a.bd)
+	}
+	drain(a, cmd)
+	got := []string{}
+	for _, c := range a.bd.choices {
+		got = append(got, c.label+" "+c.val)
+	}
+	joined := strings.Join(got, "|")
+	if !strings.Contains(joined, "This address only 195.178.110.9") || !strings.Contains(joined, "This /24 network 195.178.110.0/24") {
+		t.Errorf("the lookup should describe the selected address and offer the /24: %v", got)
 	}
 }
