@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fx(t *testing.T, n string) string {
@@ -171,5 +172,31 @@ func TestJailRichRulesAreNotListedTwice(t *testing.T) {
 	got := dropJailRules(bans)
 	if len(got) != 3 || got[0].IP != "192.0.2.7" || got[1].Jail != "tsa-probes" {
 		t.Errorf("%+v", got)
+	}
+}
+
+func TestBanTimesClustersHistory(t *testing.T) {
+	m := ParseBanTimes("74.248.37.250\t2026-11-05 23:59:46 + 86400 = 2026-11-06 23:59:46\n167.172.201.114\t2026-11-06 00:25:40 + 86400 = 2026-11-07 00:25:40\n")
+	if b := m["74.248.37.250"]; b[1].Sub(b[0]) != 24*time.Hour || b[0].Hour() != 23 {
+		t.Errorf("%v", m)
+	}
+	bans := []Ban{{IP: "195.178.110.1"}, {IP: "195.178.110.9"}, {IP: "195.178.110.31"}, {IP: "45.148.10.5"}, {IP: "216.25.88.0/21"}, {IP: "45.148.10.6"}}
+	if got := Clusters(bans, 3); len(got) != 1 || got[0] != "195.178.110.0/24 ×3" {
+		t.Errorf("%v", got)
+	}
+	r := ParseHistory(`[{"jail":"tsa-probes","time":1794010019,"bantime":86400,"count":2,"matches":["1.2.3.4 - - [x] \"GET /wp-json/ HTTP/1.1\" 444 0"]}]`)
+	if len(r) != 1 || r[0].Count != 2 || r[0].Length != 24*time.Hour || len(r[0].Matches) != 1 {
+		t.Errorf("%+v", r)
+	}
+	if History(func(string, ...string) (string, error) { return "", nil }, "not an ip") != nil {
+		t.Error("an invalid address must not reach the command")
+	}
+}
+
+func TestNewBlocksRecordTheTime(t *testing.T) {
+	p, _ := ParseTarget("8.8.8.8")
+	n := WithNote(nil, p, Note{})[p.String()]
+	if _, err := time.Parse("2006-01-02 15:04", n.Added); err != nil {
+		t.Errorf("Added %q should be date and time", n.Added)
 	}
 }

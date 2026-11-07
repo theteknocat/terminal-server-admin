@@ -16,7 +16,7 @@ const NotesPath = "/etc/tsa/bans.json"
 // Note is what we remember about one banned address or range.
 type Note struct {
 	Note  string `json:"note,omitempty"`
-	Added string `json:"added"`           // YYYY-MM-DD
+	Added string `json:"added"`           // YYYY-MM-DD HH:MM (blocks made before 2026-11-06 have the date only)
 	From  string `json:"from,omitempty"`  // "logs" or "manual"
 	Owner string `json:"owner,omitempty"` // from the lookup, if one ran
 }
@@ -130,7 +130,7 @@ func WithNote(notes map[string]Note, p netip.Prefix, n Note) map[string]Note {
 		m[k] = v
 	}
 	if n.Added == "" {
-		n.Added = time.Now().Format("2006-01-02")
+		n.Added = time.Now().Format("2006-01-02 15:04")
 	}
 	m[p.String()] = n
 	return m

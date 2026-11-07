@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -284,13 +285,13 @@ func TestLastBanShowsItsBoxBottom(t *testing.T) {
 	a := fwApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 110, Height: 24}) // too short for everything
 	for i := 0; i < 6; i++ {
-		a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: fmt.Sprintf("192.0.2.%d", i+10), Rule: "tsa"})
+		a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: fmt.Sprintf("198.51.%d.1", i+10), Rule: "tsa"}) // different /24s: no cluster hint under the table
 	}
 	for i := 0; i < len(a.fw.Bans)+2; i++ {
 		press(a, "down")
 	}
 	lines := strings.Split(ansi.Strip(a.View()), "\n")
-	last := fmt.Sprintf("192.0.2.%d", 15)
+	last := "198.51.15.1"
 	at := -1
 	for i, ln := range lines {
 		if strings.Contains(ln, last) {
@@ -344,5 +345,69 @@ func TestOverviewSiteTypeIconsFollowNerdSetting(t *testing.T) {
 	a.nerd = false
 	if !strings.Contains(strings.Join(a.sitesCard(60), "\n"), "λ") {
 		t.Error("without Nerd Fonts the plain icons stay")
+	}
+}
+
+func TestBansColumnsFitTheirLongestValue(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: "118.194.228.239", Jail: "nginx-bad-request"},
+		firewall.Ban{IP: "216.25.88.0/21", Rule: "tsa", Note: firewall.Note{Added: "2026-11-05", From: "logs", Note: "scanner"}})
+	for _, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
+		if i := strings.Index(ln, "fail2ban nginx-bad-request"); i >= 0 && !strings.Contains(ln[i:], "fail2ban nginx-bad-request  ") {
+			t.Errorf("the source column must leave a gap after its longest value: %q", ln)
+		}
+	}
+	hdr, row := "", ""
+	for _, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
+		if strings.Contains(ln, "ADDRESS") {
+			hdr = ln
+		}
+		if strings.Contains(ln, "2026-11-05") {
+			row = ln
+		}
+	}
+	if i, j := strings.Index(hdr, "STARTED"), strings.Index(row, "2026-11-05"); i < 0 || i != j {
+		t.Errorf("ADDED header (col %d) and the dates (col %d) must line up", i, j)
+	}
+}
+
+func TestBanDetail(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 40})
+	a.fw.Bans[0].Since = time.Now().Add(-time.Hour)
+	a.fw.Bans[0].Until = time.Now().Add(23 * time.Hour)
+	cmd := a.openBanDetail()
+	if a.pager == nil || !strings.HasPrefix(a.pager.title, "Ban · ") {
+		t.Fatal("enter on a ban should open its detail")
+	}
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "looking up") || !strings.Contains(v, "reading fail2ban") {
+		t.Errorf("the pieces still on their way should say so:\n%s", v)
+	}
+	drain(a, cmd)
+	v := ansi.Strip(a.View())
+	for _, want := range []string{"Example Hosting", "What triggered the latest ban", "wp-json", "Bans of this address", "in 22h", "Expires"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("%q missing from the ban detail:\n%s", want, v)
+		}
+	}
+	press(a, "B")
+	if a.pager != nil || a.bd == nil || a.bd.target.Value() != a.fw.Bans[0].IP {
+		t.Error("B in the detail should open the block dialog for that address")
+	}
+	a.bd = nil
+	a.openBanDetail()
+	press(a, "u")
+	if a.pager != nil || a.modal == nil || !strings.Contains(a.modal.title, "Unblock") {
+		t.Error("u in the detail should ask to unblock")
+	}
+}
+
+func TestUntilWording(t *testing.T) {
+	n := time.Now()
+	for d, want := range map[time.Duration]string{-time.Minute: "due", 20 * time.Minute: "in 19m", 5*time.Hour + 30*time.Minute: "in 5h 2", 50 * time.Hour: "in 2d 1"} {
+		if got := until(n.Add(d)); !strings.HasPrefix(got, want) && got != want {
+			t.Errorf("%v -> %q, want prefix %q", d, got, want)
+		}
 	}
 }

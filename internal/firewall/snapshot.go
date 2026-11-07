@@ -1,21 +1,24 @@
 package firewall
 
 import (
+	"fmt"
 	"net/netip"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Ban is one blocked address: a fail2ban ban (Jail set) or a manual firewalld rich rule (Jail empty).
 type Ban struct {
-	IP     string // address or CIDR as shown
-	Jail   string // fail2ban jail; "" for the others
-	Rule   string // "tsa" for an entry of our ipset, else the text of a hand-made rich rule
-	Prefix netip.Prefix
-	Note   Note // tsa bans only
+	IP           string // address or CIDR as shown
+	Jail         string // fail2ban jail; "" for the others
+	Rule         string // "tsa" for an entry of our ipset, else the text of a hand-made rich rule
+	Prefix       netip.Prefix
+	Note         Note      // tsa bans only
+	Since, Until time.Time // fail2ban bans: when the ban started and ends (server time)
 }
 
 // PortRow is one line of the ports table.
@@ -163,8 +166,12 @@ func Gather(run func(name string, args ...string) (string, error), read func(pat
 			j.Name = name
 		}
 		s.Jails = append(s.Jails, j)
+		times := map[string][2]time.Time{}
+		if to, err := run("fail2ban-client", "get", name, "banip", "--with-time"); err == nil {
+			times = ParseBanTimes(to)
+		}
 		for _, ip := range j.Banned {
-			s.Bans = append(s.Bans, Ban{IP: ip, Jail: j.Name})
+			s.Bans = append(s.Bans, Ban{IP: ip, Jail: j.Name, Since: times[ip][0], Until: times[ip][1]})
 		}
 	}
 	s.Bans = dropJailRules(s.Bans)
@@ -255,5 +262,60 @@ func portRows(via map[int]string, ls []Listener) []PortRow {
 		out = append(out, *r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	return out
+}
+
+var banTimeRe = regexp.MustCompile(`^(\S+)\s+(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \+ \d+ = (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)`)
+
+// ParseBanTimes reads `fail2ban-client get <jail> banip --with-time`: "IP<TAB>start + seconds = end", server local time.
+func ParseBanTimes(out string) map[string][2]time.Time {
+	m := map[string][2]time.Time{}
+	for _, ln := range strings.Split(out, "\n") {
+		f := banTimeRe.FindStringSubmatch(strings.TrimSpace(ln))
+		if f == nil {
+			continue
+		}
+		a, e1 := time.ParseInLocation("2006-01-02 15:04:05", f[2], time.Local)
+		b, e2 := time.ParseInLocation("2006-01-02 15:04:05", f[3], time.Local)
+		if e1 == nil && e2 == nil {
+			m[f[1]] = [2]time.Time{a, b}
+		}
+	}
+	return m
+}
+
+// Clusters lists the /24 networks (IPv4) holding at least min bans, biggest first, as "a.b.c.0/24 ×n".
+func Clusters(bans []Ban, min int) []string {
+	count := map[string]int{}
+	for _, b := range bans {
+		if strings.Contains(b.IP, "/") {
+			continue
+		}
+		a, err := netip.ParseAddr(b.IP)
+		if err != nil || !a.Is4() {
+			continue
+		}
+		count[netip.PrefixFrom(a, 24).Masked().String()]++
+	}
+	type kv struct {
+		k string
+		n int
+	}
+	var l []kv
+	for k, n := range count {
+		if n >= min {
+			l = append(l, kv{k, n})
+		}
+	}
+	sort.Slice(l, func(i, j int) bool {
+		if l[i].n != l[j].n {
+			return l[i].n > l[j].n
+		}
+		return l[i].k < l[j].k
+	})
+	var out []string
+	for _, e := range l {
+		out = append(out, fmt.Sprintf("%s ×%d", e.k, e.n))
+	}
 	return out
 }

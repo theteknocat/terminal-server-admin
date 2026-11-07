@@ -127,6 +127,7 @@ type App struct {
 	fwCur     int  // selected row of the Bans list
 	fwFollow  bool // scroll so the selected ban is visible
 	bd        *banDlg
+	bdet      *banDetail
 	fwLoading bool
 	me        netip.Addr // the address this admin is logged in from (unknown = invalid)
 
@@ -271,6 +272,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fwMsg:
 		a.fw, a.fwLoading = &m.s, false
 		a.fwCur = min(a.fwCur, max(0, len(m.s.Bans)-1))
+		return a, nil
+	case banHistMsg:
+		a.onBanDetail(m.ip, func(d *banDetail) { d.recs, d.recsDone = m.recs, true })
+		return a, nil
+	case banOwnerMsg:
+		a.onBanDetail(m.ip, func(d *banDetail) { i := m.info; d.info = &i })
 		return a, nil
 	case lookupMsg:
 		a.onLookup(m)

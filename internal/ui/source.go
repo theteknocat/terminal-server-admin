@@ -37,6 +37,7 @@ type Source struct {
 	ReadFile    func(path string) (string, error) // snippets, the nginx defaults file, php.ini (under --root in fixture mode)
 	PHPIni      func() nginx.PHPIni               // the server-wide PHP values sites fall back to
 	Lookup      func(netip.Addr) firewall.Info    // owner and ranges of an address
+	History     func(ip string) []firewall.Record // a banned address's past bans and what triggered them (fail2ban database)
 	Firewall    func() firewall.Snapshot          // firewalld + fail2ban state
 	PHPInfo     func() (string, []string)         // PHP version and loaded extensions
 	PHPFiles    func() []string                   // php.ini then the php.d files, as text, in load order
@@ -61,6 +62,7 @@ func newSource(o Opts) Source {
 		PHPIni:     func() nginx.PHPIni { return nginx.ParsePHPIni(phpFiles(o.Root)...) },
 		PHPFiles:   func() []string { return phpFiles(o.Root) },
 		Firewall:   realFirewall(o.Root),
+		History:    realHistory(o.Root),
 		Lookup:     realLookup(o.Root),
 		PHPInfo: func() (string, []string) {
 			var ver string
@@ -199,6 +201,14 @@ func demoSource() Source {
 				return nginx.DefaultsFile("72"), nil
 			}
 			return "", os.ErrNotExist
+		},
+		History: func(ip string) []firewall.Record {
+			time.Sleep(300 * time.Millisecond)
+			n := time.Now()
+			return []firewall.Record{{Jail: "tsa-probes", When: n.Add(-3 * time.Hour), Length: 24 * time.Hour, Count: 2, Matches: []string{
+				ip + ` - - [06/Nov/2026:18:06:58 -0600] "GET /wp-json/ HTTP/1.1" 444 0 "-" "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0" "127.0.0.1" "example.com"`,
+				ip + ` - - [06/Nov/2026:18:06:59 -0600] "GET /wp-login.php HTTP/1.1" 444 0 "-" "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0" "127.0.0.1" "example.com"`}},
+				{Jail: "nginx-bad-request", When: n.Add(-30 * time.Hour), Length: time.Hour, Count: 1}}
 		},
 		Lookup: func(ip netip.Addr) firewall.Info {
 			time.Sleep(600 * time.Millisecond)

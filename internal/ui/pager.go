@@ -23,6 +23,7 @@ type pager struct {
 	pick    func(i int) tea.Cmd
 	cancel  func()                    // esc/q: dismiss without choosing
 	edit    func() tea.Cmd            // e (viewer only): built-in editor
+	more    string                    // extra footer hint for the keys in extra
 	extra   map[string]func() tea.Cmd // other keys that close the pager and start something (log entry: B blocks the client)
 }
 
@@ -133,8 +134,8 @@ func (a *App) pagerView() string {
 	if p.edit != nil {
 		hint = "↑/↓ scroll   e edit   esc close"
 	}
-	if p.extra["B"] != nil {
-		hint += "   B block this client"
+	if p.more != "" {
+		hint += "   " + p.more
 	}
 	if len(p.buttons) > 0 {
 		var btns []string

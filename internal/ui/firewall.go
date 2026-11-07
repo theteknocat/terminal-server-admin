@@ -3,11 +3,13 @@ package ui
 import (
 	"context"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -26,11 +28,21 @@ func readText(p string) (string, error) { b, err := os.ReadFile(p); return strin
 
 // realFirewall runs the commands directly (the app is root). In fixture mode (--root) the outputs are read from
 // <root>/firewall/*.txt instead.
-func realFirewall(root string) func() firewall.Snapshot {
-	run := func(name string, args ...string) (string, error) {
-		b, err := exec.Command(name, args...).CombinedOutput()
-		return string(b), err
+func execRun(name string, args ...string) (string, error) {
+	b, err := exec.Command(name, args...).CombinedOutput()
+	return string(b), err
+}
+
+// realHistory reads fail2ban's database through python3; fixture mode has none.
+func realHistory(root string) func(string) []firewall.Record {
+	if root != "" {
+		return func(string) []firewall.Record { return nil }
 	}
+	return func(ip string) []firewall.Record { return firewall.History(execRun, ip) }
+}
+
+func realFirewall(root string) func() firewall.Snapshot {
+	run := execRun
 	read := func(p string) (string, error) { return readText(filepath.Join(root, p)) }
 	if root != "" {
 		canned := map[string]string{"firewall-cmd --list-all": "fw-list-all", "ss -tlnp": "ss-tln", "fail2ban-client status": "f2b-status", "fail2ban-client status sshd": "f2b-sshd"}
@@ -143,8 +155,10 @@ func (a *App) fwLines(w, h int) []string {
 			if len(s.Bans) == 0 {
 				return []string{"  " + fg(cMute).Render("none   (b blocks an address or range)")}
 			}
-			l := []string{"  " + fg(cFaint).Render(pad("ADDRESS", 24)+pad("SOURCE", 22)+pad("ADDED", 12)+"NOTE")}
-			for i, b := range s.Bans {
+			type brow struct{ addr, src, started, expires, note string }
+			var rows []brow
+			aw, sw, dw, ew := len("ADDRESS")+2, len("SOURCE")+2, len("STARTED")+2, len("EXPIRES")+2 // columns grow to fit their longest value
+			for _, b := range s.Bans {
 				src := "manual rule"
 				switch {
 				case b.Jail != "":
@@ -162,12 +176,27 @@ func (a *App) fwLines(w, h int) []string {
 					}
 					note += b.Note.Owner
 				}
-				txt := fg(cText).Render(pad(b.IP, 24)) + fg(cMute).Render(pad(src, 22)+pad(b.Note.Added, 12)+note)
+				started, expires := b.Note.Added, "–"
+				switch {
+				case b.Rule == "tsa":
+					expires = "never"
+				case !b.Since.IsZero():
+					started, expires = b.Since.Format("2006-01-02 15:04"), until(b.Until)
+				}
+				rows = append(rows, brow{b.IP, src, started, expires, note})
+				aw, sw, dw, ew = max(aw, len([]rune(b.IP))+2), max(sw, len([]rune(src))+2), max(dw, len([]rune(started))+2), max(ew, len([]rune(expires))+2)
+			}
+			l := []string{"  " + fg(cFaint).Render(pad("ADDRESS", aw)+pad("SOURCE", sw)+pad("STARTED", dw)+pad("EXPIRES", ew)+"NOTE")}
+			for i, r := range rows {
+				txt := fg(cText).Render(pad(r.addr, aw)) + fg(cMute).Render(pad(r.src, sw)+pad(r.started, dw)+pad(r.expires, ew)+r.note)
 				if i == a.fwCur && a.focus == focusContent { // same marker as the other screens; the other boxes are indented to line up with it
 					l = append(l, tag(i)+onBg(fg(cAccent).Render("▌ ")+txt, in, cSelBg))
 				} else {
 					l = append(l, tag(i)+"  "+txt)
 				}
+			}
+			if cl := firewall.Clusters(s.Bans, 3); len(cl) > 0 {
+				l = append(l, "", "  "+fg(cFaint).Render("Several bans in one /24 (enter on one, then B, can block the owner's whole range): ")+fg(cAmber).Render(trunc(strings.Join(cl, "   "), max(10, in-90))))
 			}
 			return l
 		}},
@@ -187,7 +216,11 @@ func (a *App) fwLines(w, h int) []string {
 					top = i - 2 // the box's title and header row
 				}
 				if a.fwCur == len(s.Bans)-1 {
-					bottom = i + 1 // the box's bottom border
+					for j := i + 1; j < len(l); j++ { // down to the box's bottom border (the cluster hint can sit in between)
+						if bottom = j; strings.Contains(ansi.Strip(l[j]), "╰") {
+							break
+						}
+					}
 				}
 				if top < a.fwScroll {
 					a.fwScroll = max(0, top)
@@ -235,6 +268,8 @@ func (a *App) fwKey(k string) tea.Cmd {
 		a.fwScroll, a.fwCur = 0, 0
 	case "end", "G", "alt+right":
 		a.fwScroll, a.fwCur = 100000, max(0, n-1)
+	case "enter":
+		return a.openBanDetail()
 	case "r":
 		return a.loadFirewall() // the old data stays on screen until the new arrives
 	case "b":
@@ -298,4 +333,20 @@ func indented(f func(int) []string) func(int) []string {
 		}
 		return l
 	}
+}
+
+// until words the time left of a ban: "in 5h 12m", "in 25m", or "due" once it has passed.
+func until(t time.Time) string {
+	d := time.Until(t)
+	switch {
+	case t.IsZero():
+		return "–"
+	case d <= 0:
+		return "due"
+	case d >= 24*time.Hour:
+		return fmt.Sprintf("in %dd %dh", int(d.Hours())/24, int(d.Hours())%24)
+	case d >= time.Hour:
+		return fmt.Sprintf("in %dh %dm", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("in %dm", max(1, int(d.Minutes())))
 }

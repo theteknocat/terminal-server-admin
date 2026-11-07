@@ -691,8 +691,11 @@ type logCols struct {
 	prefix      int // width of everything left of the message
 }
 
+// logTimeW is the width of the time column: a full date and time, with the year.
+const logTimeW = 19
+
 func logLayout(w, host int, noClient bool) logCols {
-	base := 2 + 15 + logGap + 3 + logGap + 6 + logGap // marker, time, src, status, each followed by a gap
+	base := 2 + logTimeW + logGap + 3 + logGap + 6 + logGap // marker, time, src, status, each followed by a gap
 	if host > 0 {
 		base += host + logGap
 	}
@@ -878,7 +881,7 @@ func (a *App) logsLines(w, h int) []string {
 
 	hw := lg.prefixW()
 	c := logLayout(w, hw, kindOf(lg.site) != "")
-	head := "  " + pad("TIME", 15) + logSep + pad("SRC", 3) + logSep + pad("STATUS", 6) + logSep
+	head := "  " + pad("TIME", logTimeW) + logSep + pad("SRC", 3) + logSep + pad("STATUS", 6) + logSep
 	if c.client > 0 {
 		head += pad("CLIENT", c.client) + logSep
 	}
@@ -947,7 +950,7 @@ func (a *App) logsLines(w, h int) []string {
 		case logs.KindCertbot:
 			src = fg(cCyan).Render("cb ")
 		}
-		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("Jan 02 15:04:05"), 15)) + logSep + src + logSep + logStatusCell(r) + logSep
+		pre := a.mark(p, lg.cur) + fg(cFaint).Render(pad(r.Time.Local().Format("2006-01-02 15:04:05"), logTimeW)) + logSep + src + logSep + logStatusCell(r) + logSep
 		if c.client > 0 {
 			pre += fg(cMute).Render(pad(trunc(orDash(r.Client), c.client), c.client)) + logSep
 		}
@@ -1076,6 +1079,7 @@ func (a *App) openLogDetail(e lrow) {
 	a.pager = &pager{title: "Log entry · " + e.Src, lines: l, raw: true}
 	if e.Src == "access" || e.Src == "error" {
 		a.pager.extra = map[string]func() tea.Cmd{"B": func() tea.Cmd { return a.banFromLog(e.Entry) }}
+		a.pager.more = "B block this client"
 	}
 }
 

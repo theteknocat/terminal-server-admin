@@ -126,7 +126,7 @@ func (a *App) footer() string {
 	case a.section == secCerts:
 		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
 	case a.section == secFirewall:
-		hint = "↑/↓ select ban   b block address/range   u unblock   alt+↑/↓ page   r reload   esc menu   q quit"
+		hint = "↑/↓ select ban   enter details   b block address/range   u unblock   alt+↑/↓ page   r reload   esc menu   q quit"
 	case a.section == secPHP:
 		hint = "↑/↓ scroll   alt+↑/↓ page   e edit defaults   r reload   esc menu   q quit"
 	case a.section == secLogs:
