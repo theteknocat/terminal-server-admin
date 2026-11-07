@@ -250,3 +250,29 @@ func TestParseRealLogpathOutput(t *testing.T) { // captured from the server, 202
 		t.Errorf("%v", got)
 	}
 }
+
+func TestAllowFileRoundTrip(t *testing.T) {
+	base := BaseIgnore("[DEFAULT]\nbantime = 1\n")
+	l := AllowAdd(nil, Allowed{Addr: "203.0.113.7", Added: "2026-11-06 10:00", Note: "home | cabin"})
+	f := AllowFile(base, l)
+	if !strings.Contains(f, "ignoreip = 127.0.0.1/8 ::1 203.0.113.7\n") {
+		t.Fatalf("ignoreip line wrong:\n%s", f)
+	}
+	got := ParseAllow(f)
+	if len(got) != 1 || got[0].Addr != "203.0.113.7" || got[0].Added != "2026-11-06 10:00" || got[0].Note != "home / cabin" {
+		t.Fatalf("round trip: %+v", got)
+	}
+	if len(AllowRemove(l, "203.0.113.7")) != 0 {
+		t.Fatal("remove")
+	}
+	s := AllowScript(base, nil)
+	if !strings.Contains(s, `rm -f "$f"`) || !strings.Contains(s, "fail2ban-client -t") || strings.Contains(s, "restart") || !strings.Contains(s, "fail2ban-client reload") {
+		t.Fatalf("script:\n%s", s)
+	}
+	if _, err := ParseAllowAddr("0.0.0.0/2"); err == nil {
+		t.Fatal("too-wide range must be refused")
+	}
+	if a, err := ParseAllowAddr("203.0.113.0/24"); err != nil || a != "203.0.113.0/24" {
+		t.Fatal(a, err)
+	}
+}

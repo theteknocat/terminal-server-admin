@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -202,7 +203,56 @@ func sessionIP() netip.Addr {
 			}
 		}
 	}
+	// no login record for this tty (tmux, screen): sudo's own environment still has the original SSH_CONNECTION
+	for pid, n := os.Getppid(), 0; pid > 1 && n < 8; n++ {
+		if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid)); err == nil {
+			for _, kv := range strings.Split(string(b), "\x00") {
+				if v, ok := strings.CutPrefix(kv, "SSH_CONNECTION="); ok {
+					if f := strings.Fields(v); len(f) > 0 {
+						if a, err := netip.ParseAddr(f[0]); err == nil {
+							return a
+						}
+					}
+				}
+			}
+		}
+		pid = parentPID(pid)
+	}
+	// last resort: the one address the login user is connected from
+	if u := os.Getenv("SUDO_USER"); u != "" {
+		if out, err := exec.Command("who").Output(); err == nil {
+			var found netip.Addr
+			for _, ln := range strings.Split(string(out), "\n") {
+				f := strings.Fields(ln)
+				i, j := strings.LastIndex(ln, "("), strings.LastIndex(ln, ")")
+				if len(f) == 0 || f[0] != u || i < 0 || j <= i {
+					continue
+				}
+				a, err := netip.ParseAddr(ln[i+1 : j])
+				if err != nil || (found.IsValid() && found != a) {
+					return netip.Addr{} // several different addresses: don't guess
+				}
+				found = a
+			}
+			return found
+		}
+	}
 	return netip.Addr{}
+}
+
+// parentPID reads a process's parent from /proc/<pid>/stat (the field after the ")" that closes the command name); 0 if unknown.
+func parentPID(pid int) int {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0
+	}
+	s := string(b)
+	f := strings.Fields(s[strings.LastIndex(s, ")")+1:])
+	if len(f) < 2 {
+		return 0
+	}
+	n, _ := strconv.Atoi(f[1])
+	return n
 }
 
 func (a *App) bdRun() tea.Cmd {

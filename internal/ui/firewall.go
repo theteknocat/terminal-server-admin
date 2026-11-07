@@ -84,6 +84,7 @@ func (a *App) fwLines(w, h int) []string {
 		}}}), h)
 	}
 	a.fwCur = min(a.fwCur, max(0, len(s.Bans)-1))
+	a.allowCur = min(a.allowCur, max(0, len(s.Allow)-1))
 	cs := []card{
 		{"Ports · zone " + s.Zone.Name, false, func(in int) []string {
 			l := []string{fg(cFaint).Render(pad("PORT", 7) + pad("FIREWALL", 11) + pad("LISTENING", 15) + "USED BY")}
@@ -170,8 +171,31 @@ func (a *App) fwLines(w, h int) []string {
 			if ba := s.F2B.BanAction; ba != "" {
 				l = append(l, kvWrap("Ban action", banActionWords(ba), in)...)
 			}
-			if ig := s.F2B.IgnoreIP; ig != "" {
-				l = append(l, kvWrap("Never banned", ig, in)...)
+			return l
+		}},
+		{fmt.Sprintf("Allow list (%d)", len(s.Allow)), true, func(in int) []string {
+			l := []string{}
+			aw := len("ADDRESS") + 2
+			for _, x := range s.Allow {
+				aw = max(aw, len([]rune(x.Addr))+2)
+			}
+			if p := a.allowPend; p != nil {
+				aw = max(aw, len([]rune(p.Addr))+2)
+			}
+			base := strings.Join(s.AllowBase, " ")
+			aw = max(aw, min(len([]rune(base))+2, 24))
+			l = append(l, "  "+fg(cFaint).Render(pad("ADDRESS", aw)+pad("ADDED", 18)+"NOTE"))
+			l = append(l, "  "+fg(cMute).Render(pad(trunc(base, aw-2), aw)+pad("built in", 18)+"jail.local"))
+			for i, x := range s.Allow {
+				txt := fg(cText).Render(pad(x.Addr, aw)) + fg(cMute).Render(pad(x.Added, 18)+x.Note)
+				if i == a.allowCur && a.focus == focusContent && a.cfocus == stopAllow {
+					l = append(l, tag(allowTag+i)+onBg(fg(cAccent).Render("▌")+" "+txt, in, cSelBg))
+				} else {
+					l = append(l, tag(allowTag+i)+"  "+txt)
+				}
+			}
+			if p := a.allowPend; p != nil { // being saved: faded, with a spinner where the date goes
+				l = append(l, "  "+fg(cFaint).Render(pad(p.Addr, aw)+pad(a.spinner()+" saving…", 18)+p.Note))
 			}
 			return l
 		}},
@@ -237,21 +261,25 @@ func (a *App) fwLines(w, h int) []string {
 		}},
 	}
 	for i := range cs {
-		if !strings.HasPrefix(cs[i].title, "Bans") { // the Bans rows carry the selection marker's two columns themselves
+		if !strings.HasPrefix(cs[i].title, "Bans") && !strings.HasPrefix(cs[i].title, "Allow list") { // the Bans rows carry the selection marker's two columns themselves
 			cs[i].body = indented(cs[i].body)
 		}
 	}
 	l := a.layoutBoxes(w, cs)
 	if a.fwFollow { // keep the selected ban on screen
 		a.fwFollow = false
+		want := tag(a.fwCur)
+		if a.cfocus == stopAllow {
+			want = tag(allowTag + a.allowCur)
+		}
 		for i, ln := range l {
-			if strings.HasPrefix(ln, tag(a.fwCur)) {
+			if strings.HasPrefix(ln, want) {
 				top, bottom := i, i
-				if a.fwCur == 0 {
+				if a.cfocus == stopBans && a.fwCur == 0 {
 					for top = i; top > 0 && !strings.Contains(ansi.Strip(l[top]), "╭─ Bans"); top-- { // back up to the box's title line
 					}
 				}
-				if a.fwCur == len(s.Bans)-1 {
+				if a.cfocus == stopBans && a.fwCur == len(s.Bans)-1 {
 					for j := i + 1; j < len(l); j++ { // down to the box's bottom border (the cluster hint can sit in between)
 						if bottom = j; strings.Contains(ansi.Strip(l[j]), "╰") {
 							break
@@ -283,7 +311,31 @@ func (a *App) fwKey(k string) tea.Cmd {
 	if a.fw != nil {
 		n = len(a.fw.Bans)
 	}
-	if a.cfocus != stopBans { // the keyboard is on a collapsible box: enter/space open and close it, the arrows scroll the page
+	if a.cfocus == stopAllow {
+		switch k {
+		case "up", "k":
+			if a.allowCur > 0 {
+				a.allowCur--
+				a.fwFollow = true
+			} else {
+				a.fwScroll = max(0, a.fwScroll-1)
+			}
+			return nil
+		case "down", "j":
+			if a.fw != nil && a.allowCur < len(a.fw.Allow)-1 {
+				a.allowCur++
+				a.fwFollow = true
+			} else if n > 0 { // past the last entry: on to the first ban
+				a.cfocus, a.fwCur, a.fwFollow = stopBans, 0, true
+			} else {
+				a.fwScroll++
+			}
+			return nil
+		case "u", "d", "delete", "enter":
+			return a.askAllowRemove()
+		}
+	}
+	if a.cfocus != stopBans && a.cfocus != stopAllow { // the keyboard is on a collapsible box: enter/space open and close it, the arrows scroll the page
 		switch k {
 		case "enter", " ":
 			a.toggleFold(a.cfocus)
@@ -302,6 +354,8 @@ func (a *App) fwKey(k string) tea.Cmd {
 	case "up", "k": // moves the selection; at the first ban it carries on scrolling the page, so the top boxes can be reached
 		if n > 0 && a.fwCur > 0 {
 			a.fwCur, a.fwFollow = a.fwCur-1, true
+		} else if a.fw != nil && len(a.fw.Allow) > 0 { // above the first ban: back to the last allowed address
+			a.cfocus, a.allowCur, a.fwFollow = stopAllow, len(a.fw.Allow)-1, true
 		} else {
 			a.fwScroll = max(0, a.fwScroll-1)
 		}
@@ -327,6 +381,8 @@ func (a *App) fwKey(k string) tea.Cmd {
 		return a.loadFirewall() // the old data stays on screen until the new arrives
 	case "b":
 		return a.openBan("", "", "manual")
+	case "a":
+		return a.openAllow()
 	case "u":
 		if a.cfocus == stopBans {
 			return a.askUnban()

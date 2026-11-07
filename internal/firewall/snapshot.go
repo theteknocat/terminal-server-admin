@@ -42,15 +42,17 @@ type Finding struct {
 
 // Snapshot is everything the Firewall screen shows. Err is set when firewalld could not be read at all.
 type Snapshot struct {
-	Err      string
-	Zone     Zone
-	Ports    []PortRow // every tcp port that is open in the firewall or has a listener, by port
-	Jails    []Jail
-	JailErr  string // fail2ban unreadable; firewalld part still shown
-	Bans     []Ban
-	Notes    map[string]Note // the notes file as read (tsa bans)
-	F2B      Defaults        // fail2ban settings that apply to every jail, from its config files
-	Findings []Finding
+	Err       string
+	Zone      Zone
+	Ports     []PortRow // every tcp port that is open in the firewall or has a listener, by port
+	Jails     []Jail
+	JailErr   string // fail2ban unreadable; firewalld part still shown
+	Bans      []Ban
+	Notes     map[string]Note // the notes file as read (tsa bans)
+	F2B       Defaults        // fail2ban settings that apply to every jail, from its config files
+	Allow     []Allowed       // addresses fail2ban never bans, from tsa's drop-in
+	AllowBase []string        // what jail.local already exempts (the drop-in repeats it)
+	Findings  []Finding
 }
 
 var portRe = regexp.MustCompile(`<port\s+[^>]*>`)
@@ -142,6 +144,12 @@ func Gather(run func(name string, args ...string) (string, error), read func(pat
 	}
 	if t, err := read("/etc/fail2ban/jail.local"); err == nil {
 		s.F2B.IgnoreIP = IniValue(t, "ignoreip")
+		s.AllowBase = BaseIgnore(t)
+	} else {
+		s.AllowBase = BaseIgnore("")
+	}
+	if t, err := read(AllowPath); err == nil {
+		s.Allow = ParseAllow(t)
 	}
 	nt, _ := read(NotesPath)
 	s.Notes = ParseNotes(nt)

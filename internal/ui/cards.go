@@ -27,10 +27,15 @@ type stopDef struct {
 var stopDefs = []stopDef{
 	{"fail2ban · what each jail watches", -1, true, false},
 	{"Extensions", -2, true, true},
+	{"Allow list (", 2, false, false},
 	{"Bans (", 1, false, false},
 }
 
-const stopBans = 1
+const (
+	stopBans  = 1
+	stopAllow = 2
+	allowTag  = 1000 // click tags of the Never banned rows start here (the Bans rows use 0..n)
+)
 
 // foldState is the state of the focusable boxes: which collapsible ones are open (kept only while the app runs) and which
 // stop has the keyboard (0 = none, e.g. while the menu has it).

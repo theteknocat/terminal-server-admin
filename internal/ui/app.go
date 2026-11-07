@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
@@ -92,6 +93,25 @@ type modal struct {
 	sel     int
 	danger  bool
 	pick    func(i int) tea.Cmd
+	// optional text fields (a labelled input each): typing goes to the focused one; check, if set, vets them when the
+	// first button is chosen and returns what is wrong ("" = fine), which is shown and keeps the dialog open
+	labels []string
+	inputs []textinput.Model
+	at     int
+	check  func() string
+	err    string
+}
+
+// focusInput moves the typing focus to field i.
+func (m *modal) focusInput(i int) {
+	m.at = (i + len(m.inputs)) % len(m.inputs)
+	for j := range m.inputs {
+		if j == m.at {
+			m.inputs[j].Focus()
+		} else {
+			m.inputs[j].Blur()
+		}
+	}
 }
 
 type App struct {
@@ -128,9 +148,11 @@ type App struct {
 	fwFollow  bool // scroll so the selected ban is visible
 	bd        *banDlg
 	bdet      *banDetail
-	folds     foldState // which collapsible boxes are open (kept only while the app runs)
-	stops     []int     // the focus stops of the current screen, in display order
-	cfocus    int       // the stop that has the keyboard in the content pane
+	folds     foldState         // which collapsible boxes are open (kept only while the app runs)
+	stops     []int             // the focus stops of the current screen, in display order
+	allowPend *firewall.Allowed // an entry being saved: shown faded with a spinner until the new list arrives
+	allowCur  int               // selected row of the Never banned list
+	cfocus    int               // the stop that has the keyboard in the content pane
 	fwLoading bool
 	me        netip.Addr // the address this admin is logged in from (unknown = invalid)
 
@@ -273,7 +295,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case jobMsg:
 		return a, a.onJob(m.ev)
 	case fwMsg:
-		a.fw, a.fwLoading = &m.s, false
+		a.fw, a.fwLoading, a.allowPend = &m.s, false, nil
 		a.fwCur = min(a.fwCur, max(0, len(m.s.Bans)-1))
 		return a, nil
 	case banHistMsg:
@@ -293,6 +315,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.String() == "f1" && a.modal == nil && a.pager == nil {
 			a.openHelp()
 			return a, nil
+		}
+		if md := a.modal; md != nil && len(md.inputs) > 0 {
+			switch m.String() {
+			case "esc", "enter", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c":
+			default: // anything else is typing
+				md.err = ""
+				md.inputs[md.at], _ = md.inputs[md.at].Update(m)
+				return a, nil
+			}
 		}
 		if a.modal == nil && a.pager == nil && m.String() != "ctrl+c" {
 			if a.ns != nil {
@@ -562,6 +593,7 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 		}
 		return nil
 	}
+	a.allowPend = nil // a failed save: the faded row goes
 	if strings.HasPrefix(j.target, "site:") {
 		delete(a.status, j.target) // a failed site change is rolled back: nothing changed, so nothing to show (the dialog says why)
 	} else {
@@ -708,6 +740,24 @@ func lastLines(ls []string, n int) []string {
 func (a *App) modalKey(k string) tea.Cmd {
 	m := a.modal
 	n := len(m.buttons)
+	if len(m.inputs) > 0 { // a dialog with fields: the arrows move between fields, the buttons are enter and the mouse
+		switch k {
+		case "tab", "down":
+			m.focusInput(m.at + 1)
+			return nil
+		case "shift+tab", "up":
+			m.focusInput(m.at - 1)
+			return nil
+		case "left", "right":
+			return nil
+		case "enter":
+			if m.check != nil && m.sel == 0 {
+				if m.err = m.check(); m.err != "" {
+					return nil
+				}
+			}
+		}
+	}
 	switch k {
 	case "left", "h", "shift+tab":
 		m.sel = (m.sel + n - 1) % n

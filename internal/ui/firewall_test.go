@@ -475,7 +475,7 @@ func TestCollapsibleBoxes(t *testing.T) {
 		}
 	}
 	v = ansi.Strip(a.View())
-	if !strings.Contains(v, "╭▌ ▾ fail2ban · what each jail watches") || !strings.Contains(v, "Never banned") {
+	if !strings.Contains(v, "╭▌ ▾ fail2ban · what each jail watches") {
 		t.Errorf("space should open it:\n%s", v)
 	}
 	if col(v) != closedCol {
@@ -486,8 +486,12 @@ func TestCollapsibleBoxes(t *testing.T) {
 		t.Error("arrows on a collapsible box must not move the Bans selection")
 	}
 	press(a, "tab")
+	if a.cfocus != stopAllow {
+		t.Fatalf("tab should move to the Never banned list, got %d", a.cfocus)
+	}
+	press(a, "tab")
 	if a.cfocus != stopBans {
-		t.Fatalf("tab should move to the Bans list, got %d", a.cfocus)
+		t.Fatalf("tab should move on to the Bans list, got %d", a.cfocus)
 	}
 	press(a, "down")
 	if a.fwCur != 1 {
@@ -516,7 +520,7 @@ func TestCollapsibleBoxes(t *testing.T) {
 	a.toggleFold(-1) // close it while unfocused
 	plain("── ▸ fail2ban · what each jail watches")
 	a.toggleFold(-1)
-	press(a, "shift+tab")
+	press(a, "shift+tab", "shift+tab")
 	if a.cfocus != -1 {
 		t.Error("shift+tab goes back to the box")
 	}
@@ -633,5 +637,88 @@ func TestBlockWholeNetworkFromTheList(t *testing.T) {
 	joined := strings.Join(got, "|")
 	if !strings.Contains(joined, "This address only 195.178.110.9") || !strings.Contains(joined, "This /24 network 195.178.110.0/24") {
 		t.Errorf("the lookup should describe the selected address and offer the /24: %v", got)
+	}
+}
+
+func TestNeverBannedAddAndRemove(t *testing.T) {
+	a := fwApp(t)
+	a.cfocus = stopAllow
+	if !strings.Contains(ansi.Strip(a.View()), "Allow list (1)") {
+		t.Fatal("the Never banned box should list the demo entry")
+	}
+	press(a, "a")
+	if a.modal == nil || len(a.modal.inputs) != 2 {
+		t.Fatal("a should open the allow dialog")
+	}
+	a.modal.inputs[0].SetValue("nonsense")
+	press(a, "enter")
+	if a.modal == nil || a.modal.err == "" {
+		t.Fatal("a bad address must keep the dialog open with a message")
+	}
+	a.modal.inputs[0].SetValue("203.0.113.7")
+	press(a, "enter")
+	if a.modal == nil || !strings.Contains(a.modal.err, "already") {
+		t.Fatal("a duplicate must be refused")
+	}
+	a.modal.inputs[0].SetValue("198.51.100.4")
+	press(a, "enter")
+	if a.job == nil {
+		t.Fatal("a valid address should start a job")
+	}
+	a.onJob(sys.Event{Done: true})
+	if len(a.fw.Allow) != 2 {
+		t.Fatalf("the list should have grown: %d", len(a.fw.Allow))
+	}
+	a.allowCur = 1
+	press(a, "u")
+	a.modalKey("left") // Cancel is preselected; choose Remove
+	a.modal.sel = 0
+	a.modalKey("enter")
+	a.onJob(sys.Event{Done: true})
+	if len(a.fw.Allow) != 1 || a.fw.Allow[0].Addr != "203.0.113.7" {
+		t.Fatalf("remove should drop the selected row: %+v", a.fw.Allow)
+	}
+}
+
+func TestAllowListShowsPendingEntryAndFocusesFirst(t *testing.T) {
+	a := fwApp(t)
+	a.fw.Allow = nil
+	a.cfocus = stopBans
+	press(a, "a")
+	a.modal.inputs[0].SetValue("198.51.100.4")
+	press(a, "enter")
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "198.51.100.4") || !strings.Contains(v, "saving…") {
+		t.Fatalf("the entry should show as saving while the job runs:\n%s", v)
+	}
+	a.onJob(sys.Event{Done: true})
+	if a.cfocus != stopAllow || a.allowCur != 0 || a.allowPend != nil {
+		t.Fatalf("the first entry should take the focus: stop %d row %d pend %v", a.cfocus, a.allowCur, a.allowPend)
+	}
+	a.cfocus, a.allowCur = stopBans, 0 // a second addition leaves the focus where it is
+	press(a, "a")
+	a.modal.inputs[0].SetValue("198.51.100.5")
+	press(a, "enter")
+	a.onJob(sys.Event{Done: true})
+	if a.cfocus != stopBans {
+		t.Fatal("adding to a non-empty list must not move the focus")
+	}
+}
+
+func TestArrowsCrossBetweenAllowListAndBans(t *testing.T) {
+	a := fwApp(t)
+	a.cfocus, a.allowCur = stopAllow, 0
+	press(a, "down")
+	if a.cfocus != stopBans || a.fwCur != 0 {
+		t.Fatalf("down from the last allowed address should land on the first ban: stop %d row %d", a.cfocus, a.fwCur)
+	}
+	press(a, "up")
+	if a.cfocus != stopAllow || a.allowCur != len(a.fw.Allow)-1 {
+		t.Fatalf("up from the first ban should land on the last allowed address: stop %d row %d", a.cfocus, a.allowCur)
+	}
+	a.fw.Allow = nil
+	a.cfocus, a.fwCur = stopBans, 0
+	press(a, "up")
+	if a.cfocus != stopBans {
+		t.Fatal("with an empty allow list, up from the first ban just scrolls")
 	}
 }

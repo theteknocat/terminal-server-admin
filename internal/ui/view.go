@@ -125,8 +125,10 @@ func (a *App) footer() string {
 		hint = "↑/↓ section   enter/→ open   I icons   q quit"
 	case a.section == secCerts:
 		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
+	case a.section == secFirewall && a.cfocus == stopAllow:
+		hint = "↑/↓ select   a allow an address   u remove   b block address/range   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
 	case a.section == secFirewall && a.cfocus == stopBans:
-		hint = "↑/↓ select ban   enter details   B block its network   b block address/range   u unblock   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
+		hint = "↑/↓ select ban   enter details   B block its network   b block address/range   u unblock   a never ban an address   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
 	case a.section == secFirewall:
 		hint = "space/enter expand or collapse   ↑/↓ scroll   b block address/range   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
 	case a.section == secPHP:
@@ -194,6 +196,9 @@ func (a *App) modalView() string {
 	for _, l := range m.body {
 		iw = max(iw, lipgloss.Width(l)+4)
 	}
+	if len(m.inputs) > 0 {
+		iw = max(iw, 54)
+	}
 	var btns []string
 	for i, b := range m.buttons {
 		st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
@@ -214,7 +219,26 @@ func (a *App) modalView() string {
 		}
 		lines = append(lines, "  "+l)
 	}
-	lines = append(lines, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(row))/2))+row, "", fg(cMute).Render("  ←/→ choose   enter confirm   esc cancel"))
+	if len(m.inputs) > 0 {
+		lines = append(lines, "")
+		for i, in := range m.inputs {
+			lab := pad(m.labels[i], 9)
+			if i == m.at {
+				lab = fg(cAccent).Render(lab)
+			} else {
+				lab = fg(cFaint).Render(lab)
+			}
+			lines = append(lines, "  "+lab+"["+pad(in.View(), in.Width+1)+"]")
+		}
+		if m.err != "" {
+			lines = append(lines, "", "  "+fg(cRed).Render(m.err))
+		}
+	}
+	help := "  ←/→ choose   enter confirm   esc cancel"
+	if len(m.inputs) > 0 {
+		help = "  tab next field   enter " + strings.ToLower(m.buttons[0]) + "   esc cancel"
+	}
+	lines = append(lines, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(row))/2))+row, "", fg(cMute).Render(help))
 	c := cAccent
 	if m.danger {
 		c = cRed

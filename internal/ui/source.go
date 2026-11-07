@@ -227,8 +227,9 @@ func demoSource() Source {
 				Jails: []firewall.Jail{{Name: "sshd", CurFailed: 3, TotalFailed: 41, CurBanned: 2, TotalBanned: 17, Banned: []string{"203.0.113.9", "198.51.100.23"},
 					HasCfg: true, BanTime: 3600, FindTime: 600, MaxRetry: 3},
 					{Name: "tsa-probes", CurBanned: 0, TotalBanned: 44, HasCfg: true, BanTime: 86400, FindTime: 600, MaxRetry: 2, Paths: []string{"/var/log/nginx/access.log", "/var/log/nginx/*.access.log"}}},
-				F2B:  firewall.Defaults{BanAction: "firewallcmd-rich-rules", IgnoreIP: "127.0.0.1/8"},
-				Bans: []firewall.Ban{{IP: "203.0.113.9", Jail: "sshd"}, {IP: "198.51.100.23", Jail: "sshd"}, {IP: "192.0.2.0/24", Rule: "manual"}},
+				F2B: firewall.Defaults{BanAction: "firewallcmd-rich-rules", IgnoreIP: "127.0.0.1/8"}, AllowBase: []string{"127.0.0.1/8", "::1"},
+				Allow: []firewall.Allowed{{Addr: "203.0.113.7", Added: "2026-11-05 09:12", Note: "home"}},
+				Bans:  []firewall.Ban{{IP: "203.0.113.9", Jail: "sshd"}, {IP: "198.51.100.23", Jail: "sshd"}, {IP: "192.0.2.0/24", Rule: "manual"}},
 			}
 		},
 		PHPInfo: func() (string, []string) {

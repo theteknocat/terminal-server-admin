@@ -222,6 +222,10 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 			a.lg.cur = i
 		}
 	case secFirewall:
+		if i >= allowTag {
+			a.allowCur, a.cfocus = i-allowTag, stopAllow
+			return nil
+		}
 		a.fwCur, a.cfocus = i, stopBans
 	default:
 		return nil
