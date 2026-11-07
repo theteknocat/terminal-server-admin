@@ -16,7 +16,7 @@ Read those instead of re-deriving. If server state changes, update them there.
   root allowlist (`tail/cat/grep/zgrep /var/log/nginx/*`, `firewall-cmd --state|--list-all`,
   `systemctl status mariadb|firewalld`, `certbot certificates`, `cat|ls /etc/letsencrypt/live/*`).
 - So the TUI runs ON THE SERVER in a real SSH tty, installed at `/usr/local/bin/tsa` and launched as
-  `sudo tsa` (user types the password once). It runs AS ROOT and does its own privileged work directly
+  `sudo tsa` (user types the password once). Installed as `/usr/local/bin/tsa` plus a symlink `/usr/bin/tsa`: sudo's `secure_path` on AlmaLinux 9 omits `/usr/local/bin`, so without the link `sudo tsa` says "command not found". It runs AS ROOT and does its own privileged work directly
   (no per-command `sudo`). Refuses non-root unless `--dry-run`/`--root`. NEVER `sudo -S`, never
   store/ask for the password in the app. It is a full management TUI, not read-only.
 - Claude's SSH sessions can only exercise READ paths. Anything needing real sudo must be tested by the
