@@ -246,11 +246,11 @@ Sidebar entry `Firewall`, one scrolling screen, three blocks:
 2. Bans: one list = fail2ban bans (jail, IP, time left) + manual bans (firewalld permanent rich rules written by the app, marked
    `manual`). Keys: `u` unban (fail2ban: `set <jail> unbanip`; manual: `--remove-rich-rule`), `b` ban an IP/CIDR (permanent
    `rule family=... source address=... drop` + `--reload`), `/` search an IP.
-3. Search an IP: shows every place it appears: in which jail's banned list, a manual rich rule, the allowlist, and the last
-   matching `fail2ban.log` lines (rotated copies too, via the existing log reader). Answers "why can't they reach the site".
+3. Search an IP: BUILT as the `/` filter on the Bans list (see "Firewall: later additions"); the version that also searched
+   `fail2ban.log` lines was not built (the ban detail view shows the triggering log lines and history instead).
 
-Allowlist: fail2ban `ignoreip` in an app-owned `/etc/fail2ban/jail.d/99-tsa.local` (`[DEFAULT]` section, loopback kept), edited
-in the built-in editor through the existing diff-review/safe-write path (`ops.go`): backup -> write -> `fail2ban-client -t` ->
+Allowlist (BUILT, see "Firewall: later additions"; the built file is `99-tsa-allow.local`, written by a job script, not the editor): fail2ban `ignoreip` in an app-owned drop-in
+(`[DEFAULT]` section, loopback kept): backup -> write -> `fail2ban-client -t` ->
 restore on failure -> `fail2ban-client reload` (never restart). It only stops fail2ban bans, not manual rich rules, so `b` refuses
 loopback/private ranges and the IP of the current SSH session (`$SSH_CLIENT`), and `b` on an allowlisted IP warns.
 
@@ -274,8 +274,36 @@ selected row (fail2ban rows via `fail2ban-client set <jail> unbanip`; hand-made 
 Lookup: RDAP via rdap.org (registered block, owner) and Team Cymru DNS TXT (announced prefix, ASN); the dialog offers this
 address / registered block / announced prefix and copies the pick into the address field. Guards: refuses loopback/private/
 link-local, wider than /8 (v4) or /32 (v6), and any range containing this session's address (`SSH_CONNECTION`, else `who am i`;
-unknown = no guard); /16 or wider (v6 /48) needs Block pressed twice. Allowlist built (Firewall screen, "Allow list" box, `a` adds the session address, `u` removes; drop-in `jail.d/99-tsa-allow.local`, `fail2ban-client -t` then `reload`; no expiry by decision). Not built: IP search, `B` inside the
-log detail view. The Firewall screen loads in the background with a spinner (`ensureFirewall`).
+unknown = no guard); /16 or wider (v6 /48) needs Block pressed twice. Allowlist built (Firewall screen, "Allow list" box, `a` adds the session address, `u` removes; drop-in `jail.d/99-tsa-allow.local`, `fail2ban-client -t` then `reload`; no expiry by decision). The Firewall screen loads in the background with a spinner (`ensureFirewall`).
+
+### Firewall: later additions (built 2026-11-06; write paths UNVERIFIED until the user runs them)
+
+- Screen layout: boxes (ports, open-vs-listening, fail2ban jails with BAN RULE, collapsible "what each jail watches", Allow list,
+  Bans). Focus stops (`cards.go` `stopDefs`): the collapsible boxes (negative ids), Allow list (2), Bans (1); Tab cycles them in display
+  order; up/down at the end of one list continues into the other. Bans are grouped by /24 with a bracket gutter; `B` blocks the
+  selected ban's whole /24; enter opens a ban detail (owner, triggering log lines from fail2ban's sqlite DB, history).
+- Allow list: `a` (anywhere on the screen) adds an address, prefilled with the session address, `u` removes. Drop-in
+  `/etc/fail2ban/jail.d/99-tsa-allow.local`: one `ignoreip` line that repeats jail.local's value, plus a `# tsa: addr | date | note`
+  comment per entry; `fail2ban-client -t`, restore on failure, `reload`. No expiry (decided). A new entry shows faded with a spinner
+  while the job runs; the first entry takes the focus. `ignoreip` stops fail2ban only; tsa blocks (ipset) still apply.
+- Overlap rules (`internal/firewall/overlap.go`, live in both dialogs as you type): adding an address swaps it out of the other list
+  when the match is exact or narrower (the dialog says what it also removes; one job, the add first). A wider entry on the other
+  list, a hand-made rich rule, or a range jail.local exempts BLOCKS the add (red line, button disabled). The dialogs need the
+  firewall data: opened without it they start the load and show a corner spinner, button disabled until it is in.
+- Auto-refresh: every 30 s while the Firewall screen or a checking dialog is open (not in demo, not during a job); quiet (old data stays,
+  a failed read keeps it) and the selected ban/address stays selected by identity.
+- Bans search: `/` on the Bans list filters as you type (text over address, jail, note, owner; an address or range finds every
+  ban containing it or inside it); enter keeps the filter, esc clears it, the title shows "Bans (n of m)".
+- Decided against/not built: importing ranges from a URL (the one example, a Palo Alto docs page, held 9 ranges: the `b` dialog is
+  enough); expiry on allow entries.
+
+### Footers and key hints (built 2026-11-06)
+
+The footer is always two rows (`footerRows`; `chrome` = header + status rows + footer). Hints are `hint{key,label,pri}` built with
+`hs("1:key label")` (`hints.go`), priority 0 never dropped, 3 dropped first; they wrap between hints and the lowest priorities go
+when there is no room; below 50 columns only priority 0 shows. Keys draw bold and bright (`k()`), labels dim; `enter` and `space`
+show as ↵ and ␣. Every dialog, pager, editor and output overlay uses `hintLines`. Order on lists: select, page, top/end, the list's
+own keys, shared actions, tab, `r reload`, esc, q, `?`. A toast wraps over both rows. The F1 help page is plain prose and spells keys out.
 
 ## Testing
 
@@ -299,7 +327,7 @@ through the diff + safe-write pipeline (access lines now carry the site).
 
 Logs screen, as built: newest first; always one site selected (default: first alphabetically, never an address or
 catch-all); `l` opens the log picker (sites, then the server-wide php-fpm and certbot logs); `L` live follow (poll every 2 s), `r` reload; filters for access/error, 2xx-5xx, `d`
-for 444 (connection dropped on purpose), text search; ctrl+arrows page and jump (terminals can't send the Mac Cmd key);
+for 444 (connection dropped on purpose), text search; alt+arrows page and jump (alt = option on macOS; ctrl+arrows is taken by desktop switching);
 Enter opens labelled details. Grouping: a vhost's names and any other subdomain of its main domain sit under that
 domain, with a HOST column (`-`, `www`, `api`, ...) that is amber when no vhost defines the hostname; hosts under domains
 no vhost covers merge into `(other hosts)`; `_` shows as `(malformed requests)`, `0.0.0.0:443` as `(no vhost)`, bare IPs
