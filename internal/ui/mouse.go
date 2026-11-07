@@ -178,7 +178,7 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 	if m.X < sidebarW { // menu: items sit on screen rows 5..
 		if wheel == 0 {
 			if i := m.Y - 5; i >= 0 && i < len(sections) && sections[i].ready {
-				a.section, a.focus = i, focusContent
+				a.section, a.focus, a.cfocus = i, focusContent, 0
 			}
 		}
 		return nil
@@ -187,6 +187,9 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 		return nil
 	}
 	if wheel != 0 {
+		if a.focus != focusContent {
+			a.cfocus = 0
+		}
 		a.focus = focusContent
 		switch a.section {
 		case secSites, secCerts, secLogs, secPHP, secFirewall:
@@ -194,9 +197,19 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 		}
 		return nil
 	}
+	if a.focus != focusContent {
+		a.cfocus = 0
+	}
 	a.focus = focusContent
 	i, ok := a.zones[m.Y-4]
 	if !ok {
+		return nil
+	}
+	if i < 0 { // the title line of a collapsible box
+		if a.section == secFirewall || a.section == secPHP {
+			a.cfocus = i
+			a.toggleFold(i)
+		}
 		return nil
 	}
 	switch a.section {
@@ -209,7 +222,7 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 			a.lg.cur = i
 		}
 	case secFirewall:
-		a.fwCur = i
+		a.fwCur, a.cfocus = i, stopBans
 	default:
 		return nil
 	}

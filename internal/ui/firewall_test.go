@@ -34,6 +34,8 @@ func fwApp(t *testing.T) *App {
 	if a.fw == nil || a.fwLoading {
 		t.Fatal("firewall data did not arrive")
 	}
+	a.View()
+	a.cfocus = stopBans // most tests are about the Bans list; the first-stop rule has its own test
 	return a
 }
 
@@ -123,6 +125,7 @@ func TestBanDialogMouse(t *testing.T) {
 
 func TestFirewallClickSelectsBan(t *testing.T) {
 	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 80}) // tall enough for the Bans box
 	a.View()
 	var row int
 	for y, id := range a.zones {
@@ -262,7 +265,7 @@ func TestJailNamesDoNotRunIntoColumns(t *testing.T) {
 
 func TestFirewallBoxesShareLeftSpacing(t *testing.T) {
 	a := fwApp(t)
-	a.Update(tea.WindowSizeMsg{Width: 110, Height: 40}) // narrow: boxes stack
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 80}) // narrow: boxes stack
 	col := map[string]int{}
 	for _, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
 		for _, h := range []string{"PORT   ", "JAIL", "ADDRESS", "203.0.113.9", "198.51.100.23"} { // headers and rows, selected or not
@@ -350,7 +353,7 @@ func TestOverviewSiteTypeIconsFollowNerdSetting(t *testing.T) {
 
 func TestBansColumnsFitTheirLongestValue(t *testing.T) {
 	a := fwApp(t)
-	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 70})
 	a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: "118.194.228.239", Jail: "nginx-bad-request"},
 		firewall.Ban{IP: "216.25.88.0/21", Rule: "tsa", Note: firewall.Note{Added: "2026-11-05", From: "logs", Note: "scanner"}})
 	for _, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
@@ -409,5 +412,163 @@ func TestUntilWording(t *testing.T) {
 		if got := until(n.Add(d)); !strings.HasPrefix(got, want) && got != want {
 			t.Errorf("%v -> %q, want prefix %q", d, got, want)
 		}
+	}
+}
+
+func TestWatchingListIsNotCutOff(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 50})
+	a.fw.Jails = []firewall.Jail{{Name: "tsa-probes", HasCfg: true, MaxRetry: 2, FindTime: 600, BanTime: 86400, Paths: []string{
+		"/var/log/nginx/access.log", "/var/log/nginx/mementopoodles.ca.access.log", "/var/log/nginx/peter-epp.dev.access.log",
+		"/var/log/nginx/ai-for-dummies.info.access.log", "/var/log/nginx/misc.peter-epp.dev.access.log", "/var/log/nginx/stats.peter-epp.dev.access.log"}}}
+	if strings.Contains(ansi.Strip(a.View()), "mementopoodles.ca") {
+		t.Fatal("the watching box starts collapsed")
+	}
+	a.toggleFold(-1)
+	v := ansi.Strip(a.View())
+	for _, want := range []string{"main log", "mementopoodles.ca", "peter-epp.dev", "ai-for-dummies.info", "misc.peter-epp.dev", "stats.peter-epp.dev"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("%q is cut off the watching list:\n%s", want, v)
+		}
+	}
+}
+
+func TestCollapsibleBoxes(t *testing.T) {
+	a := fwApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 60})
+	a.focus = focusMenu
+	press(a, "enter") // entering the content pane lands on its first focus stop: in display order that is the collapsible box
+	v := ansi.Strip(a.View())
+	if a.cfocus != -1 || !strings.Contains(v, "─▌ ▸ fail2ban · what each jail watches") {
+		t.Fatalf("first stop should be the collapsed box (focus %d):\n%s", a.cfocus, v)
+	}
+	col := func(s string) int { // screen column of the ▸/▾ mark
+		for _, ln := range strings.Split(s, "\n") {
+			if i := strings.Index(ln, "fail2ban · what each"); i >= 0 {
+				return len([]rune(ln[:i]))
+			}
+		}
+		return -1
+	}
+	closedCol := col(v)
+	for _, ln := range strings.Split(a.View(), "\n") {
+		if strings.Contains(ln, "what each jail watches") && (!strings.Contains(ln, "48;2;") || !strings.Contains(ln, "▌")) {
+			t.Error("a collapsed box's title should look like a selected row: background and a bar at its left end")
+		}
+	}
+	accent := func() bool { // is the title text (not the always-bright bar) drawn in the accent colour?
+		for _, ln := range strings.Split(a.View(), "\n") {
+			if at := strings.Index(ln, "fail2ban · what each"); at >= 0 {
+				seg := ln[max(0, at-60):at]
+				return strings.Contains(seg[strings.LastIndex(seg, "\x1b["):], "121;162;247")
+			}
+		}
+		return false
+	}
+	if !accent() {
+		t.Error("the focused box should be drawn in the accent colour")
+	}
+	press(a, " ")
+	for _, ln := range strings.Split(a.View(), "\n") {
+		if strings.Contains(ln, "what each jail watches") && (!strings.Contains(ln, "48;2;") || !strings.Contains(ln, "▌")) {
+			t.Error("an open box's title is styled like a selected row too")
+		}
+	}
+	v = ansi.Strip(a.View())
+	if !strings.Contains(v, "╭▌ ▾ fail2ban · what each jail watches") || !strings.Contains(v, "Never banned") {
+		t.Errorf("space should open it:\n%s", v)
+	}
+	if col(v) != closedCol {
+		t.Errorf("the title must stay in the same column when collapsed (%d) and open (%d)", closedCol, col(v))
+	}
+	press(a, "up") // on a box, the arrows scroll the page, they don't move the ban selection
+	if a.fwCur != 0 {
+		t.Error("arrows on a collapsible box must not move the Bans selection")
+	}
+	press(a, "tab")
+	if a.cfocus != stopBans {
+		t.Fatalf("tab should move to the Bans list, got %d", a.cfocus)
+	}
+	press(a, "down")
+	if a.fwCur != 1 {
+		t.Error("the arrows select bans while the list has the keyboard")
+	}
+	if accent() {
+		t.Error("a box without the keyboard is drawn in the plain colours")
+	}
+	plain := func(want string) {
+		t.Helper()
+		for _, ln := range strings.Split(a.View(), "\n") {
+			if strings.Contains(ln, "what each jail watches") {
+				if strings.Contains(ln, "48;2;") || strings.Contains(ln, "▌") {
+					t.Errorf("an unfocused box has no row styling on its title")
+				}
+				if !strings.Contains(ansi.Strip(ln), want) {
+					t.Errorf("unfocused header should read %q: %q", want, ansi.Strip(ln))
+				}
+				if col(ansi.Strip(a.View())) != closedCol {
+					t.Errorf("title column moved (%d, was %d)", col(ansi.Strip(a.View())), closedCol)
+				}
+			}
+		}
+	}
+	plain("╭─ ▾ fail2ban · what each jail watches")
+	a.toggleFold(-1) // close it while unfocused
+	plain("── ▸ fail2ban · what each jail watches")
+	a.toggleFold(-1)
+	press(a, "shift+tab")
+	if a.cfocus != -1 {
+		t.Error("shift+tab goes back to the box")
+	}
+	press(a, " ")
+	if !strings.Contains(ansi.Strip(a.View()), "─▌ ▸ fail2ban") {
+		t.Error("space should close it again")
+	}
+	// a click on the header toggles it and puts the keyboard there
+	a.cfocus = stopBans
+	a.View()
+	row := -1
+	for y, id := range a.zones {
+		if id == -1 {
+			row = y
+		}
+	}
+	if row < 0 {
+		t.Fatal("the header line should be a click target")
+	}
+	a.mainMouse(tea.MouseMsg{X: sidebarW + 6, Y: row + 4, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}, 0, nil)
+	if !strings.Contains(ansi.Strip(a.View()), "▾ fail2ban") || a.cfocus != -1 {
+		t.Error("clicking the header should open the box and focus it")
+	}
+}
+
+func TestTabDoesNothingWithOneStop(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 60})
+	a.section, a.focus = secPHP, focusContent
+	a.View()
+	before := a.cfocus
+	press(a, "tab")
+	if a.focus != focusContent || a.cfocus != before {
+		t.Error("with a single focus stop, tab must do nothing (and no longer switches to the menu)")
+	}
+	a.section = secSites
+	a.View()
+	press(a, "tab")
+	if a.focus != focusContent {
+		t.Error("tab on a screen without stops does nothing")
+	}
+}
+
+func TestPHPExtensionsCollapse(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 130, Height: 60})
+	a.section, a.focus = secPHP, focusContent
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "▾ Extensions") || !strings.Contains(v, "mbstring") {
+		t.Fatal("the extensions box starts open")
+	}
+	press(a, " ")
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "▸ Extensions") || strings.Contains(v, "mbstring") {
+		t.Errorf("space should collapse the extensions:\n%s", v)
 	}
 }

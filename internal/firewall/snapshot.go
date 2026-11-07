@@ -29,6 +29,12 @@ type PortRow struct {
 	Procs  []string
 }
 
+// Defaults are the fail2ban settings shared by all jails, read from its config files.
+type Defaults struct {
+	BanAction string // jail.d/00-firewalld.conf
+	IgnoreIP  string // jail.local
+}
+
 // Finding is something worth a look in the open-vs-listening comparison.
 type Finding struct {
 	Warn bool
@@ -44,6 +50,7 @@ type Snapshot struct {
 	JailErr  string // fail2ban unreadable; firewalld part still shown
 	Bans     []Ban
 	Notes    map[string]Note // the notes file as read (tsa bans)
+	F2B      Defaults        // fail2ban settings that apply to every jail, from its config files
 	Findings []Finding
 }
 
@@ -131,6 +138,12 @@ func Gather(run func(name string, args ...string) (string, error), read func(pat
 			s.Bans = append(s.Bans, Ban{IP: ip, Rule: r})
 		}
 	}
+	if t, err := read("/etc/fail2ban/jail.d/00-firewalld.conf"); err == nil {
+		s.F2B.BanAction = IniValue(t, "banaction")
+	}
+	if t, err := read("/etc/fail2ban/jail.local"); err == nil {
+		s.F2B.IgnoreIP = IniValue(t, "ignoreip")
+	}
 	nt, _ := read(NotesPath)
 	s.Notes = ParseNotes(nt)
 	for _, set := range []string{"tsa-block", "tsa-block6"} {
@@ -165,6 +178,7 @@ func Gather(run func(name string, args ...string) (string, error), read func(pat
 		if j.Name == "" {
 			j.Name = name
 		}
+		j.readConfig(run, name)
 		s.Jails = append(s.Jails, j)
 		times := map[string][2]time.Time{}
 		if to, err := run("fail2ban-client", "get", name, "banip", "--with-time"); err == nil {
@@ -318,4 +332,23 @@ func Clusters(bans []Ban, min int) []string {
 		out = append(out, fmt.Sprintf("%s ×%d", e.k, e.n))
 	}
 	return out
+}
+
+// readConfig asks fail2ban for a jail's settings. Anything it can't answer is left out (HasCfg stays false if nothing came back).
+func (j *Jail) readConfig(run func(name string, args ...string) (string, error), name string) {
+	get := func(opt string) string {
+		out, err := run("fail2ban-client", "get", name, opt)
+		if err != nil {
+			return ""
+		}
+		return out
+	}
+	bt, ok1 := ParseNum(get("bantime"))
+	ft, ok2 := ParseNum(get("findtime"))
+	mr, ok3 := ParseNum(get("maxretry"))
+	j.BanTime, j.FindTime, j.MaxRetry = bt, ft, mr
+	j.HasCfg = ok1 && ok2 && ok3
+	j.Paths = ParseList(get("logpath"))
+	j.Actions = ParseList(get("actions"))
+	j.Ignore = ParseList(get("ignoreip"))
 }

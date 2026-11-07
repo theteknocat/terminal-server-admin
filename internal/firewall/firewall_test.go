@@ -200,3 +200,52 @@ func TestNewBlocksRecordTheTime(t *testing.T) {
 		t.Errorf("Added %q should be date and time", n.Added)
 	}
 }
+
+func TestJailConfigParsing(t *testing.T) {
+	if n, ok := ParseNum("86400\n"); !ok || n != 86400 {
+		t.Error("num")
+	}
+	if _, ok := ParseNum("ERROR: nope"); ok {
+		t.Error("garbage must not parse")
+	}
+	got := ParseList("|- Current monitored log file(s):\n`- /var/log/nginx/access.log\n   /var/log/nginx/*.access.log\n")
+	if !reflect.DeepEqual(got, []string{"/var/log/nginx/access.log", "/var/log/nginx/*.access.log"}) {
+		t.Errorf("%v", got)
+	}
+	if got := ParseList("127.0.0.1/8 ::1"); len(got) != 2 {
+		t.Errorf("%v", got)
+	}
+	if v := IniValue("[DEFAULT]\n# banaction = no\nbanaction = firewallcmd-rich-rules\n", "banaction"); v != "firewallcmd-rich-rules" {
+		t.Errorf("%q", v)
+	}
+	run := func(name string, args ...string) (string, error) {
+		switch strings.Join(args, " ") {
+		case "status":
+			return "Status\n`- Jail list:   tsa-probes\n", nil
+		case "status tsa-probes":
+			return "Status for the jail: tsa-probes\n", nil
+		case "get tsa-probes bantime":
+			return "86400\n", nil
+		case "get tsa-probes findtime":
+			return "600\n", nil
+		case "get tsa-probes maxretry":
+			return "2\n", nil
+		case "get tsa-probes logpath":
+			return "|- Current monitored log file(s):\n`- /var/log/nginx/access.log\n", nil
+		case "--list-all":
+			return "public (active)\n  services: ssh\n", nil
+		}
+		return "", os.ErrNotExist
+	}
+	s := Gather(run, func(string) (string, error) { return "", os.ErrNotExist })
+	if len(s.Jails) != 1 || !s.Jails[0].HasCfg || s.Jails[0].MaxRetry != 2 || s.Jails[0].BanTime != 86400 || len(s.Jails[0].Paths) != 1 {
+		t.Errorf("%+v", s.Jails)
+	}
+}
+
+func TestParseRealLogpathOutput(t *testing.T) { // captured from the server, 2026-11-06
+	out := "Current monitored log file(s):\n|- /var/log/nginx/access.log\n|- /var/log/nginx/mementopoodles.ca.access.log\n|- /var/log/nginx/peter-epp.dev.access.log\n|- /var/log/nginx/ai-for-dummies.info.access.log\n|- /var/log/nginx/misc.peter-epp.dev.access.log\n`- /var/log/nginx/stats.peter-epp.dev.access.log\n"
+	if got := ParseList(out); len(got) != 6 || got[5] != "/var/log/nginx/stats.peter-epp.dev.access.log" {
+		t.Errorf("%v", got)
+	}
+}

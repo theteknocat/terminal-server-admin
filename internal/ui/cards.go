@@ -1,6 +1,10 @@
 package ui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+)
 
 // card is one titled box of a screen. body builds its lines for the inner width it is given.
 type card struct {
@@ -9,17 +13,104 @@ type card struct {
 	body  func(inner int) []string
 }
 
+// stopDef marks a box the keyboard can be on (a focus stop), found by the start of its title. A stop is either a
+// collapsible box (fold: header line, opens and closes) or a plain box holding a list. id is its identity (collapsible
+// ones negative: that is also the click tag of their header line); open is whether a collapsible box starts open.
+type stopDef struct {
+	prefix string
+	id     int
+	fold   bool
+	open   bool
+}
+
+// stopDefs lists every focusable box. Their order on screen is the order of the cards, so Tab follows the display.
+var stopDefs = []stopDef{
+	{"fail2ban · what each jail watches", -1, true, false},
+	{"Extensions", -2, true, true},
+	{"Bans (", 1, false, false},
+}
+
+const stopBans = 1
+
+// foldState is the state of the focusable boxes: which collapsible ones are open (kept only while the app runs) and which
+// stop has the keyboard (0 = none, e.g. while the menu has it).
+type foldState struct {
+	open  map[int]bool // by stopDef.id, overriding the default
+	focus int
+}
+
+func (f foldState) def(title string) (stopDef, bool) {
+	for _, d := range stopDefs {
+		if strings.HasPrefix(title, d.prefix) {
+			return d, true
+		}
+	}
+	return stopDef{}, false
+}
+
+func (f foldState) isOpen(d stopDef) bool {
+	if v, ok := f.open[d.id]; ok {
+		return v
+	}
+	return d.open
+}
+
+// stopIDs are the focus stops among cs, in display order.
+func stopIDs(cs []card) []int {
+	var ids []int
+	for _, c := range cs {
+		if d, ok := (foldState{}).def(c.title); ok {
+			ids = append(ids, d.id)
+		}
+	}
+	return ids
+}
+
 const wideAt = 96 // content width from which cards pair up in two columns (as on the Overview)
 
 // layoutCards draws the cards in order: side by side in pairs on a wide pane, stacked on a narrow one.
 // The two cards of a row share the taller one's height. A line that starts with a click tag keeps it, so rows stay clickable.
-func layoutCards(w int, cs []card) []string {
+// A focus stop always has a row of its own, and the one with the keyboard gets an accent title and border. A collapsible
+// box is open a box with a "▾" title, closed a one-line "▸" header whose title sits where the box's title would.
+func layoutCards(w int, cs []card, f foldState) []string {
 	var out []string
+	boxed := func(c card, bc, tc lipgloss.Color, title string) []string {
+		l := c.body(w - 4)
+		return strings.Split(frame(title, l, w, len(l)+2, bc, tc), "\n")
+	}
 	for i := 0; i < len(cs); {
 		c := cs[i]
-		if w < wideAt || c.full || i+1 >= len(cs) || cs[i+1].full {
-			l := c.body(w - 4)
-			out = append(out, strings.Split(frame(c.title, l, w, len(l)+2, cMute, cText), "\n")...)
+		if d, ok := f.def(c.title); ok {
+			bc, tc := cMute, cText
+			if f.focus == d.id {
+				bc, tc = cAccent, cAccent
+			}
+			switch {
+			case !d.fold:
+				out = append(out, boxed(c, bc, tc, c.title)...)
+			case f.isOpen(d) && f.focus == d.id:
+				box := boxed(c, bc, tc, "")
+				box[0] = tag(d.id) + foldTop(w, "▾ "+c.title, "╭", "╮", bc)
+				out = append(out, box...)
+			case f.isOpen(d):
+				box := boxed(c, bc, tc, "▾ "+c.title)
+				box[0] = tag(d.id) + box[0]
+				out = append(out, box...)
+			case f.focus == d.id:
+				out = append(out, tag(d.id)+foldTop(w, "▸ "+c.title, "─", "─", bc))
+			default: // closed and unfocused: a plain title on the border line, in the open box's title column
+				t := "▸ " + c.title
+				out = append(out, tag(d.id)+fg(bc).Render("──")+" "+fg(tc).Bold(true).Render(t)+" "+fg(bc).Render(strings.Repeat("─", max(0, w-lipgloss.Width(t)-4))))
+			}
+			i++
+			continue
+		}
+		_, nextStop := f.def("")
+		if i+1 < len(cs) {
+			_, nextStop = f.def(cs[i+1].title)
+		}
+		if w < wideAt || c.full || i+1 >= len(cs) || cs[i+1].full || nextStop {
+			out = append(out, boxed(c, cMute, cText, c.title)...)
 			i++
 			continue
 		}
@@ -36,4 +127,56 @@ func layoutCards(w int, cs []card) []string {
 		i += 2
 	}
 	return out
+}
+
+// layoutBoxes lays the cards out and works out which stop has the keyboard: the first one whenever the pane is newly
+// focused (cfocus 0) or the remembered one is not on this screen, so a reordered screen needs no change here.
+func (a *App) layoutBoxes(w int, cs []card) []string {
+	a.stops = stopIDs(cs)
+	ok := false
+	for _, id := range a.stops {
+		ok = ok || id == a.cfocus
+	}
+	if !ok {
+		a.cfocus = 0
+		if len(a.stops) > 0 {
+			a.cfocus = a.stops[0]
+		}
+	}
+	f := a.folds
+	if a.focus == focusContent {
+		f.focus = a.cfocus
+	}
+	return layoutCards(w, cs, f)
+}
+
+// cycleStops moves the keyboard to the next (or previous) focus stop of the screen; with fewer than two it does nothing.
+func (a *App) cycleStops(back bool) {
+	n := len(a.stops)
+	if n < 2 {
+		return
+	}
+	at := 0
+	for i, id := range a.stops {
+		if id == a.cfocus {
+			at = i
+		}
+	}
+	if back {
+		at += n - 1
+	} else {
+		at++
+	}
+	a.cfocus = a.stops[at%n]
+}
+
+// foldTop is the top line of a focused collapsible box, open or closed: its title styled like a selected table row (the
+// row background and the brighter bar at its left end) with the border around it. left and right are the line's end
+// characters ("╭" "╮" when open, "─" "─" when closed), so the title text sits in the same column as in the unfocused
+// box.
+func foldTop(w int, title, left, right string, bc lipgloss.Color) string {
+	bar := lipgloss.NewStyle().Foreground(cAccent).Background(cSelBg).Render("▌")
+	t := " " + title + " "
+	return fg(bc).Render(left) + bar + lipgloss.NewStyle().Background(cSelBg).Foreground(cAccent).Bold(true).Render(t) +
+		fg(bc).Render(strings.Repeat("─", max(0, w-lipgloss.Width(t)-3))+right)
 }

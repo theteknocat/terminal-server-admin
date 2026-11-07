@@ -49,6 +49,11 @@ type Jail struct {
 	CurFailed, TotalFailed int
 	CurBanned, TotalBanned int
 	Banned                 []string
+
+	// settings as fail2ban reports them (`get <jail> ...`); HasCfg is false when they could not be read
+	HasCfg                      bool
+	BanTime, FindTime, MaxRetry int // seconds, seconds, failures; BanTime -1 = permanent
+	Paths, Actions, Ignore      []string
 }
 
 // ParseJailList reads `fail2ban-client status`.
@@ -132,4 +137,38 @@ func ParseSS(out string) []Listener {
 		ls = append(ls, l)
 	}
 	return ls
+}
+
+// ParseNum reads the single number `fail2ban-client get <jail> bantime|findtime|maxretry` prints.
+func ParseNum(out string) (int, bool) {
+	f := strings.Fields(out)
+	if len(f) == 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(f[0])
+	return n, err == nil
+}
+
+// ParseList reads a list answer (`get <jail> logpath|actions|ignoreip`): tree drawing characters and "...:" header lines are dropped.
+func ParseList(out string) []string {
+	var r []string
+	for _, ln := range strings.Split(out, "\n") {
+		ln = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(ln), "|`- "))
+		if ln == "" || strings.HasSuffix(ln, ":") || strings.HasPrefix(ln, "No ") {
+			continue
+		}
+		r = append(r, strings.Fields(strings.ReplaceAll(ln, ",", " "))...)
+	}
+	return r
+}
+
+// IniValue returns the first "key = value" in text (comments and section names skipped); "" if absent.
+func IniValue(text, key string) string {
+	for _, ln := range strings.Split(text, "\n") {
+		ln = strings.TrimSpace(ln)
+		if k, v, ok := strings.Cut(ln, "="); ok && !strings.HasPrefix(ln, "#") && strings.TrimSpace(k) == key {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }

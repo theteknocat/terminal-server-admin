@@ -122,19 +122,21 @@ func (a *App) footer() string {
 	case a.busy():
 		hint = fg(cAccent).Render(a.spinner()) + " " + a.job.title + "…   " + fg(cMute).Render("o watch output")
 	case a.focus == focusMenu:
-		hint = "↑/↓ section   enter open   I icons   tab switch pane   q quit"
+		hint = "↑/↓ section   enter/→ open   I icons   q quit"
 	case a.section == secCerts:
 		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
+	case a.section == secFirewall && a.cfocus == stopBans:
+		hint = "↑/↓ select ban   enter details   b block address/range   u unblock   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
 	case a.section == secFirewall:
-		hint = "↑/↓ select ban   enter details   b block address/range   u unblock   alt+↑/↓ page   r reload   esc menu   q quit"
+		hint = "space/enter expand or collapse   ↑/↓ scroll   b block address/range   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
 	case a.section == secPHP:
-		hint = "↑/↓ scroll   alt+↑/↓ page   e edit defaults   r reload   esc menu   q quit"
+		hint = "↑/↓ scroll   alt+↑/↓ page   space/enter show or hide extensions   e edit defaults   r reload   esc menu   q quit"
 	case a.section == secLogs:
 		hint = "↑/↓ select   alt+↑/↓ page   alt+←/→ top/end   enter details   a/e source   d 444   2-5 status   l choose log   B block IP   / search   L live   r reload   c clear   esc menu   q quit"
 	case a.section == secSites:
 		hint = "↑/↓ select   enter settings   n new site   D delete   v view/edit   space enable/disable   ? help   o last output   r refresh   esc menu   q quit"
 	default:
-		hint = "↑/↓ select   r refresh   esc menu   tab switch pane   q quit"
+		hint = "↑/↓ select   r refresh   esc/← menu   q quit"
 	}
 	if a.job != nil && !a.busy() && a.focus == focusMenu {
 		hint += "   o last output"

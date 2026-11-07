@@ -79,7 +79,7 @@ func (a *App) fwLines(w, h int) []string {
 	}
 	s := a.fw
 	if s.Err != "" {
-		return a.fwScrolled(layoutCards(w, []card{{"firewalld", true, func(int) []string {
+		return a.fwScrolled(a.layoutBoxes(w, []card{{"firewalld", true, func(int) []string {
 			return []string{fg(cRed).Render("not readable: " + s.Err)}
 		}}}), h)
 	}
@@ -141,13 +141,37 @@ func (a *App) fwLines(w, h int) []string {
 			if len(s.Jails) == 0 {
 				return l
 			}
-			nw := 6
+			nw := jailNameW(s.Jails)
+			l = append(l, fg(cFaint).Render(pad("JAIL", nw)+pad("BANNED now / total", 22)+pad("FAILED now / total", 22)+"BAN RULE"))
 			for _, j := range s.Jails {
-				nw = max(nw, len([]rune(j.Name))+2)
+				rule := "–"
+				if j.HasCfg {
+					rule = fmt.Sprintf("%d in %s → %s", j.MaxRetry, secs(j.FindTime), banFor(j.BanTime))
+				}
+				l = append(l, fg(cText).Render(pad(j.Name, nw))+fg(cMute).Render(pad(fmt.Sprintf("%d / %d", j.CurBanned, j.TotalBanned), 22)+pad(fmt.Sprintf("%d / %d", j.CurFailed, j.TotalFailed), 22)+rule))
 			}
-			l = append(l, fg(cFaint).Render(pad("JAIL", nw)+pad("BANNED now / total", 22)+"FAILED now / total"))
+			return l
+		}},
+		{"fail2ban · what each jail watches", true, func(in int) []string {
+			nw := jailNameW(s.Jails)
+			var l []string
 			for _, j := range s.Jails {
-				l = append(l, fg(cText).Render(pad(j.Name, nw))+fg(cMute).Render(pad(fmt.Sprintf("%d / %d", j.CurBanned, j.TotalBanned), 22)+fmt.Sprintf("%d / %d", j.CurFailed, j.TotalFailed)))
+				for i, p := range wrap(watches(j), max(10, in-nw)) {
+					lead := strings.Repeat(" ", nw)
+					if i == 0 {
+						lead = pad(j.Name, nw)
+					}
+					l = append(l, fg(cText).Render(pad(lead, nw))+fg(cMute).Render(p))
+				}
+			}
+			if len(l) > 0 {
+				l = append(l, "")
+			}
+			if ba := s.F2B.BanAction; ba != "" {
+				l = append(l, kvWrap("Ban action", banActionWords(ba), in)...)
+			}
+			if ig := s.F2B.IgnoreIP; ig != "" {
+				l = append(l, kvWrap("Never banned", ig, in)...)
 			}
 			return l
 		}},
@@ -189,7 +213,7 @@ func (a *App) fwLines(w, h int) []string {
 			l := []string{"  " + fg(cFaint).Render(pad("ADDRESS", aw)+pad("SOURCE", sw)+pad("STARTED", dw)+pad("EXPIRES", ew)+"NOTE")}
 			for i, r := range rows {
 				txt := fg(cText).Render(pad(r.addr, aw)) + fg(cMute).Render(pad(r.src, sw)+pad(r.started, dw)+pad(r.expires, ew)+r.note)
-				if i == a.fwCur && a.focus == focusContent { // same marker as the other screens; the other boxes are indented to line up with it
+				if i == a.fwCur && a.focus == focusContent && a.cfocus == stopBans { // same marker as the other screens; the other boxes are indented to line up with it
 					l = append(l, tag(i)+onBg(fg(cAccent).Render("▌ ")+txt, in, cSelBg))
 				} else {
 					l = append(l, tag(i)+"  "+txt)
@@ -206,7 +230,7 @@ func (a *App) fwLines(w, h int) []string {
 			cs[i].body = indented(cs[i].body)
 		}
 	}
-	l := layoutCards(w, cs)
+	l := a.layoutBoxes(w, cs)
 	if a.fwFollow { // keep the selected ban on screen
 		a.fwFollow = false
 		for i, ln := range l {
@@ -247,7 +271,22 @@ func (a *App) fwKey(k string) tea.Cmd {
 	if a.fw != nil {
 		n = len(a.fw.Bans)
 	}
+	if a.cfocus != stopBans { // the keyboard is on a collapsible box: enter/space open and close it, the arrows scroll the page
+		switch k {
+		case "enter", " ":
+			a.toggleFold(a.cfocus)
+			return nil
+		case "up", "k":
+			a.fwScroll = max(0, a.fwScroll-1)
+			return nil
+		case "down", "j":
+			a.fwScroll++
+			return nil
+		}
+	}
 	switch k {
+	case "enter":
+		return a.openBanDetail()
 	case "up", "k": // moves the selection; at the first ban it carries on scrolling the page, so the top boxes can be reached
 		if n > 0 && a.fwCur > 0 {
 			a.fwCur, a.fwFollow = a.fwCur-1, true
@@ -268,14 +307,14 @@ func (a *App) fwKey(k string) tea.Cmd {
 		a.fwScroll, a.fwCur = 0, 0
 	case "end", "G", "alt+right":
 		a.fwScroll, a.fwCur = 100000, max(0, n-1)
-	case "enter":
-		return a.openBanDetail()
 	case "r":
 		return a.loadFirewall() // the old data stays on screen until the new arrives
 	case "b":
 		return a.openBan("", "", "manual")
 	case "u":
-		return a.askUnban()
+		if a.cfocus == stopBans {
+			return a.askUnban()
+		}
 	}
 	return nil
 }
@@ -349,4 +388,95 @@ func until(t time.Time) string {
 		return fmt.Sprintf("in %dh %dm", int(d.Hours()), int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("in %dm", max(1, int(d.Minutes())))
+}
+
+func jailNameW(js []firewall.Jail) int {
+	w := 6
+	for _, j := range js {
+		w = max(w, len([]rune(j.Name))+2)
+	}
+	return w
+}
+
+// secs words a number of seconds: "10m", "1h", "1d", "1w", else seconds.
+func secs(n int) string {
+	switch {
+	case n > 0 && n%604800 == 0:
+		return fmt.Sprintf("%dw", n/604800)
+	case n > 0 && n%86400 == 0:
+		return fmt.Sprintf("%dd", n/86400)
+	case n > 0 && n%3600 == 0:
+		return fmt.Sprintf("%dh", n/3600)
+	case n > 0 && n%60 == 0:
+		return fmt.Sprintf("%dm", n/60)
+	}
+	return fmt.Sprintf("%ds", n)
+}
+
+func banFor(n int) string {
+	if n < 0 {
+		return "banned for good"
+	}
+	return secs(n) + " ban"
+}
+
+// watches names what a jail reads: its log files by site ("access.log" is the main one), or the journal when it has none.
+func watches(j firewall.Jail) string {
+	var names []string
+	seen := map[string]bool{}
+	for _, p := range j.Paths {
+		n := p[strings.LastIndex(p, "/")+1:]
+		switch {
+		case n == "access.log":
+			n = "main log"
+		case strings.HasSuffix(n, ".access.log"):
+			n = strings.TrimSuffix(n, ".access.log")
+		}
+		if !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return "systemd journal"
+	}
+	return strings.Join(names, ", ")
+}
+
+// banActionWords says in plain words what the configured ban action does.
+func banActionWords(a string) string {
+	switch {
+	case strings.Contains(a, "rich-rules"):
+		return a + " (a firewalld rich rule per ban, kept until it expires)"
+	case strings.Contains(a, "ipset"):
+		return a + " (an entry in a firewalld ipset)"
+	}
+	return a
+}
+
+// kvWrap is a label and a value that wraps under itself when the box is narrow.
+func kvWrap(k, v string, in int) []string {
+	var l []string
+	for i, p := range wrap(v, max(10, in-14)) {
+		lead := strings.Repeat(" ", 14)
+		if i == 0 {
+			lead = pad(k, 14)
+		}
+		l = append(l, fg(cFaint).Render(lead)+fg(cMute).Render(p))
+	}
+	return l
+}
+
+// toggleFold opens or closes a collapsible box.
+func (a *App) toggleFold(id int) {
+	var d stopDef
+	for _, x := range stopDefs {
+		if x.id == id {
+			d = x
+		}
+	}
+	if a.folds.open == nil {
+		a.folds.open = map[int]bool{}
+	}
+	a.folds.open[id] = !a.folds.isOpen(d)
 }

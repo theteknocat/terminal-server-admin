@@ -224,8 +224,11 @@ func demoSource() Source {
 				Findings: []firewall.Finding{{Warn: true, Text: "port 22 is open in the firewall but nothing listens on it"},
 					{Warn: true, Text: "port 9090 is open in the firewall but nothing listens on it"},
 					{Text: "port 8891 is open in the firewall but only listens on loopback"}},
-				Jails: []firewall.Jail{{Name: "sshd", CurFailed: 3, TotalFailed: 41, CurBanned: 2, TotalBanned: 17, Banned: []string{"203.0.113.9", "198.51.100.23"}}},
-				Bans:  []firewall.Ban{{IP: "203.0.113.9", Jail: "sshd"}, {IP: "198.51.100.23", Jail: "sshd"}, {IP: "192.0.2.0/24", Rule: "manual"}},
+				Jails: []firewall.Jail{{Name: "sshd", CurFailed: 3, TotalFailed: 41, CurBanned: 2, TotalBanned: 17, Banned: []string{"203.0.113.9", "198.51.100.23"},
+					HasCfg: true, BanTime: 3600, FindTime: 600, MaxRetry: 3},
+					{Name: "tsa-probes", CurBanned: 0, TotalBanned: 44, HasCfg: true, BanTime: 86400, FindTime: 600, MaxRetry: 2, Paths: []string{"/var/log/nginx/access.log", "/var/log/nginx/*.access.log"}}},
+				F2B:  firewall.Defaults{BanAction: "firewallcmd-rich-rules", IgnoreIP: "127.0.0.1/8"},
+				Bans: []firewall.Ban{{IP: "203.0.113.9", Jail: "sshd"}, {IP: "198.51.100.23", Jail: "sshd"}, {IP: "192.0.2.0/24", Rule: "manual"}},
 			}
 		},
 		PHPInfo: func() (string, []string) {

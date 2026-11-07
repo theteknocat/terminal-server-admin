@@ -128,6 +128,9 @@ type App struct {
 	fwFollow  bool // scroll so the selected ban is visible
 	bd        *banDlg
 	bdet      *banDetail
+	folds     foldState // which collapsible boxes are open (kept only while the app runs)
+	stops     []int     // the focus stops of the current screen, in display order
+	cfocus    int       // the stop that has the keyboard in the content pane
 	fwLoading bool
 	me        netip.Addr // the address this admin is logged in from (unknown = invalid)
 
@@ -355,9 +358,6 @@ func (a *App) onKey(k string) tea.Cmd {
 	case "?":
 		a.openHelp()
 		return nil
-	case "tab":
-		a.focus = 1 - a.focus
-		return nil
 	}
 	if a.focus == focusMenu {
 		switch k {
@@ -366,7 +366,7 @@ func (a *App) onKey(k string) tea.Cmd {
 		case "down", "j":
 			a.section = min(len(sections)-1, a.section+1)
 		case "enter", "right", "l":
-			a.focus = focusContent
+			a.focus, a.cfocus = focusContent, 0 // the content pane starts on its first focus stop
 		case "I":
 			a.openIcons()
 		}
@@ -374,6 +374,10 @@ func (a *App) onKey(k string) tea.Cmd {
 	}
 	if k == "esc" || k == "left" || k == "h" {
 		a.focus = focusMenu
+		return nil
+	}
+	if k == "tab" || k == "shift+tab" { // between the focus stops of the screen (nothing when it has fewer than two)
+		a.cycleStops(k == "shift+tab")
 		return nil
 	}
 	switch a.section {

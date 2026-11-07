@@ -80,7 +80,7 @@ func (a *App) phpLines(w, h int) []string {
 	cs = append(cs, card{fmt.Sprintf("Extensions (%d)", len(d.exts)), false, func(in int) []string {
 		return a.pills(d.exts, in)
 	}})
-	l := layoutCards(w, cs)
+	l := a.layoutBoxes(w, cs)
 	if over := len(l) - h; over > 0 {
 		a.phpScroll = min(a.phpScroll, over)
 		return l[a.phpScroll : a.phpScroll+h]
@@ -103,6 +103,8 @@ func (a *App) phpKey(k string) tea.Cmd {
 		a.phpScroll = 0
 	case "end", "G", "alt+right":
 		a.phpScroll = 100000
+	case "enter", " ":
+		a.toggleFold(-2)
 	case "r":
 		a.php = nil
 	case "e":
