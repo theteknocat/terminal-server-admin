@@ -1001,7 +1001,8 @@ func (a *App) formView() string {
 	}
 	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow,
 		"  "+fg(cMute).Render("File  "+trunc(file, iw-30))+suffix,
-		fg(cMute).Render("  ↑/↓ move   ←/→ tabs   space select   ctrl+s review & save   F1 help   esc cancel"))
+	)
+	l = append(l, hintLines(hs("1:↑/↓ move", "1:←/→ tabs", "1:space select", "1:ctrl+s review & save", "0:F1 help", "0:esc cancel"), iw, "  ")...)
 	l, a.dz = harvest(l)
 	return frame("Site settings · "+f.row.Domain, l, w, len(l)+2, cAccent, cAccent)
 }

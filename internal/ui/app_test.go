@@ -500,7 +500,7 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 		t.Fatalf("cursor line %d / text changed", e.b.row)
 	}
 	checkFrame(t, a, "editor error")
-	if v := a.View(); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "ctrl+s review") {
+	if v := ansiStrip(a.View()); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "ctrl+s review") {
 		t.Error("error should be shown in the editor")
 	}
 	if !strings.Contains(a.View(), "●") {

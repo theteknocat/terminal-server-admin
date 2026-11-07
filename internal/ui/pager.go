@@ -23,12 +23,26 @@ type pager struct {
 	pick    func(i int) tea.Cmd
 	cancel  func()                    // esc/q: dismiss without choosing
 	edit    func() tea.Cmd            // e (viewer only): built-in editor
-	more    string                    // extra footer hint for the keys in extra
+	more    []string                  // extra footer hints ("1:B block") for the keys in extra
 	extra   map[string]func() tea.Cmd // other keys that close the pager and start something (log entry: B blocks the client)
 }
 
+// pagerHints are the keys shown under the pager: its own, plus the extras its opener named.
+func (a *App) pagerHints() []hint {
+	p := a.pager
+	h := hs("1:↑/↓ scroll", "2:alt+↑/↓ page", "3:g top", "3:G end", "0:esc close")
+	if p.edit != nil {
+		h = hs("1:↑/↓ scroll", "1:e edit", "0:esc close")
+	}
+	h = append(h, hs(p.more...)...)
+	if len(p.buttons) > 0 {
+		h = hs("1:↑/↓ scroll", "1:←/→ choose", "1:enter confirm", "0:esc cancel")
+	}
+	return h
+}
+
 func (a *App) pagerRows() int {
-	r := a.logRows()
+	r := a.baseRows() - extraHintRows(a.pagerHints(), a.w-12)
 	if len(a.pager.buttons) > 0 {
 		r -= 2
 	}
@@ -113,7 +127,7 @@ func colorizeConf(l string) string {
 
 func (a *App) pagerView() string {
 	p := a.pager
-	ow, oh := a.w-8, a.h-4
+	ow, oh := a.w-8, a.h-chrome
 	rows := a.pagerRows()
 	var lines []string
 	for _, l := range p.lines[min(p.top, len(p.lines)):min(len(p.lines), p.top+rows)] {
@@ -130,13 +144,6 @@ func (a *App) pagerView() string {
 	for len(lines) < rows {
 		lines = append(lines, "")
 	}
-	hint := "↑/↓ PgUp/PgDn (alt+↑/↓) scroll   g top   G end   esc close"
-	if p.edit != nil {
-		hint = "↑/↓ scroll   e edit   esc close"
-	}
-	if p.more != "" {
-		hint += "   " + p.more
-	}
 	if len(p.buttons) > 0 {
 		var btns []string
 		for i, b := range p.buttons {
@@ -148,9 +155,8 @@ func (a *App) pagerView() string {
 		}
 		row := strings.Join(btns, "  ")
 		lines = append(lines, "", strings.Repeat(" ", max(0, (ow-4-lipgloss.Width(row))/2))+row)
-		hint = "↑/↓ scroll   ←/→ choose   enter confirm   esc cancel"
 	}
-	lines = append(lines, fg(cMute).Render(hint))
+	lines = append(lines, hintLines(a.pagerHints(), ow-4, "")...)
 	return frame(p.title, lines, ow, oh, cAccent, cAccent)
 }
 

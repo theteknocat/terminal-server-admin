@@ -18,7 +18,7 @@ func (a *App) View() string {
 	if a.w < 72 || a.h < 20 {
 		return lipgloss.Place(max(a.w, 1), max(a.h, 1), lipgloss.Center, lipgloss.Center, "Terminal too small (need 72x20)")
 	}
-	bh := a.h - 4 // header + 2 status rows + footer
+	bh := a.h - chrome // header + 2 status rows + footer
 	cw := a.w - sidebarW
 	side := pane("Menu", a.sideLines(bh-2), sidebarW, bh, a.focus == focusMenu)
 	clines, zones := harvest(a.contentLines(cw-4, bh-2))
@@ -117,37 +117,64 @@ func (a *App) strip() string {
 }
 
 func (a *App) footer() string {
-	var hint string
+	nav := []string{"1:↑/↓ select", "3:alt+↑/↓ page", "3:alt+←/→ top/end"}
+	scroll := []string{"1:↑/↓ scroll", "3:alt+↑/↓ page", "3:alt+←/→ top/end"}
+	tail := []string{"2:r reload", "0:esc menu", "0:q quit", "0:? help"}
+	var items []string
+	var busy string
 	switch {
 	case a.busy():
-		hint = fg(cAccent).Render(a.spinner()) + " " + a.job.title + "…   " + fg(cMute).Render("o watch output")
+		busy = fg(cAccent).Render(a.spinner()) + " " + a.job.title + "…"
+		items = []string{"1:o watch output"}
 	case a.focus == focusMenu:
-		hint = "↑/↓ section   enter/→ open   I icons   q quit"
+		items = []string{"1:↑/↓ section", "1:enter/→ open", "3:I icons", "0:q quit", "0:? help"}
+		if a.job != nil {
+			items = append(items, "3:o last output")
+		}
 	case a.section == secCerts:
-		hint = "↑/↓ select   enter/R renew   F force   d dry-run   t timer   o last output   r refresh   esc menu   q quit"
+		items = append([]string{"1:↑/↓ select", "1:enter/R renew", "2:F force", "2:d dry-run", "2:t timer", "3:o last output"}, tail...)
 	case a.section == secFirewall && a.cfocus == stopAllow:
-		hint = "↑/↓ select   a allow an address   u remove   b block address/range   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
+		items = append(append(append([]string{}, nav...), "1:u remove", "1:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secFirewall && a.cfocus == stopBans:
-		hint = "↑/↓ select ban   enter details   B block its network   b block address/range   u unblock   a never ban an address   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
+		items = append(append(append([]string{}, nav...), "1:enter details", "1:u unblock", "2:B block its network", "2:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secFirewall:
-		hint = "space/enter expand or collapse   ↑/↓ scroll   b block address/range   tab next box   alt+↑/↓ page   r reload   esc menu   q quit"
+		items = append(append(append([]string{}, scroll...), "1:space/enter expand or collapse", "2:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secPHP:
-		hint = "↑/↓ scroll   alt+↑/↓ page   space/enter show or hide extensions   e edit defaults   r reload   esc menu   q quit"
+		items = append(append(append([]string{}, scroll...), "1:space/enter show or hide extensions", "1:e edit defaults"), tail...)
 	case a.section == secLogs:
-		hint = "↑/↓ select   alt+↑/↓ page   alt+←/→ top/end   enter details   a/e source   d 444   2-5 status   l choose log   B block IP   / search   L live   r reload   c clear   esc menu   q quit"
+		items = append(append(append([]string{}, nav...), "1:enter details", "1:/ search", "2:a/e source", "3:d 444", "2:2-5 status", "2:l choose log", "2:B block IP", "2:L live", "3:c clear"), tail...)
 	case a.section == secSites:
-		hint = "↑/↓ select   enter settings   n new site   D delete   v view/edit   space enable/disable   ? help   o last output   r refresh   esc menu   q quit"
+		items = append([]string{"1:↑/↓ select", "1:enter settings", "1:n new site", "2:D delete", "2:v view/edit", "2:space enable/disable", "3:o last output"}, tail...)
 	default:
-		hint = "↑/↓ select   r refresh   esc/← menu   q quit"
+		items = append([]string{"1:↑/↓ select"}, tail...)
 	}
-	if a.job != nil && !a.busy() && a.focus == focusMenu {
-		hint += "   o last output"
+	w := a.w - 2
+	var lines []string
+	switch {
+	case a.toast != "" && a.tick-a.toastTick < 24: // a message takes both rows and wraps
+		plain := wrap(a.toast, w)
+		if len(plain) > footerRows {
+			plain = plain[:footerRows]
+			plain[footerRows-1] = trunc(plain[footerRows-1], w-1) + "…"
+		}
+		for _, l := range plain {
+			lines = append(lines, fg(cAmber).Bold(true).Render(l))
+		}
+	default:
+		if busy != "" {
+			lines = append(lines, busy)
+		}
+		lines = append(lines, renderHints(hs(items...), w, footerRows-len(lines))...)
 	}
-	left := " " + fg(cMute).Render(hint)
-	if a.toast != "" && a.tick-a.toastTick < 24 {
-		left = " " + fg(cAmber).Bold(true).Render(a.toast)
+	var out []string
+	for i := 0; i < footerRows; i++ {
+		l := ""
+		if i < len(lines) {
+			l = " " + lines[i]
+		}
+		out = append(out, onBg(l, a.w, cPanel))
 	}
-	return onBg(left, a.w, cPanel)
+	return strings.Join(out, "\n")
 }
 
 func (a *App) sideLines(h int) []string {
@@ -251,11 +278,12 @@ func (a *App) modalView() string {
 			lines[1] += strings.Repeat(" ", max(1, iw+1-lipgloss.Width(lines[1])-lipgloss.Width(c))) + c
 		}
 	}
-	help := "  ←/→ choose   enter confirm   esc cancel"
+	help := hs("1:←/→ choose", "1:enter confirm", "0:esc cancel")
 	if len(m.inputs) > 0 {
-		help = "  tab next field   enter " + strings.ToLower(m.buttons[0]) + "   esc cancel"
+		help = hs("1:tab next field", "1:enter "+strings.ToLower(m.buttons[0]), "0:esc cancel")
 	}
-	lines = append(lines, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(row))/2))+row, "", fg(cMute).Render(help))
+	lines = append(lines, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(row))/2))+row, "")
+	lines = append(lines, hintLines(help, iw, "  ")...)
 	c := cAccent
 	if m.danger {
 		c = cRed
@@ -278,7 +306,7 @@ func colorize(l string) string {
 
 func (a *App) logView() string {
 	j := a.job
-	ow, oh := a.w-8, a.h-4
+	ow, oh := a.w-8, a.h-chrome
 	rows := a.logRows()
 	start := max(0, len(j.lines)-rows)
 	if !a.follow {
@@ -297,10 +325,6 @@ func (a *App) logView() string {
 	} else if j.err != nil {
 		state = fg(cRed).Render("✖ failed")
 	}
-	follow := ""
-	if !a.follow {
-		follow = "   (paused, G = follow)"
-	}
-	lines = append(lines, fg(cMute).Render("↑/↓ PgUp/PgDn scroll   g top   G follow   o/esc close"+follow))
+	lines = append(lines, hintLines(a.outputHints(), ow-4, "")...)
 	return frame("Output · "+j.title+"  "+state, lines, ow, oh, cAccent, cAccent)
 }

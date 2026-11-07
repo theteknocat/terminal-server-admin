@@ -273,7 +273,8 @@ func (a *App) ddView() string {
 		m := trunc(d.msg, iw-4)
 		msg = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
-	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg, fg(cMute).Render("  ↑/↓ move   space tick   esc cancel"))
+	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg)
+	l = append(l, hintLines(hs("1:↑/↓ move", "1:space tick", "0:esc cancel"), iw, "  ")...)
 	l, a.dz = harvest(l)
 	return frame("Delete site", l, w, len(l)+2, cRed, cRed)
 }

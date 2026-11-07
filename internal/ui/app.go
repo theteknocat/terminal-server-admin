@@ -773,7 +773,19 @@ func (a *App) modalKey(k string) tea.Cmd {
 	return nil
 }
 
-func (a *App) logRows() int { return max(3, a.h-4-3) }
+// baseRows is how many body rows a full-screen overlay (output, pager, editor) has before its hint lines are counted.
+func (a *App) baseRows() int { return max(3, a.h-chrome-3) }
+
+func (a *App) logRows() int { return max(3, a.baseRows()-extraHintRows(a.outputHints(), a.w-12)) }
+
+// outputHints are the keys of the command output overlay.
+func (a *App) outputHints() []hint {
+	h := hs("1:↑/↓ scroll", "2:PgUp/PgDn page", "3:g top", "2:G follow", "0:o/esc close")
+	if !a.follow {
+		h = append(h, hs("1:(paused)")...)
+	}
+	return h
+}
 
 func (a *App) logKey(k string) {
 	max0 := max(0, len(a.job.lines)-a.logRows())

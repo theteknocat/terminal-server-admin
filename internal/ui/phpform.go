@@ -350,8 +350,8 @@ func (a *App) pfView() string {
 		m := trunc(f.msg, iw-4)
 		msg = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
-	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg,
-		fg(cMute).Render("  ↑/↓ move   space toggle   ctrl+s review & save   esc cancel"))
+	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg)
+	l = append(l, hintLines(hs("1:↑/↓ move", "1:space toggle", "1:ctrl+s review & save", "0:esc cancel"), iw, "  ")...)
 	l, a.dz = harvest(l)
 	return frame("PHP defaults", l, w, len(l)+2, cAccent, cAccent)
 }

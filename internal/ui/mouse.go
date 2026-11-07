@@ -183,7 +183,7 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 		}
 		return nil
 	}
-	if m.Y < 4 || m.Y >= a.h-1 {
+	if m.Y < 4 || m.Y >= a.h-footerRows {
 		return nil
 	}
 	if wheel != 0 {

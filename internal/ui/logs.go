@@ -1079,7 +1079,7 @@ func (a *App) openLogDetail(e lrow) {
 	a.pager = &pager{title: "Log entry · " + e.Src, lines: l, raw: true}
 	if e.Src == "access" || e.Src == "error" {
 		a.pager.extra = map[string]func() tea.Cmd{"B": func() tea.Cmd { return a.banFromLog(e.Entry) }}
-		a.pager.more = "B block this client"
+		a.pager.more = []string{"1:B block this client"}
 	}
 }
 
@@ -1239,7 +1239,8 @@ func (a *App) pickerView() string {
 		}
 		l = append(l, tag(i)+line)
 	}
-	l = append(l, "", fg(cMute).Render("↑/↓ choose   enter select   esc cancel"))
+	l = append(l, "")
+	l = append(l, hintLines(hs("1:↑/↓ choose", "1:enter select", "0:esc cancel"), max(w, 40)-4, "")...)
 	l, a.dz = harvest(l)
 	return frame(p.title, l, max(w, 40), len(l)+2, cAccent, cAccent)
 }

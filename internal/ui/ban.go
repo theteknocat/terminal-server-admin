@@ -359,7 +359,7 @@ func (a *App) bdView() string {
 	case d.info != nil && d.info.Err != "":
 		l = append(l, "  "+fg(cAmber).Render(trunc(d.info.Err, iw-4)))
 		if !tight {
-			l = append(l, "  "+fg(cMute).Render("Enter in the address field retries; the address itself can still be blocked."))
+			l = append(l, "  "+k("↵")+fg(cMute).Render(" in the address field retries; the address itself can still be blocked."))
 		}
 	case d.info != nil:
 		var parts []string
@@ -396,7 +396,7 @@ func (a *App) bdView() string {
 			}
 		}
 	default:
-		l = append(l, "  "+fg(cMute).Render("Enter in the address field looks up its owner and ranges."))
+		l = append(l, "  "+k("↵")+fg(cMute).Render(" in the address field looks up its owner and ranges."))
 	}
 	if len(d.links) > 0 {
 		l = gap(l)
@@ -435,7 +435,8 @@ func (a *App) bdView() string {
 		msg = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
 	l = gap(l)
-	l = append(l, strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg, fg(cMute).Render("  ↑/↓ move   enter pick/lookup   esc cancel"))
+	l = append(l, strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg)
+	l = append(l, hintLines(hs("1:↑/↓ move", "1:enter pick/lookup", "0:esc cancel"), iw, "  ")...)
 	l, a.dz = harvest(l)
 	return frame("Block", l, w, len(l)+2, cRed, cRed)
 }

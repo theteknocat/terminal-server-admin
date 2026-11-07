@@ -99,7 +99,11 @@ func (a *App) openEditor(e *editor, text string) tea.Cmd {
 	return nil
 }
 
-func (e *editor) resize(a *App) { e.h = a.logRows() }
+func (e *editor) resize(a *App) { e.h = max(3, a.baseRows()-extraHintRows(editorHints(), a.w-12)) }
+
+func editorHints() []hint {
+	return hs("1:ctrl+s review & save", "1:ctrl+f find", "2:ctrl+r replace", "3:alt+↑/↓ page", "0:esc close", "3:(no undo)")
+}
 
 // rows is how many text rows show: the error and find strips take theirs.
 func (e *editor) rows() int {
@@ -215,7 +219,7 @@ func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 
 func (a *App) editorView() string {
 	e := a.editor
-	ow, oh := a.w-8, a.h-4
+	ow, oh := a.w-8, a.h-chrome
 	iw := ow - 4
 	rows := e.rows()
 	b := &e.b
@@ -261,7 +265,7 @@ func (a *App) editorView() string {
 	if e.find != nil {
 		lines = append(lines, e.find.view()...)
 	}
-	lines = append(lines, fg(cMute).Render("ctrl+s review & save   ctrl+f find   ctrl+r replace   alt+↑/↓ page   esc close   (no undo)"))
+	lines = append(lines, hintLines(editorHints(), ow-4, "")...)
 	return frame(title, lines, ow, oh, cAccent, cAccent)
 }
 

@@ -38,7 +38,7 @@ func (a *App) openBanDetail() tea.Cmd {
 	i := min(a.fwCur, len(a.fw.Bans)-1)
 	d := &banDetail{ban: a.fw.Bans[i], idx: i}
 	a.bdet = d
-	a.pager = &pager{title: "Ban · " + d.ban.IP, raw: true, more: "B block address/range   u unblock"}
+	a.pager = &pager{title: "Ban · " + d.ban.IP, raw: true, more: []string{"1:B block address/range", "1:u unblock"}}
 	a.pager.extra = map[string]func() tea.Cmd{
 		"B": func() tea.Cmd { return a.openBan(strings.SplitN(d.ban.IP, "/", 2)[0], "", "manual") },
 		"u": func() tea.Cmd { a.fwCur = d.idx; return a.askUnban() },

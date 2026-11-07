@@ -440,8 +440,8 @@ func (a *App) newSiteView() string {
 		m := trunc(n.msg, iw-4)
 		msgRow = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
-	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow,
-		fg(cMute).Render("  ↑/↓ move   space select   ctrl+s review & create   esc cancel"))
+	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow)
+	l = append(l, hintLines(hs("1:↑/↓ move", "1:space select", "1:ctrl+s review & create", "0:esc cancel"), iw, "  ")...)
 	l, a.dz = harvest(l)
 	return frame("New site", l, w, len(l)+2, cAccent, cAccent)
 }

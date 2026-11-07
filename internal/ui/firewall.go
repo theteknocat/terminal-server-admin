@@ -257,7 +257,7 @@ func (a *App) fwLines(w, h int) []string {
 		}},
 		{fmt.Sprintf("Bans (%d)", len(s.Bans)), true, func(in int) []string {
 			if len(s.Bans) == 0 {
-				return []string{"  " + fg(cMute).Render("none   (b blocks an address or range)")}
+				return []string{"  " + fg(cMute).Render("none   (") + k("b") + fg(cMute).Render(" blocks an address or range)")}
 			}
 			type brow struct{ addr, src, started, expires, note string }
 			var rows []brow
@@ -298,7 +298,7 @@ func (a *App) fwLines(w, h int) []string {
 			}
 			if grouped { // a hint above the list, only when there is a group to explain
 				for _, p := range wrap("Bans bracketed together share a network: press B on one to block the whole network.", max(10, in-2)) {
-					l = append(l, "  "+fg(cMute).Render(p))
+					l = append(l, "  "+mutedKeys(p, "B"))
 				}
 				l = append(l, "")
 			}
