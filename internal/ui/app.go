@@ -210,6 +210,7 @@ func NewApp(o Opts) *App {
 	a := &App{opts: o, src: newSource(o), status: map[string]rowStat{}, services: map[string]string{}}
 	a.host, _ = os.Hostname()
 	a.nerd = loadNerd(o)
+	setTheme(loadTheme(o))
 	if o.Demo {
 		a.host = "vps-demo"
 		for i := -60; i < 0; i++ {
@@ -412,6 +413,8 @@ func (a *App) onKey(k string) tea.Cmd {
 			a.focus, a.cfocus = focusContent, 0 // the content pane starts on its first focus stop
 		case "I":
 			a.openIcons()
+		case "T":
+			a.openThemes()
 		}
 		return nil
 	}

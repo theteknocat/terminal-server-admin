@@ -1148,6 +1148,8 @@ type picker struct {
 	items    []string
 	sel, top int
 	pick     func(i int) tea.Cmd
+	moved    func(i int) // optional: called when the highlight moves (live preview)
+	onEsc    func()      // optional: called when dismissed with esc
 }
 
 func (a *App) openSitePicker() {
@@ -1192,7 +1194,7 @@ func (a *App) openSitePicker() {
 
 func (a *App) pickerKey(k string) tea.Cmd {
 	p := a.picker
-	n := len(p.items)
+	n, was := len(p.items), p.sel
 	switch k {
 	case "up", "k":
 		p.sel = max(0, p.sel-1)
@@ -1208,11 +1210,17 @@ func (a *App) pickerKey(k string) tea.Cmd {
 		p.sel = n - 1
 	case "esc", "q":
 		a.picker = nil
+		if p.onEsc != nil {
+			p.onEsc()
+		}
 	case "enter":
 		a.picker = nil
 		if n > 0 {
 			return p.pick(p.sel)
 		}
+	}
+	if p.moved != nil && p.sel != was {
+		p.moved(p.sel)
 	}
 	return nil
 }
@@ -1230,7 +1238,7 @@ func (a *App) pickerView() string {
 	for _, it := range p.items {
 		w = max(w, lipgloss.Width(it))
 	}
-	w += 8
+	w = max(w+8, 40) // the dialog is at least 40 wide; the selection bar fills it
 	var l []string
 	for i := p.top; i < min(len(p.items), p.top+rows); i++ {
 		line := "  " + fg(cText).Render(p.items[i])
@@ -1240,9 +1248,9 @@ func (a *App) pickerView() string {
 		l = append(l, tag(i)+line)
 	}
 	l = append(l, "")
-	l = append(l, hintLines(hs("1:↑/↓ choose", "1:enter select", "0:esc cancel"), max(w, 40)-4, "")...)
+	l = append(l, hintLines(hs("1:↑/↓ choose", "1:enter select", "0:esc cancel"), w-4, "")...)
 	l, a.dz = harvest(l)
-	return frame(p.title, l, max(w, 40), len(l)+2, cAccent, cAccent)
+	return frame(p.title, l, w, len(l)+2, cAccent, cAccent)
 }
 
 // siteLabel is how a site is shown; the stored value stays the raw address.

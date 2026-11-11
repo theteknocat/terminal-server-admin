@@ -130,7 +130,7 @@ func (a *App) footer() string {
 		busy = fg(cAccent).Render(a.spinner()) + " " + a.job.title + "…"
 		items = []string{"1:o watch output"}
 	case a.focus == focusMenu:
-		items = []string{"1:↑/↓ section", "1:enter/→ open", "3:I icons", "0:q quit", "0:? help"}
+		items = []string{"1:↑/↓ section", "1:enter/→ open", "3:I icons", "3:T theme", "0:q quit", "0:? help"}
 		if a.job != nil {
 			items = append(items, "3:o last output")
 		}

@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -11,8 +9,8 @@ import (
 // nerdIcons are Nerd Font glyphs for the menu sections, in the order of `sections`: dashboard, globe, lock, PHP, list, shield.
 var nerdIcons = []string{"", "", "", "", "", ""}
 
-// iconsPath is where the choice is kept (one admin, one server: not per user).
-const iconsPath = "/etc/tsa/config"
+// configPath is where UI choices are kept as key=value lines (one admin, one server: not per user).
+const configPath = "/etc/tsa/config"
 
 // persists reports whether settings may be written: not in demo or fixture mode.
 func (a *App) persists() bool { return !a.opts.Demo && a.opts.Root == "" }
@@ -21,8 +19,7 @@ func loadNerd(o Opts) bool {
 	if o.Demo || o.Root != "" {
 		return false
 	}
-	b, err := os.ReadFile(iconsPath)
-	return err == nil && strings.Contains(string(b), "icons=nerd")
+	return readCfg()["icons"] == "nerd"
 }
 
 func (a *App) icon(i int) string {
@@ -33,19 +30,11 @@ func (a *App) icon(i int) string {
 }
 
 func (a *App) saveNerd() {
-	if !a.persists() {
-		return
-	}
 	v := "plain"
 	if a.nerd {
 		v = "nerd"
 	}
-	if err := os.MkdirAll(filepath.Dir(iconsPath), 0o755); err == nil {
-		err = os.WriteFile(iconsPath, []byte("icons="+v+"\n"), 0o644)
-		if err != nil {
-			a.note("Could not save the icon choice: " + err.Error())
-		}
-	}
+	a.saveCfg("icons", v, "icon")
 }
 
 // openIcons asks which icon set to use, previewing both.
