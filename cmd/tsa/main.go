@@ -4,7 +4,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -14,7 +16,7 @@ import (
 )
 
 // version is shown by --version and at the foot of the menu; set at build time with -ldflags "-X main.version=..." if wanted.
-var version = "0.3.0"
+var version = "0.4.0"
 
 func main() {
 	root := flag.String("root", "", "use a fixture dir instead of the live system")
@@ -30,7 +32,19 @@ func main() {
 		return
 	}
 	if os.Geteuid() != 0 && *root == "" && !*dry && !*demo {
-		fmt.Fprintln(os.Stderr, "tsa must run as root (sudo tsa), or use --dry-run / --root DIR / --demo")
+		// re-exec through sudo: same tty, sudo prompts for the password itself, tsa never sees it
+		self, err := os.Executable()
+		sudo, err2 := exec.LookPath("sudo")
+		if err != nil || err2 != nil {
+			fmt.Fprintln(os.Stderr, "tsa must run as root (sudo tsa), or use --dry-run / --root DIR / --demo")
+			os.Exit(1)
+		}
+		acc := lipgloss.NewStyle().Foreground(lipgloss.Color("#7aa2f7")).Bold(true)
+		dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#565f89"))
+		fmt.Fprintf(os.Stderr, "\n  %s %s  %s\n  %s\n\n", acc.Render("tsa"), dim.Render("v"+version), dim.Render("terminal server admin"),
+			lipgloss.NewStyle().Foreground(lipgloss.Color("#e0af68")).Render("🔒 root needed: sudo will ask for your password"))
+		err = syscall.Exec(sudo, append([]string{"sudo", self}, os.Args[1:]...), os.Environ())
+		fmt.Fprintln(os.Stderr, "sudo failed:", err)
 		os.Exit(1)
 	}
 	if _, err := tea.NewProgram(ui.NewApp(ui.Opts{Root: *root, DryRun: *dry, Demo: *demo}), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {

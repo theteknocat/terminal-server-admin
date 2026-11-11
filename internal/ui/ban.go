@@ -430,8 +430,12 @@ func (a *App) bdView() string {
 	}
 	brow := strings.Join(btns, "  ")
 	msg := ""
-	if d.msg != "" {
-		m := trunc(d.msg, iw-4)
+	warn := d.msg
+	if warn == "" && !a.me.IsValid() {
+		warn = "Your login address wasn't detected: lockout protection is off"
+	}
+	if warn != "" {
+		m := trunc(warn, iw-4)
 		msg = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
 	l = gap(l)

@@ -69,6 +69,7 @@ vhost files — relevant to per-site PHP settings (see PLAN.md).
 - Never test destructive/write paths against production vhosts without the user present. Develop against
   a fixture dir (`--root`) and a `--dry-run` flag; verify on the server read-only first.
 - Don't restart php-fpm/nginx/anything speculatively; `reload` only, and only after validation.
+- Dev process: after EVERY code change, build the release binary (as `deploy.sh` does) and scp it to `peter:/tmp/tsa-test` (chmod 755) so the user can test at once. For tiny changes, or ones that can't plausibly affect tests, ASK before running `go test ./...` (UI tests ~70 s) instead of running it.
 - Close any browser/test server you start. No Claude/Anthropic attribution in commits.
 
 ## Code layout (Go, Bubble Tea v1; `go run ./cmd/tsa --demo` to judge the UI with fake data)
