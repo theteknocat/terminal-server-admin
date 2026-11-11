@@ -196,38 +196,39 @@ type App struct {
 	loadH, memH []float64
 	samples     int
 
-	rows        []row
-	rowsErr     error
-	rowsReady   bool
-	siteCur     int
-	php         *phpData
-	pf          *phpForm
-	dd          *delDlg     // the delete-site dialog
-	nerd        bool        // Nerd Font icons in the menu
-	zones       map[int]int // content-pane screen line -> row index, from the last render (for clicks)
-	dz          map[int]int // the dialog being drawn: its clickable lines
-	dlg         *dlg        // where the top-most dialog was drawn
-	phpScroll   int
-	fw          *firewall.Snapshot
-	fwScroll    int
-	fwCur       int  // selected row of the Bans list
-	fwFollow    bool // scroll so the selected ban is visible
-	bd          *banDlg
-	bdet        *banDetail
-	folds       foldState         // which collapsible boxes are open (kept only while the app runs)
-	stops       []int             // the focus stops of the current screen, in display order
-	allowPend   *firewall.Allowed // an entry being saved: shown faded with a spinner until the new list arrives
-	fwAt        time.Time         // when the firewall data last arrived
-	fwTop       bool              // after the search changes: scroll the top of the Bans box into view
-	fwQuery     string            // the Bans search filter ("" = none)
-	fwSearching bool              // the search line has the keyboard
-	fwIn        textinput.Model
-	banDel      string // the ban being unblocked (IP|jail): its row shows faded with a spinner
-	allowDel    string // an allowed address being removed: its row shows faded with a spinner
-	allowCur    int    // selected row of the Allow list
-	cfocus      int    // the stop that has the keyboard in the content pane
-	fwLoading   bool
-	me          netip.Addr // the address this admin is logged in from (unknown = invalid)
+	rows         []row
+	rowsErr      error
+	rowsReady    bool
+	siteCur      int
+	php          *phpData
+	pf           *phpForm
+	dd           *delDlg     // the delete-site dialog
+	nerd         bool        // Nerd Font icons in the menu
+	zones        map[int]int // content-pane screen line -> row index, from the last render (for clicks)
+	dz           map[int]int // the dialog being drawn: its clickable lines
+	dlg          *dlg        // where the top-most dialog was drawn
+	phpScroll    int
+	fw           *firewall.Snapshot
+	fwScroll     int
+	fwCur        int  // selected row of the Bans list
+	fwFollow     bool // scroll so the selected ban is visible
+	bd           *banDlg
+	bdet         *banDetail
+	folds        foldState         // which collapsible boxes are open (kept only while the app runs)
+	stops        []int             // the focus stops of the current screen, in display order
+	allowPend    *firewall.Allowed // an entry being saved: shown faded with a spinner until the new list arrives
+	fwAt         time.Time         // when the firewall data last arrived
+	fwTop        bool              // after the search changes: scroll the top of the Bans box into view
+	fwQuery      string            // the Bans search filter ("" = none)
+	fwSearching  bool              // the search line has the keyboard
+	fwIn         textinput.Model
+	banDel       string // the ban being unblocked (IP|jail): its row shows faded with a spinner
+	allowDel     string // an allowed address being removed: its row shows faded with a spinner
+	allowCur     int    // selected row of the Allow list
+	cfocus       int    // the stop that has the keyboard in the content pane
+	stopsSection int    // the section a.stops was worked out for
+	fwLoading    bool
+	me           netip.Addr // the address this admin is logged in from (unknown = invalid)
 
 	certs        []certs.Cert
 	certsErr     error
@@ -494,6 +495,9 @@ func (a *App) onKey(k string) tea.Cmd {
 	}
 	if k == "tab" || k == "shift+tab" { // between the focus stops of the screen (nothing when it has fewer than two)
 		a.cycleStops(k == "shift+tab")
+		return nil
+	}
+	if a.stopArrow(k) { // the arrows also move between the focus stops of the screen
 		return nil
 	}
 	switch a.section {

@@ -348,6 +348,8 @@ func (a *App) fwLines(w, h int) []string {
 		want := tag(a.fwCur)
 		if a.cfocus == stopAllow {
 			want = tag(allowTag + a.allowCur)
+		} else if a.cfocus < 0 { // a collapsible box: its header line
+			want = tag(a.cfocus)
 		}
 		if a.fwTop { // the search line: bring the top of the Bans box into view, whether or not any row matches
 			a.fwTop = false
@@ -411,8 +413,6 @@ func (a *App) fwKey(k string) tea.Cmd {
 			if a.fw != nil && a.allowCur < len(a.fw.Allow)-1 {
 				a.allowCur++
 				a.fwFollow = true
-			} else if n > 0 { // past the last entry: on to the first ban
-				a.cfocus, a.fwCur, a.fwFollow = stopBans, 0, true
 			} else {
 				a.fwScroll++
 			}
@@ -440,8 +440,6 @@ func (a *App) fwKey(k string) tea.Cmd {
 	case "up", "k": // moves the selection; at the first ban it carries on scrolling the page, so the top boxes can be reached
 		if n > 0 && a.fwCur > 0 {
 			a.fwCur, a.fwFollow = a.fwCur-1, true
-		} else if a.fw != nil && len(a.fw.Allow) > 0 { // above the first ban: back to the last allowed address
-			a.cfocus, a.allowCur, a.fwFollow = stopAllow, len(a.fw.Allow)-1, true
 		} else {
 			a.fwScroll = max(0, a.fwScroll-1)
 		}

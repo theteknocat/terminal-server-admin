@@ -723,8 +723,12 @@ func TestArrowsCrossBetweenAllowListAndBans(t *testing.T) {
 	a.fw.Allow = nil
 	a.cfocus, a.fwCur = stopBans, 0
 	press(a, "up")
-	if a.cfocus != stopBans {
-		t.Fatal("with an empty allow list, up from the first ban just scrolls")
+	if a.cfocus != stopAllow { // an empty list is still a focus stop (Tab visits it too), so the arrows go through it
+		t.Fatal("with an empty allow list, up from the first ban still lands on the Allow list box")
+	}
+	press(a, "up")
+	if a.cfocus != a.stops[0] {
+		t.Fatalf("and one more up reaches the collapsible above it, got stop %d", a.cfocus)
 	}
 }
 
@@ -921,4 +925,37 @@ func TestSearchLineIsVisibleAndScrollsIntoView(t *testing.T) {
 			t.Fatalf("height %d: an empty result must keep the box in view:\n%s", h, v)
 		}
 	}
+}
+
+func TestArrowsMoveBetweenFocusStops(t *testing.T) {
+	a := fwApp(t)
+	if len(a.fw.Allow) == 0 || len(a.visBans()) < 2 {
+		t.Fatal("the fixture needs allowed addresses and at least two bans")
+	}
+	a.cfocus = a.stops[0] // the collapsible fail2ban box
+	if a.cfocus >= 0 {
+		t.Fatalf("the first stop should be a collapsible, got %d", a.cfocus)
+	}
+	step := func(k string, wantStop, wantRow int) {
+		t.Helper()
+		press(a, k)
+		a.View()
+		row := a.allowCur
+		if a.cfocus == stopBans {
+			row = a.fwCur
+		}
+		if a.cfocus != wantStop || (wantStop > 0 && row != wantRow) {
+			t.Fatalf("after %q: stop %d row %d, want stop %d row %d", k, a.cfocus, row, wantStop, wantRow)
+		}
+	}
+	step("down", stopAllow, 0) // collapsible -> first allowed address
+	for i := 1; i < len(a.fw.Allow); i++ {
+		step("down", stopAllow, i) // inside the list the arrows move the selection
+	}
+	step("down", stopBans, 0)                // past the last allowed address -> first ban
+	step("up", stopAllow, len(a.fw.Allow)-1) // above the first ban -> last allowed address
+	for i := len(a.fw.Allow) - 2; i >= 0; i-- {
+		step("up", stopAllow, i)
+	}
+	step("up", a.stops[0], 0) // above the first allowed address -> the collapsible
 }

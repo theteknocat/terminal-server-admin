@@ -16,19 +16,44 @@ type card struct {
 // stopDef marks a box the keyboard can be on (a focus stop), found by the start of its title. A stop is either a
 // collapsible box (fold: header line, opens and closes) or a plain box holding a list. id is its identity (collapsible
 // ones negative: that is also the click tag of their header line); open is whether a collapsible box starts open.
+//
+// A list stop also says how the arrow keys cross its edges (stopArrow): rows reports the selected row and the row count,
+// enter selects its first (or last) row when the keyboard arrives from the stop before (or after) it. A collapsible has
+// neither: it is a single row.
 type stopDef struct {
 	prefix string
 	id     int
 	fold   bool
 	open   bool
+	rows   func(a *App) (cur, n int)
+	enter  func(a *App, last bool)
 }
 
 // stopDefs lists every focusable box. Their order on screen is the order of the cards, so Tab follows the display.
 var stopDefs = []stopDef{
-	{"fail2ban · what each jail watches", -1, true, false},
-	{"Extensions", -2, true, true},
-	{"Allow list (", 2, false, false},
-	{"Bans (", 1, false, false},
+	{"fail2ban · what each jail watches", -1, true, false, nil, nil},
+	{"Extensions", -2, true, true, nil, nil},
+	{"Allow list (", stopAllow, false, false,
+		func(a *App) (int, int) {
+			if a.fw == nil {
+				return 0, 0
+			}
+			return a.allowCur, len(a.fw.Allow)
+		},
+		func(a *App, last bool) {
+			a.allowCur = 0
+			if last && a.fw != nil {
+				a.allowCur = max(0, len(a.fw.Allow)-1)
+			}
+		}},
+	{"Bans (", stopBans, false, false,
+		func(a *App) (int, int) { return a.fwCur, len(a.visBans()) },
+		func(a *App, last bool) {
+			a.fwCur = 0
+			if last {
+				a.fwCur = max(0, len(a.visBans())-1)
+			}
+		}},
 }
 
 const (
@@ -137,7 +162,7 @@ func layoutCards(w int, cs []card, f foldState) []string {
 // layoutBoxes lays the cards out and works out which stop has the keyboard: the first one whenever the pane is newly
 // focused (cfocus 0) or the remembered one is not on this screen, so a reordered screen needs no change here.
 func (a *App) layoutBoxes(w int, cs []card) []string {
-	a.stops = stopIDs(cs)
+	a.stops, a.stopsSection = stopIDs(cs), a.section
 	ok := false
 	for _, id := range a.stops {
 		ok = ok || id == a.cfocus
@@ -173,6 +198,60 @@ func (a *App) cycleStops(back bool) {
 		at++
 	}
 	a.cfocus = a.stops[at%n]
+	a.fwFollow = true // scroll the new stop into view
+}
+
+// stopArrow makes the up/down arrows (and k/j) move through the focus stops of the screen, so a screen with any mix of
+// collapsible boxes and lists behaves the same way: on a collapsible the arrow goes to the next or previous stop, and in
+// a list it does so at the first or last row (arriving on the first row going down, the last going up). It reports
+// whether it handled the key; at the very first or last stop it doesn't, and the screen scrolls as before.
+func (a *App) stopArrow(k string) bool {
+	if len(a.stops) < 2 || a.stopsSection != a.section {
+		return false
+	}
+	at := -1
+	for i, id := range a.stops {
+		if id == a.cfocus {
+			at = i
+		}
+	}
+	if at < 0 {
+		return false
+	}
+	cur, n := 0, 0 // a collapsible counts as one row
+	if d, ok := stopByID(a.cfocus); ok && d.rows != nil {
+		cur, n = d.rows(a)
+	}
+	var to int
+	switch k {
+	case "down", "j":
+		if n > 0 && cur < n-1 || at+1 >= len(a.stops) {
+			return false
+		}
+		to = at + 1
+	case "up", "k":
+		if cur > 0 || at == 0 {
+			return false
+		}
+		to = at - 1
+	default:
+		return false
+	}
+	a.cfocus = a.stops[to]
+	if d, ok := stopByID(a.cfocus); ok && d.enter != nil {
+		d.enter(a, k == "up" || k == "k")
+	}
+	a.fwFollow = true
+	return true
+}
+
+func stopByID(id int) (stopDef, bool) {
+	for _, d := range stopDefs {
+		if d.id == id {
+			return d, true
+		}
+	}
+	return stopDef{}, false
 }
 
 // foldTop is the top line of a focused collapsible box, open or closed: its title styled like a selected table row (the
