@@ -68,21 +68,6 @@ func onBg(line string, w int, c lipgloss.Color) string {
 	return seq + strings.ReplaceAll(fitW(line, w), "\x1b[0m", "\x1b[0m"+seq) + "\x1b[0m"
 }
 
-func bar(frac float64, w int) string {
-	if w < 1 {
-		return ""
-	}
-	frac = math.Min(1, math.Max(0, frac))
-	n := int(math.Round(frac * float64(w)))
-	c := cGreen
-	if frac >= 0.9 {
-		c = cRed
-	} else if frac >= 0.7 {
-		c = cAmber
-	}
-	return fg(c).Render(strings.Repeat("█", n)) + fg(cTrack).Render(strings.Repeat("█", w-n))
-}
-
 // segBar is a bar of w square segments (■), the unfilled ones in the track colour.
 func segBar(frac float64, w int) string {
 	if w < 1 {

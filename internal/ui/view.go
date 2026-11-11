@@ -111,7 +111,7 @@ func (a *App) strip() string {
 		return float64(used) / float64(total)
 	}
 	mini := func(label string, f float64) string {
-		return fg(cMute).Render(label+" ") + bar(f, 8) + fmt.Sprintf(" %3.0f%%", f*100)
+		return fg(cMute).Render(label+" ") + segBar(f, 8) + fmt.Sprintf(" %3.0f%%", f*100)
 	}
 	vit := fg(cMute).Render("up ") + humanDur(m.Uptime) + sep +
 		fg(cMute).Render("load ") + fmt.Sprintf("%.2f %.2f %.2f", m.Load[0], m.Load[1], m.Load[2]) + sep +

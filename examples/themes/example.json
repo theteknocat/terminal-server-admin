@@ -1,0 +1,8 @@
+{
+  "name": "Example",
+  "colors": {
+    "accent": "#ff9e64",
+    "green":  "#9ece6a",
+    "purple": "#e0af68"
+  }
+}
