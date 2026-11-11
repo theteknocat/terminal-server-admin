@@ -68,6 +68,11 @@ type job struct {
 	ch            <-chan sys.Event
 	lines         []string
 	running       bool
+	progress      bool     // show the progress dialog while it runs, and a confirmation when it has finished
+	dismissed     bool     // the confirmation was closed
+	sel           int      // the confirmation's highlighted button: 0 details, 1 close
+	step          string   // the step now running: the last "▸ " line of the output
+	done          []string // the steps before it
 	err           error
 	okMsg         string
 	onOK          func() tea.Cmd
@@ -80,6 +85,7 @@ type job struct {
 type jobSpec struct {
 	title, target, script, show, okMsg string
 	showLog                            bool
+	progress                           bool // a long job on its own: show the progress dialog (steps come from "▸ " lines of the script)
 	onOK                               func() tea.Cmd
 	onFail                             func(lines []string)
 	afterFail                          func() tea.Cmd // runs after a failed job (e.g. to re-read what a half-done change left behind)
@@ -371,6 +377,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.services = m
 	case logsMsg:
 		return a, a.onLogs(m)
+	case nsSettleMsg:
+		if a.ns != nil && m.gen == a.ns.gen {
+			a.ns.settle()
+		}
+		return a, nil
 	case jobMsg:
 		return a, a.onJob(m.ev)
 	case fwMsg:
@@ -454,6 +465,9 @@ func (a *App) onKey(k string) tea.Cmd {
 	if a.showLog {
 		a.logKey(k)
 		return nil
+	}
+	if a.progressUp() { // the progress dialog says what is going on: its own keys, and the rest do nothing, quietly
+		return a.progressKey(k)
 	}
 	if k == "o" && a.job != nil {
 		a.showLog, a.follow = true, true
@@ -636,7 +650,7 @@ func (a *App) run(s jobSpec) tea.Cmd {
 		show = s.script
 	}
 	ch := a.src.Runner.Start(s.script)
-	a.job = &job{title: s.title, target: s.target, ch: ch, running: true, lines: []string{"$ " + show, ""}, okMsg: s.okMsg, onOK: s.onOK, onFail: s.onFail, afterFail: s.afterFail, cleanup: s.cleanup}
+	a.job = &job{title: s.title, target: s.target, ch: ch, running: true, lines: []string{"$ " + show, ""}, progress: s.progress, sel: 1, okMsg: s.okMsg, onOK: s.onOK, onFail: s.onFail, afterFail: s.afterFail, cleanup: s.cleanup}
 	a.showLog, a.follow = s.showLog, true
 	if s.target != "" {
 		a.status[s.target] = rowStat{kind: statRunning}
@@ -657,10 +671,20 @@ func pump(ch <-chan sys.Event) tea.Cmd {
 func (a *App) onJob(ev sys.Event) tea.Cmd {
 	j := a.job
 	if !ev.Done {
-		j.lines = append(j.lines, ansi.Strip(ev.Line))
+		line := ansi.Strip(ev.Line)
+		j.lines = append(j.lines, line)
+		if st, ok := strings.CutPrefix(line, stepMark); ok {
+			if j.step != "" {
+				j.done = append(j.done, j.step)
+			}
+			j.step = strings.TrimSpace(st)
+		}
 		return pump(j.ch)
 	}
 	j.running, j.err = false, ev.Err
+	if ev.Err == nil && j.step != "" {
+		j.done, j.step = append(j.done, j.step), ""
+	}
 	if j.cleanup != nil {
 		j.cleanup()
 	}
@@ -795,7 +819,7 @@ func (a *App) onEdited(m editDone) tea.Cmd {
 				script += "certbot renew --no-random-sleep-on-renew --cert-name " + nginx.Quote(m.renew) + " && nginx -t && systemctl reload nginx\n"
 				show += "\n$ certbot renew --no-random-sleep-on-renew --cert-name " + m.renew + " && nginx -t && systemctl reload nginx"
 			}
-			return a.run(jobSpec{title: "Save " + name, target: "site:" + r.Domain, okMsg: "Saved", cleanup: cleanup, script: script, show: show,
+			return a.run(jobSpec{title: "Save " + name, target: "site:" + r.Domain, progress: true, okMsg: "Saved", cleanup: cleanup, script: script, show: show,
 				onFail: func(lines []string) {
 					if a.editor != nil {
 						a.editor.fail(lines)

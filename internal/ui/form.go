@@ -724,7 +724,7 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 				return nil
 			}
 			a.form, a.editor = nil, nil
-			return a.run(jobSpec{title: "Save " + name, target: oldKey, okMsg: "Saved", cleanup: cleanup, script: script,
+			return a.run(jobSpec{title: "Save " + name, target: oldKey, progress: true, okMsg: "Saved", cleanup: cleanup, script: script,
 				show: "staged save of " + r.File + " (backup, " + strings.Join(stageNames(p), ", ") + ", nginx -t, reload; restores on failure)",
 				onOK: func() tea.Cmd {
 					if st, ok := a.status[oldKey]; ok && newDomain != r.Domain {

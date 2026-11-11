@@ -32,7 +32,21 @@ type newSite struct {
 	order           []stop
 	focus, btn      int
 	msg             string
+	// While the domain is being typed the dialog keeps showing what it showed before the first key (sdom) and only reacts
+	// to the new text once typing pauses (nsSettleMsg for the current gen), so it doesn't jump about on half a name.
+	// Actions always use the real text.
+	pending, view bool
+	sdom          string
+	gen           int
 }
+
+// nsSettleMsg ends the typing pause of the domain field; it counts only if no key was typed since (same gen).
+type nsSettleMsg struct{ gen int }
+
+const nsDebounce = 500 * time.Millisecond
+
+// settle makes the dialog react to the domain as it is now.
+func (n *newSite) settle() { n.pending = false }
 
 var newButtons = []string{"Review & create", "Cancel"}
 
@@ -65,7 +79,12 @@ func (n *newSite) syncFocus() {
 	}
 }
 
-func (n *newSite) dom() string { return normDomain(n.domain.Value()) }
+func (n *newSite) dom() string {
+	if n.view && n.pending { // drawing, mid-typing: the text as it was before the typing started
+		return n.sdom
+	}
+	return normDomain(n.domain.Value())
+}
 
 // www: a two-label domain also gets www.<domain>; a subdomain never does (same rule as the settings form).
 func (n *newSite) www() bool { return strings.Count(n.dom(), ".") == 1 }
@@ -102,6 +121,7 @@ func (n *newSite) root() string {
 }
 
 func (n *newSite) step(d int) {
+	n.settle() // leaving a field: show what was typed
 	for i := n.focus + d; i >= 0 && i < len(n.order); i += d {
 		if c := n.order[i]; !n.www() && (c == stopCanon0 || c == stopCanon1 || c == stopCanon2) {
 			continue
@@ -170,6 +190,12 @@ func (a *App) newSiteKey(msg tea.KeyMsg) tea.Cmd {
 			n.docTouched = in.Value() != ""
 		}
 		if c == stopDomain && in.Value() != before {
+			if !n.pending {
+				n.pending, n.sdom = true, normDomain(before)
+			}
+			n.gen++
+			gen := n.gen
+			cmd = tea.Batch(cmd, tea.Tick(nsDebounce, func(time.Time) tea.Msg { return nsSettleMsg{gen} }))
 		}
 		return cmd
 	case stopCanon0, stopCanon1, stopCanon2:
@@ -214,6 +240,7 @@ func (a *App) taken(domain string) string {
 
 func (a *App) newSiteReview() tea.Cmd {
 	n := a.ns
+	n.settle()
 	if !a.canWrite() {
 		n.msg = "Writes are disabled in --dry-run / fixture mode"
 		return nil
@@ -325,7 +352,7 @@ func (a *App) openNewReview(p nginx.NewPlan) tea.Cmd {
 				return nil
 			}
 			a.ns = nil
-			return a.run(jobSpec{title: "Create " + spec.Domain, target: key, okMsg: "Created", cleanup: cleanup, script: script,
+			return a.run(jobSpec{title: "Create " + spec.Domain, progress: true, target: key, okMsg: "Created", cleanup: cleanup, script: script,
 				show: "create " + p.File + " (webroot, HTTP stage, certbot dry run + issue, snippet, full vhost, nginx -t, reload; removes the vhost on failure)",
 				onOK: func() tea.Cmd {
 					a.selectDomain = spec.Domain
@@ -361,6 +388,8 @@ func (a *App) demoAddSite(p nginx.NewPlan, s nginx.NewSpec) {
 
 func (a *App) newSiteView() string {
 	n := a.ns
+	n.view = true // everything below reacts to the settled domain
+	defer func() { n.view = false }()
 	w := min(a.w-8, 88)
 	iw := w - 4
 	focused := func(s stop) bool { return n.cur() == s }

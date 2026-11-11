@@ -210,6 +210,9 @@ func openFormFor(t *testing.T, a *App, domain string) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.section, a.focus = secSites, focusContent
 	a.siteCur = siteIdx(a, domain)
+	if a.progressUp() { // a finished save's confirmation is still showing, as it would be for a user
+		a.onKey("enter")
+	}
 	a.onKey("enter")
 	if a.form == nil {
 		t.Fatalf("form did not open for %s (note: %s)", domain, a.toast)
@@ -394,6 +397,9 @@ func TestProblemModalAndHelp(t *testing.T) {
 func openFormForNoFatal(a *App, domain string) {
 	a.section, a.focus = secSites, focusContent
 	a.siteCur = siteIdx(a, domain)
+	if a.progressUp() {
+		a.onKey("enter")
+	}
 	a.onKey("enter")
 }
 
@@ -430,6 +436,7 @@ func TestSiteTypeSwitch(t *testing.T) {
 	if !a.src.FileExists(nginx.SnippetPath("laravel")) {
 		t.Fatal("the created snippet should now exist (demo)")
 	}
+	a.onKey("enter") // close the progress dialog's confirmation
 	openFormFor(t, a, "ai-for-dummies.info")
 	if nginx.Types[a.form.typ] != "laravel" || a.form.info.Type != "laravel" {
 		t.Fatalf("reopened form should show the managed Laravel type: typ=%d info=%+v", a.form.typ, a.form.info)

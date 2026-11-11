@@ -110,18 +110,22 @@ cleanup() {
   if nginx -t; then systemctl reload nginx; fi
   echo "Cleaned up (webroot directories, if any were created, are left in place)"
 }
+echo "▸ Creating the site folders"
 if [ ! -d "$R" ]; then install -d -m 755 -o webuser -g webuser "$R"; echo "Created $R"; fi
 if [ ! -d "$A" ]; then install -d -m 755 -o webuser -g webuser "$A"; echo "Created $A"; fi
+echo "▸ Setting up the HTTP site"
 install -m 644 "$S" "$F"
 echo "Wrote the HTTP-only vhost $F"
 if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; cleanup; exit 1; fi
-echo "Checking certificate issuance (dry run)"
+echo "▸ Checking the certificate (dry run)"
 if ! ` + cb + ` --dry-run; then echo "Dry run failed: no certificate was issued"; cleanup; exit 1; fi
-echo "Issuing the certificate"
+echo "▸ Issuing the certificate"
 if ! ` + cb + `; then echo "Certificate issuance failed"; cleanup; exit 1; fi
 if [ -n "$SN" ] && [ ! -e "$SN" ]; then cat "$SNT" > "$SN"; chmod 644 "$SN"; CREATED=1; echo "Created snippet $SN"; fi
+echo "▸ Writing the HTTPS site"
 ` + extrasScript(p.DefaultsBody, "") + `cat "$N" > "$F"
 echo "Wrote the full vhost $F"
+echo "▸ Testing and reloading nginx"
 if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; cleanup; exit 1; fi
 `)
 	return b.String()

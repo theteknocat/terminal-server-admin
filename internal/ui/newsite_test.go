@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func typeInto(a *App, s string) {
@@ -50,6 +51,10 @@ func TestNewSiteFlow(t *testing.T) {
 	if siteIdx(a, "fresh-site.dev") < 0 {
 		t.Fatal("the new site should appear in the list")
 	}
+	if !a.progressUp() {
+		t.Fatal("the progress dialog stays up with its confirmation")
+	}
+	a.onKey("enter") // Close
 	// the new site opens in the settings form like any other, with nothing to save
 	openFormFor(t, a, "fresh-site.dev")
 	if !a.nothingToSave() || a.form.info.Type != "static" || a.form.info.Canonical != "apex" {
@@ -118,5 +123,32 @@ func TestRenameSubdomain(t *testing.T) {
 	drive(a, a.onKey("enter")) // Apply
 	if siteIdx(a, "renamed.peter-epp.dev") < 0 {
 		t.Fatal("renamed subdomain missing from the list")
+	}
+}
+
+func TestNewSiteDomainDebounce(t *testing.T) {
+	a := openNew(t)
+	typeInto(a, "test.peter-epp") // typing paused mid-name: still reads as a two-label domain
+	if !a.ns.pending {
+		t.Fatal("typing in the domain should open a settle window")
+	}
+	if v := ansi.Strip(a.View()); strings.Contains(v, "Canonical host") {
+		t.Fatalf("the dialog must not react while typing:\n%s", v)
+	}
+	if !a.ns.www() { // the real text still counts for actions
+		t.Fatal("actions use the real domain text")
+	}
+	a.Update(nsSettleMsg{gen: a.ns.gen - 1}) // a stale timer (an older key) does nothing
+	if !a.ns.pending {
+		t.Fatal("a stale settle message must not end the window")
+	}
+	a.Update(nsSettleMsg{gen: a.ns.gen})
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "Canonical host") {
+		t.Fatalf("after the pause the dialog should react:\n%s", v)
+	}
+	typeInto(a, ".dev")                    // three labels now
+	a.Update(tea.KeyMsg{Type: tea.KeyTab}) // leaving the field settles at once
+	if a.ns.pending || strings.Contains(ansi.Strip(a.View()), "Canonical host") {
+		t.Fatal("tab should settle immediately, and a subdomain has no canonical options")
 	}
 }

@@ -14,7 +14,8 @@ func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 // reloadTail validates the config and reloads nginx; on failure it runs undo and exits non-zero.
 // Reload only, never restart, and only after `nginx -t` passes.
 func reloadTail(undo string) string {
-	return `if nginx -t; then
+	return `echo "▸ Testing and reloading nginx"
+if nginx -t; then
   systemctl reload nginx && echo "nginx reloaded"
 else
   echo "nginx -t failed, restoring previous state"
@@ -41,6 +42,7 @@ func ToggleScript(file string, enable bool, backupDir string) string {
 	return "set -e\nB=" + sq(backupDir) + "\nF=" + sq(file) + "\nT=" + sq(to) + `
 mkdir -p -m 700 "$B"
 if [ -e "$T" ]; then echo "refusing: $T already exists"; exit 1; fi
+echo "▸ Renaming the site"
 cp -p "$F" "$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
 echo "Backed up $F to $B"
 mv "$F" "$T"
@@ -53,6 +55,7 @@ echo "Renamed $F -> $T"
 func ApplyScript(file, newFile, backupDir string) string {
 	return "set -e\nB=" + sq(backupDir) + "\nF=" + sq(file) + "\nN=" + sq(newFile) + `
 mkdir -p -m 700 "$B"
+echo "▸ Saving the site"
 BK="$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
 cp -p "$F" "$BK"
 echo "Backed up $F to $BK"
@@ -126,6 +129,7 @@ func SaveScript(p Plan, finalTmp, stageTmp, snippetTmp, backupDir string) string
 	b.WriteString(logMoveFuncs)
 	b.WriteString(`mkdir -p -m 700 "$B"
 if [ "$T" != "$F" ] && [ -e "$T" ]; then echo "refusing: $T already exists"; exit 1; fi
+echo "▸ Backing up the current site"
 BK="$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
 cp -p "$F" "$BK"
 echo "Backed up $F to $BK"
@@ -153,20 +157,23 @@ restore() {
 		}
 		cb += " " + d
 		b.WriteString("S=" + sq(stageTmp) + `
+echo "▸ Updating the HTTP site for the new names"
 cat "$S" > "$F"
 echo "Updated the HTTP server block for the new names"
 if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; restore; exit 1; fi
-echo "Checking certificate issuance (dry run)"
+echo "▸ Checking the certificate (dry run)"
 if ! ` + cb + ` --dry-run; then echo "Dry run failed: no certificate was issued"; restore; exit 1; fi
-echo "Issuing the certificate"
+echo "▸ Issuing the certificate"
 if ! ` + cb + `; then echo "Certificate issuance failed"; restore; exit 1; fi
 `)
 	}
+	b.WriteString("echo \"▸ Saving the site\"\n")
 	b.WriteString(extrasScript(p.DefaultsBody, p.EditBody))
 	b.WriteString(`if [ -n "$SN" ] && [ ! -e "$SN" ]; then cat "$SNT" > "$SN"; chmod 644 "$SN"; CREATED=1; echo "Created snippet $SN"; fi
 if [ "$T" != "$F" ]; then mv "$F" "$T"; echo "Renamed $F -> $T"; fi
 cat "$N" > "$T"
 echo "Wrote $T"
+echo "▸ Testing and reloading nginx"
 if nginx -t; then
 `)
 	for _, m := range p.LogMoves { // nginx keeps writing to the renamed file until the reload reopens it by the new path

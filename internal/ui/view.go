@@ -40,6 +40,8 @@ func (a *App) View() string {
 	}
 	if a.showLog {
 		place(a.logView())
+	} else if a.progressUp() {
+		place(a.progressView())
 	}
 	if a.form != nil {
 		place(a.nm(a.formView()))
@@ -306,8 +308,8 @@ func (a *App) modalView() string {
 func colorize(l string) string {
 	low := strings.ToLower(l)
 	switch {
-	case strings.HasPrefix(l, "$ "):
-		return fg(cAccent).Render(l)
+	case strings.HasPrefix(l, "$ "), strings.HasPrefix(l, stepMark):
+		return fg(cAccent).Bold(strings.HasPrefix(l, stepMark)).Render(l)
 	case strings.HasPrefix(l, "✔") || strings.Contains(low, "congratulations") || strings.Contains(low, "(success)") || strings.Contains(low, "is ok") || strings.Contains(low, "successful"):
 		return fg(cGreen).Render(l)
 	case strings.HasPrefix(l, "✖") || strings.Contains(low, "error") || strings.Contains(low, "fail"):
