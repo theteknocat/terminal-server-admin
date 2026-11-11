@@ -1,0 +1,22 @@
+{
+  "name": "Dracula",
+  "colors": {
+    "accent": "#bd93f9",
+    "green":  "#50fa7b",
+    "amber":  "#f1fa8c",
+    "red":    "#ff5555",
+    "purple": "#ff79c6",
+    "cyan":   "#8be9fd",
+    "mute":   "#6272a4",
+    "text":   "#f8f8f2",
+    "selbg":  "#44475a",
+    "panel":  "#303341",
+    "track":  "#383a4a",
+    "dark":   "#282a36",
+    "dim":    "#4d5170",
+    "pill":   "#44475a",
+    "pillfg": "#d6d6e0",
+    "faint":  "#a0a4c0",
+    "errbg":  "#5a2a3a"
+  }
+}

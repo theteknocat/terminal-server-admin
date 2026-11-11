@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -28,13 +31,81 @@ var themes = []palette{
 	{"Catppuccin", "#89b4fa", "#a6e3a1", "#f9e2af", "#f38ba8", "#cba6f7", "#89dceb", "#6c7086", "#cdd6f4", "#3b3d52", "#252536", "#313244", "#1e1e2e", "#45475a", "#45475a", "#bac2de", "#9399b2", "#4a2a3a"},
 }
 
+// themesDir holds custom schemes, one JSON file each: {"name": "My scheme", "colors": {"accent": "#7aa2f7", ...}}.
+// Colours left out fall back to Tokyo Night. Keys: accent green amber red purple cyan mute text selbg panel track dark dim pill pillfg faint errbg.
+const themesDir = "/etc/tsa/themes"
+
+// custom are the schemes found in themesDir (read at start-up and whenever the picker opens).
+var custom []palette
+
+// field is the colour a key names in the palette, nil for an unknown key.
+func (p *palette) field(key string) *string {
+	return map[string]*string{"accent": &p.accent, "green": &p.green, "amber": &p.amber, "red": &p.red, "purple": &p.purple,
+		"cyan": &p.cyan, "mute": &p.mute, "text": &p.text, "selbg": &p.selBg, "panel": &p.panel, "track": &p.track, "dark": &p.dark,
+		"dim": &p.dim, "pill": &p.pill, "pillfg": &p.pillFg, "faint": &p.faint, "errbg": &p.errBg}[strings.ToLower(key)]
+}
+
+var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// loadCustom reads every *.json in dir. A bad file is skipped and described in problems, so one typo never hides the rest.
+func loadCustom(dir string) (found []palette, problems []string) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, f := range files {
+		base := filepath.Base(f)
+		b, err := os.ReadFile(f)
+		var in struct {
+			Name   string            `json:"name"`
+			Colors map[string]string `json:"colors"`
+		}
+		if err == nil {
+			err = json.Unmarshal(b, &in)
+		}
+		p := themes[0]
+		p.name = strings.TrimSpace(in.Name)
+		switch {
+		case err != nil:
+			problems = append(problems, base+": "+err.Error())
+			continue
+		case p.name == "":
+			problems = append(problems, base+`: missing "name"`)
+			continue
+		case slices.ContainsFunc(themes, func(t palette) bool { return strings.EqualFold(t.name, p.name) }):
+			problems = append(problems, base+": the name "+p.name+" is built in")
+			continue
+		}
+		ok := true
+		for k, v := range in.Colors {
+			if c := p.field(k); c == nil {
+				problems, ok = append(problems, base+": unknown colour "+k), false
+			} else if !hexColour.MatchString(v) {
+				problems, ok = append(problems, fmt.Sprintf("%s: %s must look like #rrggbb, not %q", base, k, v)), false
+			} else {
+				*c = v
+			}
+		}
+		if ok {
+			found = append(found, p)
+		}
+	}
+	return found, problems
+}
+
+// refreshCustom rereads the custom schemes; fixture and demo runs have none.
+func (a *App) refreshCustom() (problems []string) {
+	custom = nil
+	if a.persists() {
+		custom, problems = loadCustom(themesDir)
+	}
+	return problems
+}
+
 // curTheme is the name of the scheme in use.
 var curTheme = themes[0].name
 
 // setTheme points the colour variables at the named scheme; an unknown name leaves the default.
 func setTheme(name string) {
 	p := themes[0]
-	for _, t := range themes {
+	for _, t := range append(slices.Clone(themes), custom...) {
 		if t.name == name {
 			p = t
 		}
@@ -89,9 +160,12 @@ func loadTheme(o Opts) string {
 // openThemes asks which colour scheme to use; moving over a name shows it at once, esc puts the old one back.
 func (a *App) openThemes() {
 	old := curTheme
-	names := make([]string, len(themes))
-	for i, t := range themes {
-		names[i] = t.name
+	if problems := a.refreshCustom(); len(problems) > 0 {
+		a.note("Custom themes skipped: " + strings.Join(problems, "; "))
+	}
+	names := make([]string, 0, len(themes)+len(custom))
+	for _, t := range append(slices.Clone(themes), custom...) {
+		names = append(names, t.name)
 	}
 	sort.Strings(names) // listed alphabetically; themes[0] stays the default
 	sel := slices.Index(names, old)

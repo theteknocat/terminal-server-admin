@@ -210,6 +210,7 @@ func NewApp(o Opts) *App {
 	a := &App{opts: o, src: newSource(o), status: map[string]rowStat{}, services: map[string]string{}}
 	a.host, _ = os.Hostname()
 	a.nerd = loadNerd(o)
+	a.refreshCustom()
 	setTheme(loadTheme(o))
 	if o.Demo {
 		a.host = "vps-demo"
