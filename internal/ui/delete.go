@@ -68,7 +68,7 @@ func (a *App) openDelete() tea.Cmd {
 	}
 	d := &delDlg{row: r}
 	if err := (nginx.DeleteSpec{File: r.File, Domain: r.Domain}).Validate(); err != nil {
-		a.note(err.Error())
+		a.alert("Can't delete this site", err.Error())
 		return nil
 	}
 	// the certificate goes with the site, unless another vhost still uses it

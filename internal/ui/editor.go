@@ -85,7 +85,7 @@ func (a *App) startEditor() tea.Cmd {
 	r := a.rows[a.siteCur]
 	orig, err := a.src.ReadConfig(r.File)
 	if err != nil {
-		a.note("Cannot read " + nginx.Base(r.File) + ": " + err.Error())
+		a.alert("Can't open "+nginx.Base(r.File), err.Error())
 		return nil
 	}
 	return a.openEditor(&editor{row: r, orig: orig, kind: "nginx"}, orig)
@@ -143,7 +143,7 @@ func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		f, err := os.CreateTemp("", "tsa-*.conf")
 		if err != nil {
-			a.note(err.Error())
+			a.alert("Error", err.Error())
 			return nil
 		}
 		f.WriteString(e.value())

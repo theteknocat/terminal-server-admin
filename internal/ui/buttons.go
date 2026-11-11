@@ -1,0 +1,81 @@
+package ui
+
+import (
+	"strings"
+	"unicode"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+// Dialog buttons carry their keyboard shortcut in the label: one letter is drawn in its own colour (bold amber, inverted
+// on the focused button). Pressing the bare letter presses the button whenever no text field has the keyboard: always in a
+// dialog without fields, and in one with fields once Tab has moved out of them onto the buttons. alt+letter works anywhere
+// as a bonus (some terminals and desktops swallow it, so it is never the only way). Esc always cancels and is never drawn. The letter of a button is its first letter
+// that no earlier button of the same dialog has taken (buttonKeys), so the keys in one dialog are always unique.
+
+// buttonKeys assigns the shortcut letter of each label, lower case; 0 = none (no free letter left).
+func buttonKeys(labels []string) []rune {
+	used := map[rune]bool{}
+	keys := make([]rune, len(labels))
+	for i, l := range labels {
+		for _, r := range strings.ToLower(l) {
+			if unicode.IsLetter(r) && !used[r] {
+				keys[i], used[r] = r, true
+				break
+			}
+		}
+	}
+	return keys
+}
+
+// accessKey returns the button a key press (as bubbletea names it) selects, or -1: alt+letter always, the bare letter
+// only when bare is true (no text field has the keyboard). Disabled buttons never match.
+func accessKey(k string, labels []string, bare bool, disabled func(i int) bool) int {
+	var r rune
+	switch rs := []rune(k); {
+	case strings.HasPrefix(k, "alt+") && len(rs) == 5:
+		r = rs[4]
+	case bare && len(rs) == 1:
+		r = rs[0]
+	default:
+		return -1
+	}
+	r = unicode.ToLower(r)
+	for i, key := range buttonKeys(labels) {
+		if key == r && (disabled == nil || !disabled(i)) {
+			return i
+		}
+	}
+	return -1
+}
+
+// button draws one button with its shortcut letter marked. focused buttons use the accent colour (red when danger);
+// a disabled one is faint and shows no letter.
+func button(label string, key rune, focused, disabled, danger bool) string {
+	bg, fgc := cSelBg, cText
+	hot := fg(cAmber).Bold(true).Background(cSelBg)
+	switch {
+	case disabled:
+		fgc = cFaint
+		key = 0
+	case focused:
+		bg, fgc = cAccent, cDark
+		if danger {
+			bg = cRed
+		}
+		hot = lipgloss.NewStyle().Background(cDark).Foreground(bg).Bold(true) // inverted: stands out on the focused colour
+	}
+	base := lipgloss.NewStyle().Background(bg).Foreground(fgc).Bold(focused && !disabled)
+	rs := []rune(label)
+	at := -1
+	for i, r := range rs {
+		if key != 0 && unicode.ToLower(r) == key {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return base.Render("  " + label + "  ")
+	}
+	return base.Render("  "+string(rs[:at])) + hot.Render(string(rs[at])) + base.Render(string(rs[at+1:])+"  ")
+}

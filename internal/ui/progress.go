@@ -22,6 +22,18 @@ func (a *App) progressUp() bool {
 func (a *App) progressKey(k string) tea.Cmd {
 	j := a.job
 	finished := !j.running
+	labels := []string{"Show details"}
+	if finished {
+		labels = append(labels, "Close")
+	}
+	switch accessKey(k, labels, true, nil) {
+	case 0:
+		a.showLog, a.follow = true, true
+		return nil
+	case 1:
+		j.dismissed = true
+		return nil
+	}
 	switch k {
 	case "o":
 		a.showLog, a.follow = true, true
@@ -75,17 +87,16 @@ func (a *App) progressView() string {
 		}
 		l = append(l, "  "+fg(cAccent).Render(a.spinner()+" ")+fg(cText).Bold(true).Render(cur))
 	}
-	btn := func(name string, on bool) string {
-		st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if on {
-			st = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
-		}
-		return st.Render(name)
-	}
-	row := btn("Show details", !finished || j.sel == 0)
+	labels := []string{"Show details"}
 	if finished {
-		row += "  " + btn("Close", j.sel == 1)
+		labels = append(labels, "Close")
 	}
+	keys := buttonKeys(labels)
+	var bs []string
+	for i, lb := range labels {
+		bs = append(bs, button(lb, keys[i], !finished || j.sel == i, false, false))
+	}
+	row := strings.Join(bs, "  ")
 	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(row))/2))+row, "")
 	return frame(j.title, l, iw+4, len(l)+2, cAccent, cAccent)
 }

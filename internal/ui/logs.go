@@ -1105,7 +1105,7 @@ func (a *App) askLogHost() tea.Cmd {
 	}
 	conf, err := a.src.ReadConfig(nginxConf)
 	if err != nil {
-		a.note("Cannot read " + nginxConf + ": " + err.Error())
+		a.alert("Can't open nginx.conf", err.Error())
 		return nil
 	}
 	if nginx.LogFormatHasHost(conf) {
@@ -1114,12 +1114,12 @@ func (a *App) askLogHost() tea.Cmd {
 	}
 	next, ok := nginx.AddHostToLogFormat(conf)
 	if !ok {
-		a.note("No `log_format main` found in nginx.conf: edit it by hand")
+		a.alert("Can't add the host", "No `log_format main` found in nginx.conf: edit it by hand.")
 		return nil
 	}
 	f, err := os.CreateTemp("", "tsa-*.conf")
 	if err != nil {
-		a.note(err.Error())
+		a.alert("Error", err.Error())
 		return nil
 	}
 	f.WriteString(next)

@@ -43,7 +43,7 @@ func (a *App) openPHPForm() tea.Cmd {
 	}
 	files := a.src.PHPFiles()
 	if len(files) == 0 {
-		a.note("Cannot read " + phpIniPath)
+		a.alert("Can't open php.ini", "Cannot read "+phpIniPath)
 		return nil
 	}
 	if a.php == nil {
@@ -276,7 +276,7 @@ func (a *App) pfEdit() tea.Cmd {
 func (a *App) phpIniReview(orig, next string) tea.Cmd {
 	f, err := os.CreateTemp("", "tsa-*.ini")
 	if err != nil {
-		a.note(err.Error())
+		a.alert("Error", err.Error())
 		return nil
 	}
 	f.WriteString(next)

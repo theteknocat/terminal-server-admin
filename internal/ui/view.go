@@ -70,7 +70,7 @@ func (a *App) View() string {
 	if a.modal != nil {
 		place(a.nm(a.modalView()))
 	}
-	return screen
+	return a.stampToast(screen) // passing messages float over the top right, above everything
 }
 
 func (a *App) header() string {
@@ -158,15 +158,6 @@ func (a *App) footer() string {
 	w := a.w - 2
 	var lines []string
 	switch {
-	case a.toast != "" && a.tick-a.toastTick < 24: // a message takes both rows and wraps
-		plain := wrap(a.toast, w)
-		if len(plain) > footerRows {
-			plain = plain[:footerRows]
-			plain[footerRows-1] = trunc(plain[footerRows-1], w-1) + "…"
-		}
-		for _, l := range plain {
-			lines = append(lines, fg(cAmber).Bold(true).Render(l))
-		}
 	default:
 		if busy != "" {
 			lines = append(lines, busy)
@@ -234,18 +225,9 @@ func (a *App) modalView() string {
 		iw = max(iw, 54)
 	}
 	var btns []string
+	keys := buttonKeys(m.buttons)
 	for i, b := range m.buttons {
-		st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if m.disabled(i) { // not usable yet: it takes no focus
-			st = lipgloss.NewStyle().Background(cSelBg).Foreground(cFaint).Padding(0, 2)
-		} else if i == m.sel {
-			c := cAccent
-			if m.danger {
-				c = cRed
-			}
-			st = lipgloss.NewStyle().Background(c).Foreground(cDark).Bold(true).Padding(0, 2)
-		}
-		btns = append(btns, st.Render(b))
+		btns = append(btns, button(b, keys[i], i == m.sel, m.disabled(i), m.danger))
 	}
 	row := strings.Join(btns, "  ")
 	lines := []string{""}
@@ -292,12 +274,7 @@ func (a *App) modalView() string {
 			lines[1] += strings.Repeat(" ", max(1, iw+1-lipgloss.Width(lines[1])-lipgloss.Width(c))) + c
 		}
 	}
-	help := hs("1:←/→ choose", "1:enter confirm", "0:esc cancel")
-	if len(m.inputs) > 0 {
-		help = hs("1:tab next field", "1:enter "+strings.ToLower(m.buttons[0]), "0:esc cancel")
-	}
 	lines = append(lines, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(row))/2))+row, "")
-	lines = append(lines, hintLines(help, iw, "  ")...)
 	c := cAccent
 	if m.danger {
 		c = cRed

@@ -327,7 +327,17 @@ func (a *App) Init() tea.Cmd {
 	return tea.Batch(tickCmd(), a.loadVhosts(), a.loadCerts(), a.loadServices())
 }
 
+// note shows a short, passing message in a floating toast (see toast.go): refusals and plain information.
 func (a *App) note(s string) { a.toast, a.toastTick = s, a.tick }
+
+// alert opens a dialog for a message the user has to read: an error or an explanation. Each line is wrapped.
+func (a *App) alert(title string, lines ...string) {
+	var body []string
+	for _, l := range lines {
+		body = append(body, wrap(l, 56)...)
+	}
+	a.modal = &modal{title: title, danger: true, buttons: []string{"OK"}, body: body, pick: func(int) tea.Cmd { return nil }}
+}
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
@@ -408,9 +418,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if md := a.modal; md != nil && len(md.inputs) > 0 {
 			switch m.String() {
 			case "esc", "enter", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c":
-			default: // anything else is typing
-				md.inputs[md.at], _ = md.inputs[md.at].Update(m)
-				return a, nil
+			default: // anything else is typing, unless the buttons have the keyboard or it is a button's alt+letter
+				if !md.onBtn && accessKey(m.String(), md.buttons, false, md.disabled) < 0 {
+					md.inputs[md.at], _ = md.inputs[md.at].Update(m)
+					return a, nil
+				}
 			}
 		}
 		if a.modal == nil && a.pager == nil && m.String() != "ctrl+c" {
@@ -695,12 +707,13 @@ func (a *App) onJob(ev sys.Event) tea.Cmd {
 		j.lines = append(j.lines, "", "✖ Failed: "+ev.Err.Error())
 	}
 	if j.target == "" {
-		a.note(j.title + ": " + map[bool]string{true: "finished", false: "failed"}[ev.Err == nil])
+		if ev.Err != nil && !a.showLog { // the output is the answer when it is open; otherwise say it failed
+			a.alert(j.title+" failed", ev.Err.Error())
+		}
 		return nil
 	}
 	if ev.Err == nil {
 		a.status[j.target] = rowStat{statOK, j.okMsg + " " + time.Now().Format("15:04"), a.tick}
-		a.note("✔ " + j.title + " succeeded")
 		if j.onOK != nil {
 			return j.onOK()
 		}
@@ -779,7 +792,7 @@ func (a *App) viewConfig() {
 	r := a.rows[a.siteCur]
 	txt, err := a.src.ReadConfig(r.File)
 	if err != nil {
-		a.note("Cannot read " + nginx.Base(r.File) + ": " + err.Error())
+		a.alert("Can't open "+nginx.Base(r.File), err.Error())
 		return
 	}
 	a.pager = &pager{title: "Config · " + nginx.Base(r.File), lines: strings.Split(strings.TrimRight(txt, "\n"), "\n"),
@@ -790,13 +803,13 @@ func (a *App) onEdited(m editDone) tea.Cmd {
 	cleanup := func() { os.Remove(m.tmp) }
 	if m.err != nil {
 		cleanup()
-		a.note("Editor failed: " + m.err.Error())
+		a.alert("Editor failed", m.err.Error())
 		return nil
 	}
 	b, err := os.ReadFile(m.tmp)
 	if err != nil {
 		cleanup()
-		a.note(err.Error())
+		a.alert("Can't read the edited file", err.Error())
 		return nil
 	}
 	if string(b) == m.orig {
@@ -853,6 +866,11 @@ func lastLines(ls []string, n int) []string {
 func (a *App) modalKey(k string) tea.Cmd {
 	m := a.modal
 	n := len(m.buttons)
+	if i := accessKey(k, m.buttons, len(m.inputs) == 0 || m.onBtn, m.disabled); i >= 0 { // a button's shortcut letter
+		m.sel = i
+		a.modal = nil
+		return m.pick(i)
+	}
 	if len(m.inputs) > 0 { // a dialog with fields: the arrows move between fields, the buttons are enter and the mouse
 		switch k {
 		case "tab", "down":

@@ -298,7 +298,7 @@ func (a *App) openForm() tea.Cmd {
 	r := a.rows[a.siteCur]
 	orig, err := a.src.ReadConfig(r.File)
 	if err != nil {
-		a.note("Cannot read " + nginx.Base(r.File) + ": " + err.Error())
+		a.alert("Can't open "+nginx.Base(r.File), err.Error())
 		return nil
 	}
 	info := nginx.ParseSettings(orig)
@@ -611,14 +611,14 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 	r := f.row
 	finTmp, err := writeTemp(p.Final)
 	if err != nil {
-		a.note(err.Error())
+		a.alert("Error", err.Error())
 		return nil
 	}
 	stgTmp := ""
 	if p.NeedCert {
 		if stgTmp, err = writeTemp(p.Stage); err != nil {
 			os.Remove(finTmp)
-			a.note(err.Error())
+			a.alert("Error", err.Error())
 			return nil
 		}
 	}
@@ -629,7 +629,7 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 			if stgTmp != "" {
 				os.Remove(stgTmp)
 			}
-			a.note(err.Error())
+			a.alert("Error", err.Error())
 			return nil
 		}
 	}

@@ -151,7 +151,7 @@ func (a *App) saveCfg(key, val, what string) {
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err == nil {
 		err = os.WriteFile(configPath, []byte(s), 0o644)
 		if err != nil {
-			a.note("Could not save the " + what + " choice: " + err.Error())
+			a.alert("Could not save the "+what+" choice", err.Error())
 		}
 	}
 }
@@ -167,7 +167,7 @@ func loadTheme(o Opts) string {
 func (a *App) openThemes() {
 	old := curTheme
 	if problems := a.refreshCustom(); len(problems) > 0 {
-		a.note("Custom themes skipped: " + strings.Join(problems, "; "))
+		a.alert("Custom themes skipped", problems...)
 	}
 	names := make([]string, 0, len(themes)+len(custom))
 	for _, t := range append(slices.Clone(themes), custom...) {

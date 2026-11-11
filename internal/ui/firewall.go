@@ -497,7 +497,7 @@ func (a *App) askUnban() tea.Cmd {
 	case b.Rule == "tsa":
 		spec = jobSpec{script: firewall.UnbanScript(b.Prefix, firewall.Without(a.fw.Notes, b.Prefix)), show: "firewall-cmd --permanent --ipset=" + firewall.SetName(b.Prefix) + " --remove-entry=" + b.Prefix.String() + " (+ runtime)"}
 	default:
-		a.note("A hand-made rich rule: remove it with firewall-cmd --permanent --remove-rich-rule, then --reload")
+		a.alert("A hand-made rule", "Remove it with firewall-cmd --permanent --remove-rich-rule, then --reload.")
 		return nil
 	}
 	spec.title, spec.okMsg, spec.target = "Unblock "+b.IP, "Unblocked "+b.IP, "fw:"+b.IP // a job needs a target for its onOK to run
@@ -523,7 +523,7 @@ func (a *App) askUnban() tea.Cmd {
 			case 1:
 				ck, addr, ov := a.allowCheck(b.IP)
 				if !ck.ready { // already allowed, covered by a hand-made rule, ...
-					a.note("Can't allow " + b.IP + ": " + strings.Join(ck.lines, "; "))
+					a.alert("Can't allow "+b.IP, ck.lines...)
 					return nil
 				}
 				e := firewall.Allowed{Addr: addr, Note: "from the Bans list", Mine: a.isMe(addr)}
