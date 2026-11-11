@@ -137,13 +137,13 @@ func (a *App) footer() string {
 	case a.section == secCerts:
 		items = append([]string{"1:↑/↓ select", "1:enter/R renew", "2:F force", "2:d dry-run", "2:t timer", "3:o last output"}, tail...)
 	case a.section == secFirewall && a.cfocus == stopAllow:
-		items = append(append(append([]string{}, nav...), "1:u remove", "1:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
+		items = append(append(append([]string{}, nav...), "1:u remove", "1:a allow an IP", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secFirewall && a.fwSearching:
 		items = []string{"1:enter keep filter", "0:esc clear filter"}
 	case a.section == secFirewall && a.cfocus == stopBans:
-		items = append(append(append([]string{}, nav...), "1:enter details", "1:u unblock", "1:/ search", "2:B block its network", "2:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
+		items = append(append(append([]string{}, nav...), "1:enter details", "1:u unblock", "1:/ search", "2:B block its network", "2:a allow an IP", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secFirewall:
-		items = append(append(append([]string{}, scroll...), "1:space/enter expand or collapse", "2:a add to allow list", "2:b block address/range", "2:tab next box"), tail...)
+		items = append(append(append([]string{}, scroll...), "1:space/enter expand or collapse", "2:a allow an IP", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secPHP:
 		items = append(append(append([]string{}, scroll...), "1:space/enter show or hide extensions", "1:e edit defaults"), tail...)
 	case a.section == secLogs:
@@ -234,7 +234,7 @@ func (a *App) modalView() string {
 	var btns []string
 	for i, b := range m.buttons {
 		st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if i == 0 && m.live != nil && !m.live().ready { // not usable yet
+		if m.disabled(i) { // not usable yet: it takes no focus
 			st = lipgloss.NewStyle().Background(cSelBg).Foreground(cFaint).Padding(0, 2)
 		} else if i == m.sel {
 			c := cAccent
@@ -263,6 +263,13 @@ func (a *App) modalView() string {
 				lab = fg(cFaint).Render(lab)
 			}
 			lines = append(lines, "  "+lab+"["+pad(in.View(), in.Width+1)+"]")
+			if m.chip != "" && i == m.chipAt {
+				st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 1)
+				if m.onChip {
+					st = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 1)
+				}
+				lines = append(lines, "  "+strings.Repeat(" ", 9)+st.Render(m.chip)) // the button's left edge sits under the field's [
+			}
 		}
 		if m.live != nil {
 			r := m.live()

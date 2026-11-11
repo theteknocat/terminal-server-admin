@@ -101,11 +101,76 @@ type modal struct {
 	at     int
 	live   func() ckResult
 	corner func() string
+	// optional chip: a button-like row under input chipAt that fills that input (e.g. "My IP 1.2.3.4"). It is a focus stop
+	// between that input and the next one; enter on it calls chipFill.
+	chip     string
+	chipAt   int
+	chipFill func()
+	onChip   bool
+	onBtn    bool // the focus is on the button row
+}
+
+// step moves the focus one stop forward (d=1) or back (d=-1), wrapping around. The stops are the inputs in order, the chip
+// right after input chipAt, and finally the button row.
+func (m *modal) step(d int) {
+	var stops []int // i >= 0: input i; -1: the chip; -2: the buttons
+	for i := range m.inputs {
+		stops = append(stops, i)
+		if m.chip != "" && i == m.chipAt {
+			stops = append(stops, -1)
+		}
+	}
+	stops = append(stops, -2)
+	cur := m.at
+	if m.onChip {
+		cur = -1
+	} else if m.onBtn {
+		cur = -2
+	}
+	k := 0
+	for j, v := range stops {
+		if v == cur {
+			k = j
+		}
+	}
+	next := stops[(k+d+len(stops))%len(stops)]
+	if m.onBtn && next != -2 {
+		m.sel = 0 // back in the fields, enter means the first button again
+	}
+	if next == -2 && m.disabled(m.sel) {
+		m.moveSel(1) // a disabled button can't take the focus
+	}
+	m.onChip, m.onBtn = next == -1, next == -2
+	if next >= 0 {
+		m.focusInput(next)
+		return
+	}
+	for j := range m.inputs {
+		m.inputs[j].Blur()
+	}
+	if next == -1 {
+		m.at = m.chipAt
+	}
+}
+
+// disabled reports whether button i can't be used yet: the first one, while the live check isn't ready.
+func (m *modal) disabled(i int) bool { return i == 0 && m.live != nil && !m.live().ready }
+
+// moveSel moves the highlighted button by d, skipping disabled ones.
+func (m *modal) moveSel(d int) {
+	n := len(m.buttons)
+	for i := 0; i < n; i++ {
+		m.sel = (m.sel + d + n) % n
+		if !m.disabled(m.sel) {
+			return
+		}
+	}
 }
 
 // focusInput moves the typing focus to field i.
 func (m *modal) focusInput(i int) {
 	m.at = (i + len(m.inputs)) % len(m.inputs)
+	m.onChip, m.onBtn = false, false
 	for j := range m.inputs {
 		if j == m.at {
 			m.inputs[j].Focus()
@@ -763,14 +828,23 @@ func (a *App) modalKey(k string) tea.Cmd {
 	if len(m.inputs) > 0 { // a dialog with fields: the arrows move between fields, the buttons are enter and the mouse
 		switch k {
 		case "tab", "down":
-			m.focusInput(m.at + 1)
+			m.step(1)
 			return nil
 		case "shift+tab", "up":
-			m.focusInput(m.at - 1)
+			m.step(-1)
 			return nil
 		case "left", "right":
+			if m.onBtn { // on the buttons the arrows choose between them
+				m.moveSel(map[string]int{"left": -1, "right": 1}[k])
+			}
 			return nil
 		case "enter":
+			if m.onChip {
+				m.chipFill()
+				m.onChip = false
+				m.focusInput(m.chipAt)
+				return nil
+			}
 			if m.live != nil && m.sel == 0 && !m.live().ready {
 				return nil
 			}

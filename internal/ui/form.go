@@ -29,7 +29,6 @@ const (
 	stopCanon0 // serve both
 	stopCanon1 // canonical = bare name
 	stopCanon2 // canonical = www
-	stopUpload // the new-site wizard's upload field
 	stopRenew
 	stopButtons
 	stopTabs

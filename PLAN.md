@@ -75,7 +75,7 @@ Later (not MVP): SELinux denial viewer (`ausearch -m avc`, root), firewall view 
 `firewall-cmd --list-all`), fail2ban bans, DB list/backup freshness, Umami compose status
 (`docker` needs root), btop launcher.
 
-## Per-site log files (BUILT 2026-11-03, UNVERIFIED on the server)
+## Per-site log files (BUILT 2026-11-03, user-verified on all vhosts)
 
 Why: today every vhost logs into the one `access.log` / `error.log`. The Logs screen has to guess the site from
 `$host` and group names (www, subdomains, strays) to cope, and a vhost rename splits its history across two
@@ -174,7 +174,7 @@ the input size and replaced by the managed one. A static site has no PHP tab con
 once the PHP location passes `PHP_VALUE` (the generated snippets do; drupal.conf and peter-epp.dev's `@api` need the line by hand,
 after every PHP vhost has been re-saved). Verified: foobaz.peter-epp.dev (Custom PHP, generated php.conf) served `upload_max_filesize=100M`, `post_max_size=108M` from `ini_get` against server-wide 64M/72M, so PHP_VALUE with the `\n` string reaches PHP-FPM. Still to do: the drupal.conf and peter-epp @api lines, by hand.
 
-Follow-ups (2026-11-05, built, unverified): saving a PHP site also (1) adds the `fastcgi_param PHP_VALUE` line itself (comment-marked) to
+Follow-ups (2026-11-05, built; the per-site PHP settings were fully tested and validated by the user): saving a PHP site also (1) adds the `fastcgi_param PHP_VALUE` line itself (comment-marked) to
 hand-written PHP locations in the vhost and to the snippet its type includes, the shared snippet only once every vhost that
 includes it has the php fence; (2) manages `/etc/nginx/conf.d/tsa-php.conf` = `client_max_body_size <php.ini post_max_size>`
 so only a site that overrides the input size carries its own limit (a hand-written or cleared limit is replaced/removed); (3) the form's placeholders
@@ -262,7 +262,7 @@ Build order: (1) capture real command output on the server (user runs `fail2ban-
 fixtures; (2) parsers + tests; (3) Overview + Bans list, read-only, demo + fixture; (4) search; (5) unban + ban (dry-run first,
 user verifies on a throwaway IP); (6) allowlist editor. Write paths stay UNVERIFIED until the user runs them in their own tty.
 
-### Firewall: bans, built 2026-11-05 (UNVERIFIED on the server: no write path has been run)
+### Firewall: bans, built 2026-11-05 (write paths user-verified 2026-11-11, except the overlap swaps)
 
 Changed from the plan above: manual bans are NOT one rich rule each. They are entries of firewalld ipsets `tsa-block` (IPv4) and
 `tsa-block6` (IPv6), `hash:net`, each with one permanent `rule source ipset="..." drop` rich rule in the default zone. The first ban
@@ -276,7 +276,7 @@ address / registered block / announced prefix and copies the pick into the addre
 link-local, wider than /8 (v4) or /32 (v6), and any range containing this session's address (`SSH_CONNECTION`, else `who am i`;
 unknown = no guard); /16 or wider (v6 /48) needs Block pressed twice. Allowlist built (Firewall screen, "Allow list" box, `a` adds the session address, `u` removes; drop-in `jail.d/99-tsa-allow.local`, `fail2ban-client -t` then `reload`; no expiry by decision). The Firewall screen loads in the background with a spinner (`ensureFirewall`).
 
-### Firewall: later additions (built 2026-11-06; write paths UNVERIFIED until the user runs them)
+### Firewall: later additions (built 2026-11-06; block/unblock, /24 and log-line bans and the allow list user-verified 2026-11-11; the overlap swaps are still UNVERIFIED)
 
 - Screen layout: boxes (ports, open-vs-listening, fail2ban jails with BAN RULE, collapsible "what each jail watches", Allow list,
   Bans). Focus stops (`cards.go` `stopDefs`): the collapsible boxes (negative ids), Allow list (2), Bans (1); Tab cycles them in display
@@ -305,6 +305,20 @@ when there is no room; below 50 columns only priority 0 shows. Keys draw bold an
 show as ↵ and ␣. Every dialog, pager, editor and output overlay uses `hintLines`. Order on lists: select, page, top/end, the list's
 own keys, shared actions, tab, `r reload`, esc, q, `?`. A toast wraps over both rows. The F1 help page is plain prose and spells keys out.
 
+## Colour schemes and release (built 2026-11-10/11)
+
+- Run as a normal user, `tsa` prints a short banner (name, version) and re-execs itself through `sudo` (same tty, sudo asks for the
+  password, the app never sees it). `--demo`/`--root`/`--dry-run` still run unprivileged.
+- Allow list: the `a` dialog starts empty with a "Use my IP (x)" button when the login address was detected (none otherwise); an entry
+  equal to your address is stored with a fourth `| mine` field in its `# tsa:` comment (not editable). The list's marker column shows
+  "● you" for any entry covering the address in use now and "○ yours" for a marked entry that doesn't (an old address of yours).
+- Colour schemes (`internal/ui/themes.go`): 11 stock dark schemes, `T` in the menu opens a list with live preview, saved as `theme=`
+  in `/etc/tsa/config` (shared key=value file with `icons=`). Custom schemes: `/etc/tsa/themes/*.json`, `{"name", "colors":{key:"#rrggbb"}}`,
+  missing keys fall back to Tokyo Night, bad files are skipped with a note; `examples/themes/example.json`.
+- Overview: segmented `■` usage bars of equal width, grey unfilled certificate-age segments, braille dot history graphs.
+- The new-site dialog has no upload field: a PHP site inherits the php.ini defaults (nginx follows via `tsa-php.conf`), limits are set on the PHP tab.
+- Releases: push a `v*` tag (it must equal `var version`); `.github/workflows/release.yml` builds the linux/amd64 binary and publishes it. v0.5.0 was the first.
+
 ## Testing
 
 - Unit tests: vhost parse/render round-trip on `testdata/` (including the managed-block rewrite
@@ -315,7 +329,7 @@ own keys, shared actions, tab, `r reload`, esc, q, `?`. A toast wraps over both 
 
 - Where is the PHP limit currently set (`php --ini`), and do FPM and CLI agree?
 - Does anything intentionally rely on the 1 MB nginx body limit? (Unlikely, but check before raising.)
-- Wanted: color theme preference, and whether `btop` should be launchable from inside the app.
+- Whether `btop` should be launchable from inside the app. (Colour theme preference: BUILT, see "Colour schemes".)
 
 ## Status (2026-11-03; later work is in the sections above)
 
@@ -337,9 +351,9 @@ Findings: `peter-epp.dev`, `mementopoodles.ca` and `princessfarms.com` all have 
 server, so scanners reach any made-up subdomain (those hit the default server and get a 444). `princessfarms.com` is no
 longer hosted but its DNS still points here: remove its records at name.com (user's call).
 
-Still UNVERIFIED on the server: canonical redirect blocks on an apex domain, the wizard's failure/cleanup paths, and the
+Canonical redirect (www to apex, peter-epp.dev) verified 2026-11-11. Still UNVERIFIED on the server: the wizard's failure/cleanup paths, the Firewall overlap swaps, and the
 spa-api and laravel templates on a real nginx 1.20.1 (try on a throwaway vhost first).
-Deferred: PHP ini values via PHP_VALUE (verify mechanism on a throwaway vhost first), custom-block include file.
+Deferred: custom-block include file. (PHP ini values via PHP_VALUE: built and verified.)
 Left on the server from testing, untouched until the user asks: the `foobaz` site and cert, the `foobar` cert and webroot.
 
 Site types are snippets (static/drupal/laravel/php/spa-api in /etc/nginx/snippets). drupal.conf is the user's own and is never

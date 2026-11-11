@@ -241,12 +241,13 @@ func (a *App) fwLines(w, h int) []string {
 			}
 			base := strings.Join(s.AllowBase, " ")
 			aw = max(aw, min(len([]rune(base))+2, 24))
-			l = append(l, "  "+fg(cFaint).Render(pad("ADDRESS", aw)+pad("ADDED", 18)+"NOTE"))
-			l = append(l, "  "+fg(cMute).Render(pad(trunc(base, aw-2), aw)+pad("built in", 18)+"jail.local"))
+			const ww = 9 // the "● you" / "○ yours" marker column
+			l = append(l, "  "+fg(cFaint).Render(pad("ADDRESS", aw)+pad("ADDED", 18)+pad("", ww)+"NOTE"))
+			l = append(l, "  "+fg(cMute).Render(pad(trunc(base, aw-2), aw)+pad("built in", 18)+pad("", ww)+"jail.local"))
 			for i, x := range s.Allow {
-				txt := fg(cText).Render(pad(x.Addr, aw)) + fg(cMute).Render(pad(x.Added, 18)+x.Note)
+				txt := fg(cText).Render(pad(x.Addr, aw)) + fg(cMute).Render(pad(x.Added, 18)) + pad(a.allowWho(x), ww) + fg(cMute).Render(x.Note)
 				if x.Addr == a.allowDel { // being removed: faded, with a spinner where the date goes
-					l = append(l, tag(allowTag+i)+"  "+fg(cFaint).Render(pad(x.Addr, aw)+pad(a.spinner()+" removing…", 18)+x.Note))
+					l = append(l, tag(allowTag+i)+"  "+fg(cFaint).Render(pad(x.Addr, aw)+pad(a.spinner()+" removing…", 18)+pad("", ww)+x.Note))
 					continue
 				}
 				if i == a.allowCur && a.focus == focusContent && a.cfocus == stopAllow {
@@ -256,7 +257,7 @@ func (a *App) fwLines(w, h int) []string {
 				}
 			}
 			if p := a.allowPend; p != nil { // being saved: faded, with a spinner where the date goes
-				l = append(l, "  "+fg(cFaint).Render(pad(p.Addr, aw)+pad(a.spinner()+" saving…", 18)+p.Note))
+				l = append(l, "  "+fg(cFaint).Render(pad(p.Addr, aw)+pad(a.spinner()+" saving…", 18)+pad("", ww)+p.Note))
 			}
 			return l
 		}},
@@ -515,11 +516,22 @@ func (a *App) askUnban() tea.Cmd {
 		}
 		return a.loadFirewall()
 	}
-	a.modal = &modal{title: "Unblock " + b.IP + "?", buttons: []string{"Unblock", "Cancel"}, body: []string{b.IP + " (" + map[bool]string{true: "fail2ban " + b.Jail, false: "blocked by tsa"}[b.Jail != ""] + ")", "will be able to reach the server again."},
+	a.modal = &modal{title: "Unblock " + b.IP + "?", buttons: []string{"Unblock", "Allow always", "Cancel"}, body: []string{b.IP + " (" + map[bool]string{true: "fail2ban " + b.Jail, false: "blocked by tsa"}[b.Jail != ""] + ")", "will be able to reach the server again.", "", fg(cMute).Render("Allow always: unblock and never ban it again")},
 		pick: func(i int) tea.Cmd {
-			if i == 0 {
+			switch i {
+			case 0:
 				a.banDel = b.IP + "|" + b.Jail
 				return a.run(spec)
+			case 1:
+				ck, addr, ov := a.allowCheck(b.IP)
+				if !ck.ready { // already allowed, covered by a hand-made rule, ...
+					a.note("Can't allow " + b.IP + ": " + strings.Join(ck.lines, "; "))
+					return nil
+				}
+				e := firewall.Allowed{Addr: addr, Note: "from the Bans list", Mine: a.isMe(addr)}
+				list := firewall.AllowAdd(a.fw.Allow, e)
+				a.allowPend = &e
+				return a.allowJob("Allow "+addr, addr+" unblocked and added to the allow list", list, ov.Lift)
 			}
 			return nil
 		}}

@@ -11,6 +11,7 @@ type Overlap struct {
 	Blocker string
 	Lift    []Ban     // adding to the Allow list: these bans are lifted
 	Drop    []Allowed // adding a block: these allowed entries are removed
+	Replace []Ban     // adding a block: the fail2ban bans inside it, lifted because the permanent block replaces them
 }
 
 // inside reports whether q lies within p (equal counts).
@@ -59,6 +60,11 @@ func BlockOverlap(p netip.Prefix, s *Snapshot) Overlap {
 			o.Drop = append(o.Drop, x)
 		case inside(p, xp):
 			return Overlap{Blocker: fmt.Sprintf("Inside %s, which is on the Allow list; remove or narrow that first", x.Addr)}
+		}
+	}
+	for _, b := range s.Bans {
+		if bp, err := ParseTarget(b.IP); err == nil && b.Jail != "" && inside(bp, p) {
+			o.Replace = append(o.Replace, b)
 		}
 	}
 	return o

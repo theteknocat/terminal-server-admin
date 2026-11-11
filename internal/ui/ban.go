@@ -123,6 +123,15 @@ func (a *App) onLookup(m lookupMsg) {
 	}
 }
 
+// bdSkipDisabled keeps the focus off the Block button while it is disabled: it lands on Cancel instead.
+func (a *App) bdSkipDisabled() {
+	if d := a.bd; d.isButtons() {
+		if ck, _, _ := a.blockCheck(d.target.Value()); !ck.ready {
+			d.btn = 1
+		}
+	}
+}
+
 func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
 	d := a.bd
 	k := msg.String()
@@ -134,10 +143,12 @@ func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
 	case "up", "shift+tab":
 		d.at = (d.at + d.stops() - 1) % d.stops()
 		d.focus()
+		a.bdSkipDisabled()
 		return nil
 	case "down", "tab":
 		d.at = (d.at + 1) % d.stops()
 		d.focus()
+		a.bdSkipDisabled()
 		return nil
 	}
 	switch {
@@ -168,7 +179,9 @@ func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
 	case d.isButtons():
 		switch k {
 		case "left", "h", "right", "l":
-			d.btn = (d.btn + 1) % 2
+			if ck, _, _ := a.blockCheck(d.target.Value()); ck.ready { // Block is disabled until the check passes: Cancel is the only stop
+				d.btn = (d.btn + 1) % 2
+			}
 		case "enter", " ":
 			if d.btn == 1 {
 				a.bd = nil
@@ -291,8 +304,9 @@ func (a *App) bdRun() tea.Cmd {
 	if len(ov.Drop) > 0 { // the block first, then the allowed entries it replaces
 		script += firewall.AllowScript(a.fw.AllowBase, removeAllowed(a.fw.Allow, ov.Drop))
 	}
+	script += liftScript(ov.Replace, nil) // then fail2ban's own bans for it: the permanent block replaces them
 	return a.run(jobSpec{title: "Block " + p.String(), target: "fw:" + p.String(), okMsg: "Blocked " + p.String(), script: script,
-		show: "firewall-cmd --permanent --ipset=" + firewall.SetName(p) + " --add-entry=" + p.String() + " (+ runtime), note saved to " + firewall.NotesPath,
+		show: "firewall-cmd --permanent --ipset=" + firewall.SetName(p) + " --add-entry=" + p.String() + " (+ runtime), note saved to " + firewall.NotesPath + map[bool]string{true: ", lift " + fmt.Sprint(len(ov.Replace)) + " fail2ban ban(s)"}[len(ov.Replace) > 0],
 		onOK: func() tea.Cmd {
 			if a.opts.Demo && a.fw != nil {
 				shown := p.String()
@@ -301,6 +315,17 @@ func (a *App) bdRun() tea.Cmd {
 				}
 				a.fw.Notes = notes
 				a.fw.Allow = removeAllowed(a.fw.Allow, ov.Drop)
+				var keep []firewall.Ban
+				for _, b := range a.fw.Bans {
+					lifted := false
+					for _, l := range ov.Replace {
+						lifted = lifted || (l.IP == b.IP && l.Jail == b.Jail)
+					}
+					if !lifted {
+						keep = append(keep, b)
+					}
+				}
+				a.fw.Bans = keep
 				a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: shown, Rule: "tsa", Prefix: p, Note: notes[p.String()]})
 				return nil
 			}
@@ -430,12 +455,8 @@ func (a *App) bdView() string {
 	}
 	brow := strings.Join(btns, "  ")
 	msg := ""
-	warn := d.msg
-	if warn == "" && !a.me.IsValid() {
-		warn = "Your login address wasn't detected: lockout protection is off"
-	}
-	if warn != "" {
-		m := trunc(warn, iw-4)
+	if d.msg != "" {
+		m := trunc(d.msg, iw-4)
 		msg = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
 	l = gap(l)

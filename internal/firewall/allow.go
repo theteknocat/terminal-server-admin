@@ -11,7 +11,11 @@ import (
 const AllowPath = "/etc/fail2ban/jail.d/99-tsa-allow.local"
 
 // Allowed is an address or range fail2ban never bans.
-type Allowed struct{ Addr, Added, Note string }
+// Mine marks an entry as one of the admin's own addresses (it is written as a fourth field and is not editable).
+type Allowed struct {
+	Addr, Added, Note string
+	Mine              bool
+}
 
 // BaseIgnore is what jail.local already exempts (loopback by default). The drop-in replaces that value, so it repeats it.
 func BaseIgnore(jailLocal string) []string {
@@ -21,12 +25,12 @@ func BaseIgnore(jailLocal string) []string {
 	return []string{"127.0.0.1/8", "::1"}
 }
 
-// ParseAllow reads the entries from the drop-in's "# tsa: addr | added | note" lines.
+// ParseAllow reads the entries from the drop-in's "# tsa: addr | added | note [| mine]" lines.
 func ParseAllow(s string) []Allowed {
 	var l []Allowed
 	for _, ln := range strings.Split(s, "\n") {
 		if rest, ok := strings.CutPrefix(ln, "# tsa: "); ok {
-			p := strings.SplitN(rest, " | ", 3)
+			p := strings.SplitN(rest, " | ", 4)
 			a := Allowed{Addr: strings.TrimSpace(p[0])}
 			if len(p) > 1 {
 				a.Added = strings.TrimSpace(p[1])
@@ -34,6 +38,7 @@ func ParseAllow(s string) []Allowed {
 			if len(p) > 2 {
 				a.Note = strings.TrimSpace(p[2])
 			}
+			a.Mine = len(p) > 3 && strings.TrimSpace(p[3]) == "mine"
 			if a.Addr != "" {
 				l = append(l, a)
 			}
@@ -64,7 +69,11 @@ func AllowFile(base []string, list []Allowed) string {
 	for _, a := range list {
 		ips = append(ips, a.Addr)
 		note := strings.NewReplacer("\n", " ", "|", "/").Replace(a.Note)
-		b.WriteString("# tsa: " + a.Addr + " | " + a.Added + " | " + note + "\n")
+		mine := ""
+		if a.Mine {
+			mine = " | mine"
+		}
+		b.WriteString("# tsa: " + a.Addr + " | " + a.Added + " | " + note + mine + "\n")
 	}
 	return "# Managed by tsa (Firewall screen): addresses fail2ban never bans.\n[DEFAULT]\nignoreip = " + strings.Join(ips, " ") + "\n" + b.String()
 }

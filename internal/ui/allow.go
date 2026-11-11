@@ -91,6 +91,14 @@ func (a *App) blockCheck(text string) (ckResult, netip.Prefix, firewall.Overlap)
 	for _, x := range ov.Drop {
 		l = append(l, "Also removes "+x.Addr+" from the Allow list")
 	}
+	switch len(ov.Replace) {
+	case 0:
+	case 1:
+		b := ov.Replace[0]
+		l = append(l, fmt.Sprintf("Replaces fail2ban's ban (%s, expires %s): the block is permanent", b.Jail, until(b.Until)))
+	default:
+		l = append(l, fmt.Sprintf("Also lifts %d fail2ban bans inside this range: the block is permanent", len(ov.Replace)))
+	}
 	return ckResult{lines: l, ready: true}, p, ov
 }
 
@@ -100,6 +108,21 @@ func removeAllowed(list, drop []firewall.Allowed) []firewall.Allowed {
 		list = firewall.AllowRemove(list, d.Addr)
 	}
 	return list
+}
+
+// isMe reports whether addr is exactly the address this session is logged in from.
+func (a *App) isMe(addr string) bool { return a.me.IsValid() && addr == a.me.String() }
+
+// allowWho is the marker column of an Allow list row: "● you" when the entry covers the address in use now, "○ yours"
+// for an entry marked as one of the admin's own addresses that doesn't (an old address), blank otherwise.
+func (a *App) allowWho(x firewall.Allowed) string {
+	if p, err := firewall.ParseTarget(x.Addr); err == nil && a.me.IsValid() && p.Contains(a.me.Unmap()) {
+		return fg(cGreen).Render("● you")
+	}
+	if x.Mine {
+		return fg(cCyan).Render("○ yours")
+	}
+	return ""
 }
 
 // liftScript lifts bans (fail2ban unbanip, or a tsa block with its note) and returns the notes left afterwards.
@@ -153,13 +176,13 @@ func (a *App) openAllow() tea.Cmd {
 		a.note("Writes are disabled in --dry-run / fixture mode")
 		return nil
 	}
-	me := ""
-	if a.me.IsValid() {
-		me = a.me.String()
-	}
 	m := &modal{title: "Add to allow list", buttons: []string{"Allow", "Cancel"}, labels: []string{"Address", "Note"},
-		body:   []string{"fail2ban will never ban this address or range.", "It starts as the address you are logged in from."},
-		inputs: []textinput.Model{newInput(me, 36, 64), newInput("", 36, 60)}}
+		body:   []string{"fail2ban will never ban this address or range."},
+		inputs: []textinput.Model{newInput("", 36, 64), newInput("", 36, 60)}}
+	if a.me.IsValid() { // a chip under the address field that fills in the address this session is logged in from
+		m.chip, m.chipAt = "Use my IP ("+a.me.String()+")", 0
+		m.chipFill = func() { m.inputs[0].SetValue(a.me.String()); m.inputs[0].CursorEnd() }
+	}
 	m.focusInput(0)
 	m.corner = a.fwCorner
 	m.live = func() ckResult { r, _, _ := a.allowCheck(m.inputs[0].Value()); return r }
@@ -168,8 +191,9 @@ func (a *App) openAllow() tea.Cmd {
 			return nil
 		}
 		_, addr, ov := a.allowCheck(m.inputs[0].Value())
-		list := firewall.AllowAdd(a.fw.Allow, firewall.Allowed{Addr: addr, Note: strings.TrimSpace(m.inputs[1].Value())})
-		a.allowPend = &firewall.Allowed{Addr: addr, Note: strings.TrimSpace(m.inputs[1].Value())}
+		e := firewall.Allowed{Addr: addr, Note: strings.TrimSpace(m.inputs[1].Value()), Mine: a.isMe(addr)}
+		list := firewall.AllowAdd(a.fw.Allow, e)
+		a.allowPend = &e
 		return a.allowJob("Allow "+addr, addr+" added to the allow list", list, ov.Lift)
 	}
 	a.modal = m

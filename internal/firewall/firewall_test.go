@@ -290,3 +290,32 @@ func TestMatchBan(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockOverlapReplacesFail2banBans(t *testing.T) {
+	s := &Snapshot{Bans: []Ban{
+		{IP: "203.0.113.7", Jail: "sshd"},
+		{IP: "203.0.113.200", Jail: "tsa-probes"},
+		{IP: "198.51.100.1", Jail: "sshd"},
+		{IP: "203.0.113.7", Rule: "tsa"},
+	}}
+	single, _ := ParseTarget("203.0.113.7")
+	if r := BlockOverlap(single, s).Replace; len(r) != 1 || r[0].Jail != "sshd" {
+		t.Fatalf("single address: %+v", r)
+	}
+	wide, _ := ParseTarget("203.0.113.0/24")
+	if r := BlockOverlap(wide, s).Replace; len(r) != 2 {
+		t.Fatalf("/24 should replace both fail2ban bans inside it, got %+v", r)
+	}
+}
+
+func TestAllowMineRoundTrip(t *testing.T) {
+	list := []Allowed{{Addr: "203.0.113.7", Added: "2026-11-11 10:00", Note: "home", Mine: true}, {Addr: "198.51.100.0/24", Added: "2026-11-11 10:05", Note: "office"}}
+	got := ParseAllow(AllowFile([]string{"127.0.0.1/8"}, list))
+	if !reflect.DeepEqual(got, list) {
+		t.Fatalf("round trip: %+v", got)
+	}
+	// an old three-field line is not marked
+	if old := ParseAllow("# tsa: 203.0.113.7 | 2026-11-01 09:00 | home\n"); len(old) != 1 || old[0].Mine {
+		t.Fatalf("old line: %+v", old)
+	}
+}

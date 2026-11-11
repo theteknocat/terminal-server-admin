@@ -193,6 +193,11 @@ func TestBanFromLogDetail(t *testing.T) {
 func TestBlockAndUnblockUpdateTheScreen(t *testing.T) {
 	a := fwApp(t)
 	n := len(a.fw.Bans)
+	p, _ := firewall.ParseTarget("198.51.100.0/24")
+	lift := len(firewall.BlockOverlap(p, a.fw).Replace) // the fixture's fail2ban ban inside the range is replaced by the permanent block
+	if lift == 0 {
+		t.Fatal("the fixture should have a fail2ban ban inside 198.51.100.0/24")
+	}
 	a.openBan("198.51.100.0/24", "bot", "logs")
 	a.bd.at = a.bd.stops() - 1
 	press(a, "enter")
@@ -200,8 +205,8 @@ func TestBlockAndUnblockUpdateTheScreen(t *testing.T) {
 		t.Fatal("block should start a job")
 	}
 	a.onJob(sys.Event{Done: true})
-	if len(a.fw.Bans) != n+1 {
-		t.Fatalf("after a successful block the Bans list must update: %d -> %d", n, len(a.fw.Bans))
+	if len(a.fw.Bans) != n+1-lift {
+		t.Fatalf("after a successful block the Bans list must update (the block added, its fail2ban bans lifted): %d -> %d", n, len(a.fw.Bans))
 	}
 	a.fwCur = len(a.fw.Bans) - 1
 	a.askUnban()
@@ -210,8 +215,8 @@ func TestBlockAndUnblockUpdateTheScreen(t *testing.T) {
 		t.Fatal("unblock should start a job")
 	}
 	a.onJob(sys.Event{Done: true})
-	if len(a.fw.Bans) != n {
-		t.Fatalf("after unblock the list must shrink back: %d", len(a.fw.Bans))
+	if len(a.fw.Bans) != n-lift {
+		t.Fatalf("after unblock the list must shrink by the block: %d", len(a.fw.Bans))
 	}
 }
 
