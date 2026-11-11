@@ -73,3 +73,36 @@ func TestModalButtonShortcuts(t *testing.T) {
 		t.Fatalf("alt+c presses Cancel from a field without typing: got %d value %q", got, m2.inputs[0].Value())
 	}
 }
+
+func TestDialogButtonLettersNeedTheButtonRow(t *testing.T) {
+	// new site: letters type in the domain field; on the buttons, c cancels
+	a := openNew(t)
+	typeInto(a, "c")
+	if a.ns == nil || a.ns.domain.Value() != "c" {
+		t.Fatal("a letter must type in the domain field")
+	}
+	a.ns.focus = len(a.ns.order) - 1 // the buttons
+	a.ns.syncFocus()
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	if a.ns != nil && a.modal == nil {
+		t.Fatal("c on the buttons should cancel (asking first, since something was typed)")
+	}
+
+	// block dialog: the same rule, and Block stays off until the check passes
+	b := fwApp(t)
+	b.openBan("", "", "manual")
+	b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	if b.bd == nil || b.bd.target.Value() != "c" {
+		t.Fatal("a letter types in the address field")
+	}
+	b.bd.at = b.bd.stops() - 1
+	b.bd.focus()
+	b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")}) // Block is disabled for "c": nothing happens
+	if b.bd == nil || b.job != nil {
+		t.Fatal("a disabled button must ignore its letter")
+	}
+	b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	if b.bd != nil {
+		t.Fatal("c on the buttons cancels the Block dialog")
+	}
+}

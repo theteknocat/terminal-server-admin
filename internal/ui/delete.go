@@ -118,6 +118,13 @@ func (a *App) ddKey(msg tea.KeyMsg) tea.Cmd {
 	d := a.dd
 	k := msg.String()
 	d.msg = ""
+	if i := accessKey(k, delButtonNames, d.cur() == delButtons, func(i int) bool { return i == 0 && !d.confirmed() }); i >= 0 { // a button's letter
+		if i == 0 {
+			return a.ddRun()
+		}
+		a.dd = nil
+		return nil
+	}
 	switch k {
 	case "esc":
 		a.dd = nil
@@ -254,27 +261,17 @@ func (a *App) ddView() string {
 		l = append(l, rowAt(delFiles, box+" Also delete its files ("+d.dir+")"))
 	}
 	l = append(l, "", rowAt(delConfirm, fg(cFaint).Render("Type ")+fg(cAmber).Bold(true).Render(d.expect())+fg(cFaint).Render(" to confirm  ")+"["+pad(d.in.View(), d.in.Width)+"]"))
-	var btns []string
-	for i, b := range delButtonNames {
-		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if d.cur() == delButtons && i == d.btn {
-			s = lipgloss.NewStyle().Background(cRed).Foreground(cDark).Bold(true).Padding(0, 2)
-			if i == 1 {
-				s = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
-			}
-		} else if i == 0 && !d.confirmed() {
-			s = s.Foreground(cDim)
-		}
-		btns = append(btns, s.Render(b))
+	sel := -1
+	if d.cur() == delButtons {
+		sel = d.btn
 	}
-	brow := strings.Join(btns, "  ")
+	brow := buttonRow(delButtonNames, nil, sel, func(i int) bool { return i == 0 && !d.confirmed() }, func(i int) bool { return i == 0 })
 	msg := ""
 	if d.msg != "" {
 		m := trunc(d.msg, iw-4)
 		msg = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
-	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg)
-	l = append(l, hintLines(hs("1:↑/↓ move", "1:space tick", "0:esc cancel"), iw, "  ")...)
+	l = append(l, "", msg, footerRow(iw, hs("1:↑/↓ move", "1:space tick"), brow))
 	l, a.dz = harvest(l)
 	return frame("Delete site", l, w, len(l)+2, cRed, cRed)
 }

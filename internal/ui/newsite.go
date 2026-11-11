@@ -163,6 +163,13 @@ func (a *App) newSiteKey(msg tea.KeyMsg) tea.Cmd {
 	n := a.ns
 	k := msg.String()
 	n.msg = ""
+	if i := accessKey(k, newButtons, n.cur() == stopButtons, nil); i >= 0 { // a button's letter
+		if i == 0 {
+			return a.newSiteReview()
+		}
+		a.closeNewSite(true)
+		return nil
+	}
 	switch k {
 	case "esc":
 		a.closeNewSite(true)
@@ -449,22 +456,17 @@ func (a *App) newSiteView() string {
 			l = append(l, row(stop(int(stopCanon0)+i), dot+" "+o))
 		}
 	}
-	var btns []string
-	for i, b := range newButtons {
-		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if focused(stopButtons) && i == n.btn {
-			s = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
-		}
-		btns = append(btns, s.Render(b))
+	sel := -1
+	if focused(stopButtons) {
+		sel = n.btn
 	}
-	brow := strings.Join(btns, "  ")
+	brow := buttonRow(newButtons, []string{"^S"}, sel, nil, nil)
 	msgRow := ""
 	if n.msg != "" {
 		m := trunc(n.msg, iw-4)
 		msgRow = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
-	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow)
-	l = append(l, hintLines(hs("1:↑/↓ move", "1:space select", "1:ctrl+s review & create", "0:esc cancel"), iw, "  ")...)
+	l = append(l, "", msgRow, footerRow(iw, hs("1:↑/↓ move", "1:space select"), brow))
 	l, a.dz = harvest(l)
 	return frame("New site", l, w, len(l)+2, cAccent, cAccent)
 }

@@ -136,6 +136,14 @@ func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
 	d := a.bd
 	k := msg.String()
 	d.msg = ""
+	blockOff := func(i int) bool { ck, _, _ := a.blockCheck(d.target.Value()); return i == 0 && !ck.ready }
+	if i := accessKey(k, banButtons, d.isButtons(), blockOff); i >= 0 { // a button's letter
+		if i == 0 {
+			return a.bdRun()
+		}
+		a.bd = nil
+		return nil
+	}
 	switch k {
 	case "esc":
 		a.bd = nil
@@ -440,28 +448,19 @@ func (a *App) bdView() string {
 	if !tight && (a.fw == nil || len(tsaBans(a.fw)) == 0) {
 		l = append(l, "", "  "+fg(cMute).Render("The first ban creates the tsa-block ipset and reloads firewalld once."))
 	}
-	var btns []string
-	for i, b := range banButtons {
-		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if i == 0 && !ck.ready { // not usable yet: the firewall data is loading, or the address collides with the Allow list
-			s = lipgloss.NewStyle().Background(cSelBg).Foreground(cFaint).Padding(0, 2)
-		} else if d.isButtons() && i == d.btn {
-			s = lipgloss.NewStyle().Background(cRed).Foreground(cDark).Bold(true).Padding(0, 2)
-			if i == 1 {
-				s = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
-			}
-		}
-		btns = append(btns, s.Render(b))
+	sel := -1
+	if d.isButtons() {
+		sel = d.btn
 	}
-	brow := strings.Join(btns, "  ")
+	// Block is not usable yet while the firewall data loads or the address collides with the Allow list
+	brow := buttonRow(banButtons, nil, sel, func(i int) bool { return i == 0 && !ck.ready }, func(i int) bool { return i == 0 })
 	msg := ""
 	if d.msg != "" {
 		m := trunc(d.msg, iw-4)
 		msg = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
 	l = gap(l)
-	l = append(l, strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg)
-	l = append(l, hintLines(hs("1:↑/↓ move", "1:enter pick/lookup", "0:esc cancel"), iw, "  ")...)
+	l = append(l, msg, footerRow(iw, hs("1:↑/↓ move", "1:enter pick/lookup"), brow))
 	l, a.dz = harvest(l)
 	return frame("Block", l, w, len(l)+2, cRed, cRed)
 }

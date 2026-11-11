@@ -51,7 +51,7 @@ func accessKey(k string, labels []string, bare bool, disabled func(i int) bool) 
 
 // button draws one button with its shortcut letter marked. focused buttons use the accent colour (red when danger);
 // a disabled one is faint and shows no letter.
-func button(label string, key rune, focused, disabled, danger bool) string {
+func button(label, note string, key rune, focused, disabled, danger bool) string {
 	bg, fgc := cSelBg, cText
 	hot := fg(cAmber).Bold(true).Background(cSelBg)
 	switch {
@@ -66,6 +66,19 @@ func button(label string, key rune, focused, disabled, danger bool) string {
 		hot = lipgloss.NewStyle().Background(cDark).Foreground(bg).Bold(true) // inverted: stands out on the focused colour
 	}
 	base := lipgloss.NewStyle().Background(bg).Foreground(fgc).Bold(focused && !disabled)
+	if note != "" { // a shortcut that isn't a letter of the label, e.g. ^S, written after it
+		nf := fg(cMute).Background(bg)
+		if focused && !disabled {
+			nf = lipgloss.NewStyle().Background(bg).Foreground(cDark)
+		}
+		tail := nf.Render(" " + note)
+		return buttonBody(base, hot, label, key) + tail + base.Render("  ")
+	}
+	return buttonBody(base, hot, label, key) + base.Render("  ")
+}
+
+// buttonBody is the label with its shortcut letter marked, with the left padding and no right padding.
+func buttonBody(base, hot lipgloss.Style, label string, key rune) string {
 	rs := []rune(label)
 	at := -1
 	for i, r := range rs {
@@ -75,7 +88,35 @@ func button(label string, key rune, focused, disabled, danger bool) string {
 		}
 	}
 	if at < 0 {
-		return base.Render("  " + label + "  ")
+		return base.Render("  " + label)
 	}
-	return base.Render("  "+string(rs[:at])) + hot.Render(string(rs[at])) + base.Render(string(rs[at+1:])+"  ")
+	return base.Render("  "+string(rs[:at])) + hot.Render(string(rs[at])) + base.Render(string(rs[at+1:]))
+}
+
+// buttonRow draws a dialog's buttons side by side. sel is the focused one (-1 when the row doesn't have the keyboard); notes
+// are optional extra shortcuts shown after a label (index-aligned); dis marks disabled buttons, danger the ones that
+// turn red when focused.
+func buttonRow(labels, notes []string, sel int, dis, danger func(i int) bool) string {
+	keys := buttonKeys(labels)
+	var out []string
+	for i, l := range labels {
+		note := ""
+		if i < len(notes) {
+			note = notes[i]
+		}
+		out = append(out, button(l, note, keys[i], i == sel, dis != nil && dis(i), danger != nil && danger(i)))
+	}
+	return strings.Join(out, "  ")
+}
+
+// footerRow is the last line of a dialog: the hints that are still needed on the left, the buttons on the right.
+func footerRow(iw int, hints []hint, btns string) string {
+	bw := lipgloss.Width(btns)
+	left := ""
+	if len(hints) > 0 {
+		if r := renderHints(hints, max(0, iw-bw-3), 1); len(r) > 0 {
+			left = r[0]
+		}
+	}
+	return "  " + left + strings.Repeat(" ", max(1, iw-2-lipgloss.Width(left)-bw)) + btns
 }

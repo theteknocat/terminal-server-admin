@@ -418,6 +418,17 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 	f := a.form
 	k := msg.String()
 	f.msg = ""
+	if i := accessKey(k, formButtons, f.cur() == stopButtons, func(i int) bool { return i == 0 && a.nothingToSave() }); i >= 0 { // a button's letter
+		switch i {
+		case 0:
+			return a.formSave()
+		case 1:
+			a.form = nil
+			return a.startEditor()
+		}
+		a.closeForm(true)
+		return nil
+	}
 	switch k {
 	case "esc":
 		a.closeForm(true)
@@ -965,20 +976,15 @@ func (a *App) formView() string {
 		tabs = append(tabs, stl.Render(n))
 	}
 	l = append([]string{"  " + strings.Join(tabs, " ")}, body...)
-	var btns []string
-	for i, b := range formButtons {
-		if i == 0 && perr == nil && !plan.Changed && f.renew && f.due {
-			b = "Renew certificate" // the only action is the renewal
-		}
-		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if i == 0 && a.nothingToSave() {
-			s = lipgloss.NewStyle().Foreground(cDim).Padding(0, 2) // flat text, no button fill
-		} else if focused(stopButtons) && i == f.btn {
-			s = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
-		}
-		btns = append(btns, s.Render(b))
+	labels := append([]string{}, formButtons...)
+	if perr == nil && !plan.Changed && f.renew && f.due {
+		labels[0] = "Renew certificate" // the only action is the renewal
 	}
-	brow := strings.Join(btns, "  ")
+	sel := -1
+	if focused(stopButtons) {
+		sel = f.btn
+	}
+	brow := buttonRow(labels, []string{"^S"}, sel, func(i int) bool { return i == 0 && a.nothingToSave() }, nil)
 	file := f.row.File
 	suffix := ""
 	if perr == nil {
@@ -998,10 +1004,10 @@ func (a *App) formView() string {
 		m := trunc("⚠ "+perr.Error(), iw-4)
 		msgRow = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cRed).Render(m)
 	}
-	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msgRow,
+	l = append(l, "", msgRow,
 		"  "+fg(cMute).Render("File  "+trunc(file, iw-30))+suffix,
+		footerRow(iw, hs("1:↑/↓ move", "1:←/→ tabs", "1:space select", "0:F1 help"), brow),
 	)
-	l = append(l, hintLines(hs("1:↑/↓ move", "1:←/→ tabs", "1:space select", "1:ctrl+s review & save", "0:F1 help", "0:esc cancel"), iw, "  ")...)
 	l, a.dz = harvest(l)
 	return frame("Site settings · "+f.row.Domain, l, w, len(l)+2, cAccent, cAccent)
 }

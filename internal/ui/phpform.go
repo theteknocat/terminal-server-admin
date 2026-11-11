@@ -187,6 +187,16 @@ func (a *App) pfKey(msg tea.KeyMsg) tea.Cmd {
 	k := msg.String()
 	n := len(f.fields)
 	f.msg = ""
+	if i := accessKey(k, phpButtons, f.sel == n, nil); i >= 0 { // a button's letter
+		switch i {
+		case 0:
+			return a.pfReview()
+		case 1:
+			return a.pfEdit()
+		}
+		a.pf = nil
+		return nil
+	}
 	switch k {
 	case "esc":
 		a.pf = nil
@@ -336,22 +346,17 @@ func (a *App) pfView() string {
 			l = append(l, tag(i)+"  "+txt)
 		}
 	}
-	var btns []string
-	for i, b := range phpButtons {
-		s := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-		if f.sel == n && i == f.btn {
-			s = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
-		}
-		btns = append(btns, s.Render(b))
+	sel := -1
+	if f.sel == n {
+		sel = f.btn
 	}
-	brow := strings.Join(btns, "  ")
+	brow := buttonRow(phpButtons, []string{"^S"}, sel, nil, nil)
 	msg := ""
 	if f.msg != "" {
 		m := trunc(f.msg, iw-4)
 		msg = strings.Repeat(" ", max(0, (iw-lipgloss.Width(m))/2)) + fg(cAmber).Bold(true).Render(m)
 	}
-	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(brow))/2))+brow, msg)
-	l = append(l, hintLines(hs("1:↑/↓ move", "1:space toggle", "1:ctrl+s review & save", "0:esc cancel"), iw, "  ")...)
+	l = append(l, "", msg, footerRow(iw, hs("1:↑/↓ move", "1:space toggle"), brow))
 	l, a.dz = harvest(l)
 	return frame("PHP defaults", l, w, len(l)+2, cAccent, cAccent)
 }

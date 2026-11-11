@@ -94,7 +94,7 @@ func (a *App) progressView() string {
 	keys := buttonKeys(labels)
 	var bs []string
 	for i, lb := range labels {
-		bs = append(bs, button(lb, keys[i], !finished || j.sel == i, false, false))
+		bs = append(bs, button(lb, "", keys[i], !finished || j.sel == i, false, false))
 	}
 	row := strings.Join(bs, "  ")
 	l = append(l, "", strings.Repeat(" ", max(0, (iw-lipgloss.Width(row))/2))+row, "")

@@ -227,7 +227,7 @@ func (a *App) modalView() string {
 	var btns []string
 	keys := buttonKeys(m.buttons)
 	for i, b := range m.buttons {
-		btns = append(btns, button(b, keys[i], i == m.sel, m.disabled(i), m.danger))
+		btns = append(btns, button(b, "", keys[i], i == m.sel, m.disabled(i), m.danger))
 	}
 	row := strings.Join(btns, "  ")
 	lines := []string{""}
