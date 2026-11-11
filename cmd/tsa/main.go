@@ -16,7 +16,7 @@ import (
 )
 
 // version is shown by --version and at the foot of the menu; set at build time with -ldflags "-X main.version=..." if wanted.
-var version = "0.4.0"
+var version = "0.5.0"
 
 func main() {
 	root := flag.String("root", "", "use a fixture dir instead of the live system")
