@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // pager is a scrollable read-only overlay: used for viewing a config and for reviewing a diff
@@ -20,6 +19,7 @@ type pager struct {
 	top     int
 	buttons []string
 	sel     int
+	selSet  bool
 	pick    func(i int) tea.Cmd
 	cancel  func()                    // esc/q: dismiss without choosing
 	edit    func() tea.Cmd            // e (viewer only): built-in editor
@@ -27,26 +27,78 @@ type pager struct {
 	extra   map[string]func() tea.Cmd // other keys that close the pager and start something (log entry: B blocks the client)
 }
 
-// pagerHints are the keys shown under the pager: its own, plus the extras its opener named.
-func (a *App) pagerHints() []hint {
+// pbtn is a button of the pager's footer.
+type pbtn struct {
+	label, note string
+	act         func() tea.Cmd
+}
+
+// pagerBtns are the pager's buttons. A review (diff) has its own (Apply/Discard). A viewer gets Close, Edit where it can,
+// and a button for each extra key of its opener whose hint reads "<letter> <label starting with that letter>".
+func (a *App) pagerBtns() []pbtn {
 	p := a.pager
-	h := hs("1:↑/↓ scroll", "2:alt+↑/↓ page", "3:g top", "3:G end", "0:esc close")
-	if p.edit != nil {
-		h = hs("1:↑/↓ scroll", "1:e edit", "0:esc close")
-	}
-	h = append(h, hs(p.more...)...)
+	var out []pbtn
 	if len(p.buttons) > 0 {
-		h = hs("1:↑/↓ scroll", "1:←/→ choose", "1:enter confirm", "0:esc cancel")
+		for i, b := range p.buttons {
+			i := i
+			out = append(out, pbtn{label: b, act: func() tea.Cmd { a.pager = nil; return p.pick(i) }})
+		}
+		return out
+	}
+	for _, m := range p.more {
+		_, rest, _ := strings.Cut(m, ":")
+		key, label, _ := strings.Cut(rest, " ")
+		if f, ok := p.extra[key]; ok && len([]rune(key)) == 1 && label != "" && strings.EqualFold(label[:1], key) {
+			out = append(out, pbtn{label: strings.ToUpper(label[:1]) + label[1:], act: func() tea.Cmd { a.pager = nil; return f() }})
+		}
+	}
+	if p.edit != nil {
+		out = append(out, pbtn{label: "Edit", act: func() tea.Cmd { a.pager = nil; return p.edit() }})
+	}
+	return append(out, pbtn{label: "Close", act: func() tea.Cmd {
+		a.pager = nil
+		if p.cancel != nil {
+			p.cancel()
+		}
+		return nil
+	}})
+}
+
+// pagerHints are the navigation keys shown on the left of the pager's footer (the buttons are on the right).
+func (a *App) pagerHints() []hint {
+	h := hs("1:↑/↓ scroll", "2:alt+↑/↓ page", "3:g top", "3:G end")
+	// extra keys of the opener that did not become buttons stay hints
+	btns := a.pagerBtns()
+	have := map[string]bool{}
+	for _, b := range btns {
+		have[strings.ToLower(b.label[:1])] = true
+	}
+	for _, m := range a.pager.more {
+		_, rest, _ := strings.Cut(m, ":")
+		if key, _, _ := strings.Cut(rest, " "); !have[strings.ToLower(key)] {
+			h = append(h, hs(m)...)
+		}
 	}
 	return h
 }
 
-func (a *App) pagerRows() int {
-	r := a.baseRows() - extraHintRows(a.pagerHints(), a.w-12)
-	if len(a.pager.buttons) > 0 {
-		r -= 2
+func (a *App) pagerRows() int { return a.baseRows() }
+
+func (a *App) pagerLabels() []string {
+	var l []string
+	for _, b := range a.pagerBtns() {
+		l = append(l, b.label)
 	}
-	return max(1, r)
+	return l
+}
+
+// pagerSel is the focused button: a review keeps the one its opener chose; a viewer starts on Close, so enter closes as before.
+func (a *App) pagerSel() int {
+	p := a.pager
+	if len(p.buttons) == 0 && !p.selSet {
+		p.sel, p.selSet = len(a.pagerBtns())-1, true
+	}
+	return p.sel
 }
 
 func (a *App) pagerKey(k string) tea.Cmd {
@@ -56,6 +108,10 @@ func (a *App) pagerKey(k string) tea.Cmd {
 	if f, ok := p.extra[k]; ok {
 		a.pager = nil
 		return f()
+	}
+	btns := a.pagerBtns()
+	if i := accessKey(k, a.pagerLabels(), true, nil); i >= 0 { // a button's letter
+		return btns[i].act()
 	}
 	switch k {
 	case "up", "k":
@@ -71,18 +127,11 @@ func (a *App) pagerKey(k string) tea.Cmd {
 	case "G", "end", "alt+right":
 		p.top = maxTop
 	case "left", "h", "shift+tab":
-		if n := len(p.buttons); n > 0 {
-			p.sel = (p.sel + n - 1) % n
-		}
+		a.pagerSel()
+		p.sel = (p.sel + len(btns) - 1) % len(btns)
 	case "right", "l", "tab":
-		if n := len(p.buttons); n > 0 {
-			p.sel = (p.sel + 1) % n
-		}
-	case "e":
-		if p.edit != nil {
-			a.pager = nil
-			return p.edit()
-		}
+		a.pagerSel()
+		p.sel = (p.sel + 1) % len(btns)
 	case "esc", "q":
 		a.pager = nil
 		if p.cancel != nil {
@@ -90,11 +139,7 @@ func (a *App) pagerKey(k string) tea.Cmd {
 		}
 		return nil
 	case "enter":
-		a.pager = nil
-		if len(p.buttons) > 0 {
-			return p.pick(p.sel)
-		}
-		return nil
+		return btns[min(a.pagerSel(), len(btns)-1)].act()
 	}
 	p.top = min(max(0, p.top), maxTop)
 	return nil
@@ -144,19 +189,12 @@ func (a *App) pagerView() string {
 	for len(lines) < rows {
 		lines = append(lines, "")
 	}
-	if len(p.buttons) > 0 {
-		var btns []string
-		for i, b := range p.buttons {
-			st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 2)
-			if i == p.sel {
-				st = lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Padding(0, 2)
-			}
-			btns = append(btns, st.Render(b))
-		}
-		row := strings.Join(btns, "  ")
-		lines = append(lines, "", strings.Repeat(" ", max(0, (ow-4-lipgloss.Width(row))/2))+row)
+	btns := a.pagerBtns()
+	var labels []string
+	for _, b := range btns {
+		labels = append(labels, b.label)
 	}
-	lines = append(lines, hintLines(a.pagerHints(), ow-4, "")...)
+	lines = append(lines, footerRow(ow-4, a.pagerHints(), buttonRow(labels, nil, a.pagerSel(), nil, nil)))
 	return frame(p.title, lines, ow, oh, cAccent, cAccent)
 }
 

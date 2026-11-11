@@ -99,10 +99,19 @@ func (a *App) openEditor(e *editor, text string) tea.Cmd {
 	return nil
 }
 
-func (e *editor) resize(a *App) { e.h = max(3, a.baseRows()-extraHintRows(editorHints(), a.w-12)) }
+func (e *editor) resize(a *App) { e.h = max(3, a.baseRows()) }
 
-func editorHints() []hint {
-	return hs("1:ctrl+s review & save", "1:ctrl+f find", "2:ctrl+r replace", "3:alt+↑/↓ page", "0:esc close", "3:(no undo)")
+// editorHints are the hints left of the editor's buttons.
+func editorHints() []hint { return hs("2:alt+↑/↓ page", "3:(no undo)") }
+
+// editorButtons are the footer buttons with their Ctrl keys (no shortcut letters: the editor takes typing). Replace is left
+// out of a narrow dialog; its key still works.
+func editorButtons(width int) (labels, notes []string) {
+	labels, notes = []string{"Review & save", "Find", "Replace", "Close"}, []string{"^S", "^F", "^R", ""}
+	if width < 90 {
+		labels, notes = []string{"Review & save", "Find", "Close"}, []string{"^S", "^F", ""}
+	}
+	return
 }
 
 // rows is how many text rows show: the error and find strips take theirs.
@@ -265,7 +274,8 @@ func (a *App) editorView() string {
 	if e.find != nil {
 		lines = append(lines, e.find.view()...)
 	}
-	lines = append(lines, hintLines(editorHints(), ow-4, "")...)
+	labels, notes := editorButtons(ow)
+	lines = append(lines, footerRow(ow-4, editorHints(), buttonRowKeys(labels, notes, make([]rune, len(labels)), -1, nil, nil)))
 	return frame(title, lines, ow, oh, cAccent, cAccent)
 }
 

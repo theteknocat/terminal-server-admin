@@ -97,7 +97,11 @@ func buttonBody(base, hot lipgloss.Style, label string, key rune) string {
 // are optional extra shortcuts shown after a label (index-aligned); dis marks disabled buttons, danger the ones that
 // turn red when focused.
 func buttonRow(labels, notes []string, sel int, dis, danger func(i int) bool) string {
-	keys := buttonKeys(labels)
+	return buttonRowKeys(labels, notes, buttonKeys(labels), sel, dis, danger)
+}
+
+// buttonRowKeys is buttonRow with the letters given (0 = none: the button then shows no shortcut letter).
+func buttonRowKeys(labels, notes []string, keys []rune, sel int, dis, danger func(i int) bool) string {
 	var out []string
 	for i, l := range labels {
 		note := ""

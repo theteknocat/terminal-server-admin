@@ -106,3 +106,36 @@ func TestDialogButtonLettersNeedTheButtonRow(t *testing.T) {
 		t.Fatal("c on the buttons cancels the Block dialog")
 	}
 }
+
+func TestPagerButtons(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	edited := false
+	a.pager = &pager{title: "Config · x.conf", lines: []string{"server {", "}"}, edit: func() tea.Cmd { edited = true; return nil }}
+	v := ansi.Strip(a.pagerView())
+	for _, want := range []string{"Edit", "Close", "scroll"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("%q missing from the viewer's footer:\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "esc close") {
+		t.Error("esc is unlabelled: no 'esc close' hint")
+	}
+	a.onKey("enter") // the viewer starts on Close
+	if a.pager != nil || edited {
+		t.Fatalf("enter should close the viewer, not edit: pager=%v edited=%v", a.pager != nil, edited)
+	}
+	a.pager = &pager{title: "Config", lines: []string{"x"}, edit: func() tea.Cmd { edited = true; return nil }}
+	a.onKey("e")
+	if !edited || a.pager != nil {
+		t.Fatal("e (the Edit button's letter) should edit")
+	}
+
+	// a review keeps its own buttons and the first letter of each works
+	picked := -1
+	a.pager = &pager{title: "Review", lines: []string{"+x"}, diff: true, buttons: []string{"Apply", "Discard"}, pick: func(i int) tea.Cmd { picked = i; return nil }}
+	a.onKey("d")
+	if picked != 1 || a.pager != nil {
+		t.Fatalf("d should press Discard, got %d", picked)
+	}
+}

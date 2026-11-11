@@ -139,9 +139,9 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 			}
 			return cmd
 		}
-		if inDlg && len(a.pager.buttons) > 0 {
-			if i := labelAt(d.lines[ly], lx, a.pager.buttons); i >= 0 {
-				a.pager.sel = i
+		if inDlg {
+			if i := labelAt(d.lines[ly], lx, a.pagerLabels()); i >= 0 && ly == len(d.lines)-2 {
+				a.pager.sel, a.pager.selSet = i, true
 				return a.pagerKey("enter")
 			}
 		}
@@ -159,6 +159,10 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 	case a.form != nil:
 		return a.formMouse(wheel, lx, ly, inDlg)
 	case a.showLog:
+		if inDlg && wheel == 0 && ly == len(d.lines)-2 && labelAt(d.lines[ly], lx, []string{"Close"}) == 0 {
+			a.logKey("esc")
+			return nil
+		}
 		if wheel != 0 {
 			for i := 0; i < wheelStep; i++ {
 				if wheel < 0 {
@@ -242,6 +246,14 @@ func (a *App) editorMouse(m tea.MouseMsg, wheel, lx, ly int, inDlg bool) tea.Cmd
 	b := &e.b
 	if wheel != 0 {
 		b.vert(wheel * wheelStep)
+		return nil
+	}
+	if inDlg && ly == len(a.dlg.lines)-2 { // the footer's buttons
+		labels, _ := editorButtons(a.w - 8)
+		keys := map[string]tea.KeyMsg{"Review & save": {Type: tea.KeyCtrlS}, "Find": {Type: tea.KeyCtrlF}, "Replace": {Type: tea.KeyCtrlR}, "Close": {Type: tea.KeyEsc}}
+		if i := labelAt(a.dlg.lines[ly], lx, labels); i >= 0 {
+			return a.editorKey(keys[labels[i]])
+		}
 		return nil
 	}
 	if !inDlg || ly < 1 || ly > e.rows() {

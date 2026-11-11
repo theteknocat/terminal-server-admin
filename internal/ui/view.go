@@ -316,6 +316,6 @@ func (a *App) logView() string {
 	} else if j.err != nil {
 		state = fg(cRed).Render("✖ failed")
 	}
-	lines = append(lines, hintLines(a.outputHints(), ow-4, "")...)
+	lines = append(lines, footerRow(ow-4, a.outputHints(), buttonRow([]string{"Close"}, nil, 0, nil, nil)))
 	return frame("Output · "+j.title+"  "+state, lines, ow, oh, cAccent, cAccent)
 }
