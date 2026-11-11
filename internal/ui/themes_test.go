@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestLoadCustom(t *testing.T) {
@@ -20,5 +23,17 @@ func TestLoadCustom(t *testing.T) {
 	}
 	if len(problems) != 4 {
 		t.Fatalf("problems %v", problems)
+	}
+}
+
+func TestSparkBraille(t *testing.T) {
+	for _, n := range []int{0, 1, 5, 41, 100} {
+		s := ansi.Strip(spark(make([]float64, n), 1, 20))
+		if lipgloss.Width(s) != 20 {
+			t.Fatalf("%d samples: width %d, want 20", n, lipgloss.Width(s))
+		}
+	}
+	if s := ansi.Strip(spark([]float64{1, 1}, 1, 1)); s != "⣿" {
+		t.Fatalf("two full samples = %q, want ⣿", s)
 	}
 }

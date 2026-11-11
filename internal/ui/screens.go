@@ -22,7 +22,7 @@ func daysColor(d int) lipgloss.Color {
 
 func daysBar(d int) string {
 	n := min(5, max(0, (d*5+89)/90))
-	return fg(daysColor(d)).Render(strings.Repeat("■", n) + strings.Repeat("□", 5-n) + fmt.Sprintf(" %dd", d))
+	return fg(daysColor(d)).Render(strings.Repeat("■", n)) + fg(cTrack).Render(strings.Repeat("■", 5-n)) + fg(daysColor(d)).Render(fmt.Sprintf(" %dd", d))
 }
 
 func (a *App) mark(i, cur int) string {
@@ -121,16 +121,25 @@ func (a *App) usageCard(w int) []string {
 		}
 		return float64(u) / float64(t)
 	}
+	vals := []string{fmt.Sprintf("%.2f / %s", m.Load[0], cpuNote(m.CPUs)), humanBytes(m.MemUsed) + " / " + humanBytes(m.MemTotal),
+		humanBytes(m.SwapUsed) + " / " + humanBytes(m.SwapTotal), humanBytes(m.DiskUsed) + " / " + humanBytes(m.DiskTotal)}
+	vw := 0
+	for _, v := range vals {
+		vw = max(vw, lipgloss.Width(v))
+	}
+	bw := max(6, w-9-vw-1) // the same bar width on every row, whatever the numbers say
 	line := func(label string, f float64, val string) string {
-		bw := max(6, w-9-lipgloss.Width(val)-1)
-		return fg(cMute).Render(pad(label, 8)) + " " + bar(f, bw) + " " + val
+		return fg(cMute).Render(pad(label, 8)) + " " + segBar(f, bw) + " " + pad(val, vw)
 	}
 	sw := max(8, w-2)
 	return []string{
-		line("Load", m.Load[0]/float64(max(1, m.CPUs)), fmt.Sprintf("%.2f / %s", m.Load[0], cpuNote(m.CPUs))),
-		line("Memory", frac(m.MemUsed, m.MemTotal), humanBytes(m.MemUsed)+" / "+humanBytes(m.MemTotal)),
-		line("Swap", frac(m.SwapUsed, m.SwapTotal), humanBytes(m.SwapUsed)+" / "+humanBytes(m.SwapTotal)),
-		line("Disk /", frac(m.DiskUsed, m.DiskTotal), humanBytes(m.DiskUsed)+" / "+humanBytes(m.DiskTotal)),
+		line("Load", m.Load[0]/float64(max(1, m.CPUs)), vals[0]),
+		"",
+		line("Memory", frac(m.MemUsed, m.MemTotal), vals[1]),
+		"",
+		line("Swap", frac(m.SwapUsed, m.SwapTotal), vals[2]),
+		"",
+		line("Disk /", frac(m.DiskUsed, m.DiskTotal), vals[3]),
 		"",
 		fg(cMute).Render("Load history"),
 		spark(a.loadH, max(1, float64(m.CPUs)), sw),

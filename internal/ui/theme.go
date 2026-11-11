@@ -83,19 +83,48 @@ func bar(frac float64, w int) string {
 	return fg(c).Render(strings.Repeat("█", n)) + fg(cTrack).Render(strings.Repeat("█", w-n))
 }
 
+// segBar is a bar of w square segments (■), the unfilled ones in the track colour.
+func segBar(frac float64, w int) string {
+	if w < 1 {
+		return ""
+	}
+	frac = math.Min(1, math.Max(0, frac))
+	on := int(math.Round(frac * float64(w)))
+	c := cGreen
+	if frac >= 0.9 {
+		c = cRed
+	} else if frac >= 0.7 {
+		c = cAmber
+	}
+	return fg(c).Render(strings.Repeat("■", on)) + fg(cTrack).Render(strings.Repeat("■", w-on))
+}
+
+// spark draws a history as a braille dot graph: one cell holds two samples, each a column of 1-4 dots filled from the
+// bottom (so a quiet period still shows a dotted baseline). Older samples than fit are dropped.
 func spark(vals []float64, top float64, n int) string {
 	if n < 1 {
 		return ""
 	}
-	if len(vals) > n {
-		vals = vals[len(vals)-n:]
+	if len(vals) > 2*n {
+		vals = vals[len(vals)-2*n:]
 	}
-	rs := []rune("▁▂▃▄▅▆▇█")
+	left, right := [4]rune{0x40, 0x04, 0x02, 0x01}, [4]rune{0x80, 0x20, 0x10, 0x08} // dots from the bottom up
+	level := func(v float64) int { return 1 + int(math.Min(3, math.Max(0, v/top*3+0.5))) }
+	cells := (len(vals) + 1) / 2
 	var b strings.Builder
-	b.WriteString(strings.Repeat(" ", n-len(vals)))
-	for _, v := range vals {
-		i := int(math.Min(7, math.Max(0, v/top*7+0.5)))
-		b.WriteRune(rs[i])
+	b.WriteString(strings.Repeat(" ", n-cells))
+	for c := 0; c < cells; c++ {
+		r := rune(0x2800)
+		for k, v := range vals[2*c : min(len(vals), 2*c+2)] {
+			for d := 0; d < level(v); d++ {
+				if k == 0 {
+					r |= left[d]
+				} else {
+					r |= right[d]
+				}
+			}
+		}
+		b.WriteRune(r)
 	}
 	return fg(cAccent).Render(b.String())
 }
