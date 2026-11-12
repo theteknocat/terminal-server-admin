@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -28,12 +29,16 @@ type healthView struct {
 	since, to time.Time
 	at        time.Time // the cursor
 	snaps     []sample.Snap
+	sar       []sample.SarPoint // sysstat: I/O wait, CPU steal, swap activity
+	sarOK     bool              // sysstat is installed and has data
+	ev        []sample.Event    // notable events of the window, newest first
 }
 
 type hSeries struct {
 	label string
 	col   lipgloss.Color
 	pick  func(sample.Row) (float64, bool)
+	sar   func(sample.SarPoint) float64 // set instead of pick for the series that come from sysstat
 	agg   func(a, b float64) float64
 	top   float64 // 0 = the largest value shown
 	val   func(v float64) string
@@ -57,12 +62,20 @@ func (hv *healthView) load(a *App, toEnd bool) {
 	if a.src.Snapshots != nil {
 		hv.snaps = a.src.Snapshots(hv.since)
 	}
+	hv.sar, hv.sarOK = nil, false
+	if a.src.Sar != nil {
+		hv.sarOK = a.src.SarOK()
+		hv.sar = a.src.Sar(hv.since, hv.to)
+	}
+	hv.ev = append(sample.Notable(hv.rows, a.histMax, a.metrics.CPUs), sample.SarNotable(hv.sar)...)
+	sort.Slice(hv.ev, func(i, j int) bool { return hv.ev[i].At.After(hv.ev[j].At) })
 	if toEnd || hv.at.Before(hv.since) || hv.at.After(hv.to) {
 		hv.at = hv.to
 	}
 }
 
 func (a *App) hSeries() []hSeries {
+	hv := a.hv
 	sum := func(x, y float64) float64 { return x + y }
 	f := func(format string) func(float64) string {
 		return func(v float64) string { return fmt.Sprintf(format, v) }
@@ -74,28 +87,37 @@ func (a *App) hSeries() []hSeries {
 	if a.histMax > 0 {
 		workers = func(v float64) string { return fmt.Sprintf("%.0f/%d", v, a.histMax) }
 	}
-	s := []hSeries{
-		{"Requests", cAccent, all(func(r sample.Row) float64 { return float64(r.Reqs) }), sum, 0, f("%.0f")},
-		{"5xx", cRed, all(func(r sample.Row) float64 { return float64(r.E5xx) }), sum, 0, f("%.0f")},
-		{"Workers", cAccent, all(func(r sample.Row) float64 { return float64(r.FPM) }), math.Max, float64(a.histMax), workers},
-		{"Mem free", cAccent, all(func(r sample.Row) float64 { return float64(r.Mem) }), math.Min, 0, f("%.0f MB")},
-		{"Swap", cAccent, all(func(r sample.Row) float64 { return float64(r.Swap) }), math.Max, 0, f("%.0f MB")},
-		{"Load", cAccent, all(func(r sample.Row) float64 { return r.Load }), math.Max, 0, f("%.2f")},
-	}
-	for _, r := range a.hv.rows {
-		if r.Slow > 0 { // timings are in the log: a graph of slow requests
-			s = append(s[:2:2], append([]hSeries{{"Slow", cAmber, all(func(r sample.Row) float64 { return float64(r.Slow) }), sum, 0, f("%.0f")}}, s[2:]...)...)
-			break
+	var s []hSeries
+	if len(hv.rows) > 0 {
+		s = append(s,
+			hSeries{label: "Requests", col: cAccent, pick: all(func(r sample.Row) float64 { return float64(r.Reqs) }), agg: sum, val: f("%.0f")},
+			hSeries{label: "5xx", col: cRed, pick: all(func(r sample.Row) float64 { return float64(r.E5xx) }), agg: sum, val: f("%.0f")})
+		for _, r := range hv.rows {
+			if r.Slow > 0 { // timings are in the log: a graph of slow requests
+				s = append(s, hSeries{label: "Slow", col: cAmber, pick: all(func(r sample.Row) float64 { return float64(r.Slow) }), agg: sum, val: f("%.0f")})
+				break
+			}
 		}
+		s = append(s,
+			hSeries{label: "Workers", col: cAccent, pick: all(func(r sample.Row) float64 { return float64(r.FPM) }), agg: math.Max, top: float64(a.histMax), val: workers},
+			hSeries{label: "Mem free", col: cAccent, pick: all(func(r sample.Row) float64 { return float64(r.Mem) }), agg: math.Min, val: f("%.0f MB")},
+			hSeries{label: "Swap", col: cAccent, pick: all(func(r sample.Row) float64 { return float64(r.Swap) }), agg: math.Max, val: f("%.0f MB")},
+			hSeries{label: "Load", col: cAccent, pick: all(func(r sample.Row) float64 { return r.Load }), agg: math.Max, val: f("%.2f")})
 	}
-	for _, r := range a.hv.rows {
+	if len(hv.sar) > 0 { // from sysstat: what the kernel saw
+		s = append(s,
+			hSeries{label: "I/O wait", col: cAccent, sar: func(p sample.SarPoint) float64 { return p.IOWait }, agg: math.Max, val: f("%.1f %%")},
+			hSeries{label: "CPU steal", col: cAccent, sar: func(p sample.SarPoint) float64 { return p.Steal }, agg: math.Max, val: f("%.1f %%")},
+			hSeries{label: "Swap I/O", col: cAccent, sar: func(p sample.SarPoint) float64 { return p.Swap }, agg: math.Max, val: f("%.0f pg/s")})
+	}
+	for _, r := range hv.rows {
 		if r.DB != 0 {
 			db := func(g func(sample.Row) float64) func(sample.Row) (float64, bool) {
 				return func(r sample.Row) (float64, bool) { return g(r), r.DB == 1 }
 			}
 			return append(s,
-				hSeries{"DB threads", cAccent, db(func(r sample.Row) float64 { return float64(r.DBRun) }), math.Max, 0, f("%.0f running")},
-				hSeries{"DB locks", cAmber, db(func(r sample.Row) float64 { return float64(r.DBLck) }), math.Max, 0, f("%.0f waiting")})
+				hSeries{label: "DB threads", col: cAccent, pick: db(func(r sample.Row) float64 { return float64(r.DBRun) }), agg: math.Max, val: f("%.0f running")},
+				hSeries{label: "DB locks", col: cAmber, pick: db(func(r sample.Row) float64 { return float64(r.DBLck) }), agg: math.Max, val: f("%.0f waiting")})
 		}
 	}
 	return s
@@ -105,12 +127,10 @@ func (a *App) hSeries() []hSeries {
 func (hv *healthView) buckets(s hSeries, nb int) (vals []float64, has []bool) {
 	vals, has = make([]float64, nb), make([]bool, nb)
 	span := float64(hv.to.Sub(hv.since))
-	for _, r := range hv.rows {
-		v, ok := s.pick(r)
-		if !ok {
-			continue
-		}
-		k := int(float64(time.Unix(r.T, 0).Sub(hv.since)) / span * float64(nb))
+	ts, vs := hv.pairs(s)
+	for i, t := range ts {
+		v := vs[i]
+		k := int(float64(time.Unix(t, 0).Sub(hv.since)) / span * float64(nb))
 		if k < 0 || k >= nb {
 			continue
 		}
@@ -118,6 +138,22 @@ func (hv *healthView) buckets(s hSeries, nb int) (vals []float64, has []bool) {
 			vals[k], has[k] = v, true
 		} else {
 			vals[k] = s.agg(vals[k], v)
+		}
+	}
+	return
+}
+
+// pairs is a series' readings in the window: when, and what.
+func (hv *healthView) pairs(s hSeries) (ts []int64, vs []float64) {
+	if s.sar != nil {
+		for _, p := range hv.sar {
+			ts, vs = append(ts, p.T), append(vs, s.sar(p))
+		}
+		return
+	}
+	for _, r := range hv.rows {
+		if v, ok := s.pick(r); ok {
+			ts, vs = append(ts, r.T), append(vs, v)
 		}
 	}
 	return
@@ -188,7 +224,7 @@ func (a *App) healthViewRender() string {
 	cur := hv.cell(hv.at, cells)
 	cellDur := hv.to.Sub(hv.since) / time.Duration(cells)
 	c0 := hv.since.Add(cellDur * time.Duration(cur))
-	ev := sample.Notable(hv.rows, a.histMax, a.metrics.CPUs)
+	ev := hv.ev
 
 	var lines []string
 	sel := fg(cMute).Render("Window  ")
@@ -202,12 +238,16 @@ func (a *App) healthViewRender() string {
 	}
 	lines = append(lines, sel+fg(cMute).Render(fmt.Sprintf("  %s → %s", hv.stamp(hv.since), hv.stamp(hv.to))))
 
-	if len(hv.rows) == 0 {
+	if len(hv.rows) == 0 && len(hv.sar) == 0 {
 		lines = append(lines, "", fg(cMute).Render("No samples in this window. The sampler records once a minute (tsa --install-sample)."))
 	} else {
 		series := a.hSeries()
 		evRows := min(6, max(2, len(ev)+1))
-		avail := inner - 1 - 4 - evRows - 1 // window line, marker + axis + info + events header, events, footer
+		note := 0
+		if !hv.sarOK && a.src.Sar != nil {
+			note = 1
+		}
+		avail := inner - 1 - 4 - evRows - 1 - note // window line, marker + axis + info + events header, events, footer, the sysstat note
 		per := max(1, min(4, avail/len(series)))
 		if avail < len(series) {
 			series = series[:max(1, avail)]
@@ -267,6 +307,9 @@ func (a *App) healthViewRender() string {
 			info += "  " + fg(cCyan).Render("◆ snapshot (s opens it): "+s.Why)
 		}
 		lines = append(lines, strings.Repeat(" ", lw)+info)
+		if note > 0 {
+			lines = append(lines, fg(cMute).Render("sysstat isn't installed: disk I/O wait, CPU steal and swap activity need it (dnf install sysstat, then enable sysstat-collect.timer)."))
+		}
 		if len(ev) == 0 {
 			lines = append(lines, "", fg(cGreen).Render("✔ ")+"Nothing unusual in this window")
 		} else {
@@ -344,7 +387,7 @@ func (a *App) healthKey(k string) tea.Cmd {
 		hv.at = time.Unix(min(hv.to.Unix(), max(hv.since.Unix(), hv.at.Unix())), 0)
 	}
 	jump := func(next bool) {
-		ev := sample.Notable(hv.rows, a.histMax, a.metrics.CPUs)
+		ev := hv.ev
 		var best *sample.Event
 		for i := range ev {
 			e := &ev[i]
@@ -405,7 +448,7 @@ func (a *App) healthText() []string {
 	hv := a.hv
 	l := []string{fmt.Sprintf("Server health on %s, %s to %s (%s window, one sample a minute)", a.host,
 		hv.since.Format("2006-01-02 15:04"), hv.to.Format("2006-01-02 15:04"), hWins[hv.win].label), ""}
-	if len(hv.rows) == 0 {
+	if len(hv.rows) == 0 && len(hv.sar) == 0 {
 		return append(l, "No samples in this window.")
 	}
 	l = append(l, "Summary")
@@ -413,13 +456,10 @@ func (a *App) healthText() []string {
 		var lo, hi, tot, n float64
 		lo = math.MaxFloat64
 		var hiAt time.Time
-		for _, r := range hv.rows {
-			v, ok := s.pick(r)
-			if !ok {
-				continue
-			}
+		ts, vs := hv.pairs(s)
+		for i, v := range vs {
 			if v > hi {
-				hi, hiAt = v, time.Unix(r.T, 0)
+				hi, hiAt = v, time.Unix(ts[i], 0)
 			}
 			lo = math.Min(lo, v)
 			tot, n = tot+v, n+1
@@ -430,7 +470,7 @@ func (a *App) healthText() []string {
 		l = append(l, fmt.Sprintf("  %-10s low %s, average %s, peak %s at %s", s.label, s.val(lo), s.val(tot/n), s.val(hi), hiAt.Format("Jan 2 15:04")))
 	}
 	l = append(l, "", "Events")
-	ev := sample.Notable(hv.rows, a.histMax, a.metrics.CPUs)
+	ev := hv.ev
 	if len(ev) == 0 {
 		l = append(l, "  none")
 	}

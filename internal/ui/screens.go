@@ -163,7 +163,8 @@ func (a *App) healthCard(w int) []string {
 	}
 	l = append(l, row("Mem free", vm, tm, fmt.Sprintf("low %d MB", low)))
 
-	ev := sample.Notable(a.hist, a.histMax, a.metrics.CPUs)
+	ev := append(sample.Notable(a.hist, a.histMax, a.metrics.CPUs), sample.SarNotable(a.histSar)...)
+	sort.Slice(ev, func(i, j int) bool { return ev[i].At.After(ev[j].At) })
 	if len(ev) == 0 {
 		return append(l, "", fg(cGreen).Render("✔ ")+"Nothing unusual recorded")
 	}

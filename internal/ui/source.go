@@ -33,10 +33,12 @@ type Source struct {
 	Certs        func() ([]certs.Cert, error)
 	Services     func() map[string]string
 	Metrics      func(n int) sys.Metrics
-	Samples      func(since time.Time) []sample.Row  // recorded health samples since then
-	FPMMax       func() int                          // php-fpm pm.max_children (0 = unknown)
-	Snapshots    func(since time.Time) []sample.Snap // incident snapshots the sampler took
-	Setup        func() SetupState                   // what tsa could set up on this server
+	Samples      func(since time.Time) []sample.Row          // recorded health samples since then
+	FPMMax       func() int                                  // php-fpm pm.max_children (0 = unknown)
+	Snapshots    func(since time.Time) []sample.Snap         // incident snapshots the sampler took
+	Setup        func() SetupState                           // what tsa could set up on this server
+	Sar          func(since, to time.Time) []sample.SarPoint // sysstat history: I/O wait, CPU steal, swap activity
+	SarOK        func() bool                                 // sysstat is installed and holds data
 	ReadSnapshot func(path string) []string
 	Info         func() [][2]string
 	ReadConfig   func(file string) (string, error)
@@ -87,6 +89,8 @@ func newSource(o Opts) Source {
 		FPMMax:       func() int { return sample.FPMMax(o.Root) },
 		Snapshots:    func(since time.Time) []sample.Snap { return sample.Snapshots(sample.Default(o.Root), since) },
 		Setup:        func() SetupState { return realSetup(o.Root) },
+		Sar:          func(since, to time.Time) []sample.SarPoint { return sample.LoadSar(o.Root, since, to) },
+		SarOK:        func() bool { return sample.SarAvailable(o.Root) },
 		ReadSnapshot: sample.ReadSnapshot,
 		Vhosts: func() ([]row, error) {
 			vs, err := nginx.List(o.Root)
@@ -177,6 +181,8 @@ func demoSource() Source {
 		Samples:   demoSamples,
 		FPMMax:    func() int { return 6 },
 		Snapshots: demoSnapshots,
+		Sar:       demoSar,
+		SarOK:     func() bool { return true },
 		Setup: func() SetupState {
 			return SetupState{Journal: true, Timer: "missing", Installed: true, Format: nginx.LogFormat{Found: true, Known: true}}
 		},
@@ -429,4 +435,23 @@ func demoSnapshot(path string) []string {
 		"Mode: careful (timeout 5s, nice 10). Took 1.30s.", "", "== Processes by memory ==", "    PID     RSS  COMMAND",
 		"   1204   311 M  /usr/sbin/mariadbd", "   2210    64 M  php-fpm: pool www", "", "== Server errors (5xx) since the last sample: status, site, request ==",
 		"    18 × 502 peter-epp.dev POST /api/contact"}
+}
+
+// demoSar: quiet disk and CPU, with I/O wait and swapping around the memory squeeze 3 h ago and a steal spell 6 h ago.
+func demoSar(since, to time.Time) []sample.SarPoint {
+	now := time.Now().Truncate(time.Minute)
+	var out []sample.SarPoint
+	for t := since.Truncate(time.Minute); t.Before(to); t = t.Add(time.Minute) {
+		ago := now.Sub(t)
+		i := int(t.Unix() / 60)
+		p := sample.SarPoint{T: t.Unix(), IOWait: 0.2 + float64(i%5)*0.1, Steal: float64(i%3) * 0.05}
+		if ago <= 3*time.Hour && ago > 3*time.Hour-9*time.Minute {
+			p.IOWait, p.Swap = 38+float64(i%7), 420+float64(i%50)
+		}
+		if ago <= 6*time.Hour && ago > 6*time.Hour-15*time.Minute {
+			p.Steal = 14 + float64(i%4)
+		}
+		out = append(out, p)
+	}
+	return out
 }

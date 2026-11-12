@@ -201,12 +201,13 @@ type App struct {
 	metrics     sys.Metrics
 	info        [][2]string
 	loadH, memH []float64
-	hv          *healthView     // the big health view, when open
-	sd          *setupDlg       // the setup dialog, when open
-	setup       SetupState      // what the server had when last checked
-	setupSkip   map[string]bool // setup items the user declined
-	hist        []sample.Row    // recorded health samples, last 24 h
-	histMax     int             // php-fpm worker limit
+	hv          *healthView       // the big health view, when open
+	sd          *setupDlg         // the setup dialog, when open
+	setup       SetupState        // what the server had when last checked
+	setupSkip   map[string]bool   // setup items the user declined
+	hist        []sample.Row      // recorded health samples, last 24 h
+	histSar     []sample.SarPoint // sysstat over the same day
+	histMax     int               // php-fpm worker limit
 	samples     int
 
 	rows         []row
@@ -279,6 +280,7 @@ type (
 	servicesMsg map[string]string
 	samplesMsg  struct {
 		rows []sample.Row
+		sar  []sample.SarPoint
 		max  int
 	}
 	jobMsg   struct{ ev sys.Event }
@@ -344,7 +346,11 @@ func (a *App) loadSamples() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		m := samplesMsg{rows: a.src.Samples(time.Now().Add(-24 * time.Hour))}
+		since := time.Now().Add(-24 * time.Hour)
+		m := samplesMsg{rows: a.src.Samples(since)}
+		if a.src.Sar != nil {
+			m.sar = a.src.Sar(since, time.Now())
+		}
 		if a.src.FPMMax != nil {
 			m.max = a.src.FPMMax()
 		}
@@ -426,7 +432,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case servicesMsg:
 		a.services = m
 	case samplesMsg:
-		a.hist, a.histMax = m.rows, m.max
+		a.hist, a.histSar, a.histMax = m.rows, m.sar, m.max
 	case logsMsg:
 		return a, a.onLogs(m)
 	case nsSettleMsg:

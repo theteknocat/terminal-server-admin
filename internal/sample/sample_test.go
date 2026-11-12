@@ -389,3 +389,48 @@ func TestSlowRequests(t *testing.T) {
 		t.Errorf("no slow event: %v", ev)
 	}
 }
+
+func TestSar(t *testing.T) {
+	out := "# hostname;interval;timestamp;CPU;%user;%nice;%system;%iowait;%steal;%idle\n" +
+		"h;60;1000;-1;5;0;3;0.5;0.0;91\nh;60;1060;-1;5;0;3;45.0;0.0;50\nh;60;1120;-1;5;0;3;50.0;12.0;30\nh;60;1180;-1;5;0;3;40.0;15.0;40\nh;60;1240;-1;5;0;3;0.1;0.0;90\n" +
+		"# hostname;interval;timestamp;pswpin/s;pswpout/s\n" +
+		"h;60;1000;0.00;0.00\nh;60;1060;100.0;150.0\nh;60;1120;120.0;130.0\nh;60;1180;110.0;120.0\nh;60;1240;0.00;0.00\n"
+	pts := parseSadf(out)
+	if len(pts) != 5 || pts[1].IOWait != 45 || pts[2].Steal != 12 || pts[1].Swap != 250 {
+		t.Fatalf("parse: %+v", pts)
+	}
+	text := ""
+	for _, e := range SarNotable(pts) {
+		text += e.Text + "\n"
+	}
+	for _, want := range []string{"disk I/O wait up to 50% for 3 min", "CPU steal up to 15% for 2 min", "heavy swapping, up to 250 pages/s for 3 min"} {
+		if want == "CPU steal up to 15% for 2 min" {
+			continue // two samples are not sustained
+		}
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "steal") {
+		t.Errorf("a two minute steal burst is not an event:\n%s", text)
+	}
+
+	// files: day files overlapping the window are read, parsed once per mtime
+	root := t.TempDir()
+	now := time.Now()
+	w(t, filepath.Join(root, sarDir, fmt.Sprintf("sa%02d", now.Day())), "x", false)
+	calls := 0
+	execRun = func(time.Duration, string, ...string) (string, error) {
+		calls++
+		return fmt.Sprintf("# h;i;timestamp;CPU;%%user;%%nice;%%system;%%iowait;%%steal;%%idle\nh;60;%d;-1;1;0;1;7.0;0;90\n", now.Unix()-60), nil
+	}
+	defer stubs()
+	got := LoadSar(root, now.Add(-time.Hour), now)
+	if len(got) != 1 || got[0].IOWait != 7 {
+		t.Fatalf("LoadSar: %+v", got)
+	}
+	LoadSar(root, now.Add(-time.Hour), now)
+	if calls != 1 {
+		t.Errorf("sadf ran %d times for an unchanged file", calls)
+	}
+}

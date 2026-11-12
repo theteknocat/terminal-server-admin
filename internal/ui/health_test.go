@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/nginx"
+	"tsa/internal/sample"
 )
 
 func TestHealthCardDemo(t *testing.T) {
@@ -280,5 +281,46 @@ func TestSetupDialogButtonsFocus(t *testing.T) {
 	}
 	if len(a.setupSkip) != 0 {
 		t.Fatalf("Later must not decline anything: %v", a.setupSkip)
+	}
+}
+
+func TestHealthViewSar(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 150, Height: 50})
+	a.section, a.focus = secOverview, focusContent
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	view := ansi.Strip(a.View())
+	for _, want := range []string{"I/O wait", "CPU steal", "Swap I/O"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("health view lacks %q", want)
+		}
+	}
+	evs := ""
+	for _, e := range a.hv.ev { // the list on screen shows only the newest few
+		evs += e.Text + "\n"
+	}
+	for _, want := range []string{"disk I/O wait up to", "CPU steal up to", "heavy swapping"} {
+		if !strings.Contains(evs, want) {
+			t.Errorf("events lack %q:\n%s", want, evs)
+		}
+	}
+	if strings.Contains(view, "sysstat isn't installed") {
+		t.Error("the note shows although sysstat has data")
+	}
+	if txt := strings.Join(a.healthText(), "\n"); !strings.Contains(txt, "I/O wait") || !strings.Contains(txt, "disk I/O wait up to") {
+		t.Error("plain text lacks the sysstat part")
+	}
+	// without sysstat: the note, and the graphs of our own samples stay
+	a.src.SarOK = func() bool { return false }
+	a.src.Sar = func(time.Time, time.Time) []sample.SarPoint { return nil }
+	a.hv.load(a, false)
+	view = ansi.Strip(a.View())
+	if !strings.Contains(view, "sysstat isn't installed") || strings.Contains(view, "I/O wait  ") || !strings.Contains(view, "Workers") {
+		t.Errorf("view without sysstat:\n%s", view)
+	}
+	checkFrame(t, a, "health view without sysstat")
+	for _, sz := range [][2]int{{72, 20}, {100, 30}, {200, 55}} {
+		a.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+		checkFrame(t, a, "health view with sar")
 	}
 }
