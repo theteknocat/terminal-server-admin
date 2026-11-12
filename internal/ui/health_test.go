@@ -135,6 +135,7 @@ func TestHealthSnapshots(t *testing.T) {
 	if !strings.Contains(view, "◆") || !strings.Contains(view, "s snapshot") {
 		t.Error("no snapshot marker or hint")
 	}
+	a.hv.at = a.hv.to
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")}) // the cursor is at "now": nothing near
 	if a.pager != nil {
 		t.Fatal("s opened a snapshot far from any")
@@ -322,5 +323,54 @@ func TestHealthViewSar(t *testing.T) {
 	for _, sz := range [][2]int{{72, 20}, {100, 30}, {200, 55}} {
 		a.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 		checkFrame(t, a, "health view with sar")
+	}
+}
+
+func TestHealthCardGraphs(t *testing.T) {
+	a := NewApp(Opts{Demo: true})
+	now := time.Now()
+	a.hist, a.histMax = a.src.Samples(now.Add(-24*time.Hour)), a.src.FPMMax()
+	a.histSar = a.src.Sar(now.Add(-24*time.Hour), now)
+	txt := ansi.Strip(strings.Join(a.healthCard(44), "\n"))
+	for _, want := range []string{"5xx", "Workers", "Mem free", "I/O wait"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("card lacks the %s graph", want)
+		}
+	}
+	if strings.Contains(txt, "Slow ") {
+		t.Error("a Slow graph without any timings recorded")
+	}
+	a.histSar = nil
+	if txt := ansi.Strip(strings.Join(a.healthCard(44), "\n")); strings.Contains(txt, "I/O wait") {
+		t.Error("an I/O wait graph without sysstat data")
+	}
+	for i := range a.hist[len(a.hist)-30:] { // timings recorded in the last half hour
+		a.hist[len(a.hist)-30+i].Slow = 3
+	}
+	txt = ansi.Strip(strings.Join(a.healthCard(44), "\n"))
+	if !strings.Contains(txt, "Slow") || !strings.Contains(txt, "90 total") {
+		t.Errorf("card lacks the Slow graph:\n%s", txt)
+	}
+	rows := 0
+	for _, l := range strings.Split(txt, "\n") {
+		if strings.ContainsAny(l, "⣀⣤⣶⣿⡀⣄⣠⣦⣴⣷⣾⣼⣸⣇⡇⢸⢀⡄⠀") && strings.Contains(l, "  ") && (strings.Contains(l, "total") || strings.Contains(l, "peak") || strings.Contains(l, "low")) {
+			rows++
+		}
+	}
+	if rows > 5 {
+		t.Errorf("more than five graphs on the card: %d", rows)
+	}
+}
+
+func TestHealthOpensOnNewestEvent(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	a.section, a.focus = secOverview, focusContent
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(a.hv.ev) == 0 {
+		t.Fatal("demo has events")
+	}
+	if !a.hv.at.Equal(a.hv.ev[0].At) {
+		t.Errorf("cursor at %v, newest event at %v", a.hv.at, a.hv.ev[0].At)
 	}
 }

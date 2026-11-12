@@ -50,6 +50,9 @@ func (a *App) openHealth() tea.Cmd {
 	}
 	a.hv = &healthView{win: 2}
 	a.hv.load(a, true)
+	if len(a.hv.ev) > 0 { // land on the newest thing that happened, not on an empty "now"
+		a.hv.at = a.hv.ev[0].At
+	}
 	return nil
 }
 
@@ -74,8 +77,11 @@ func (hv *healthView) load(a *App, toEnd bool) {
 	}
 }
 
-func (a *App) hSeries() []hSeries {
-	hv := a.hv
+func (a *App) hSeries() []hSeries { return a.hSeriesFor(a.hv) }
+
+// hSeriesFor lists the graphs the readings of hv hold: the web and server series from the samples, the kernel ones from
+// sysstat, the database ones when MariaDB answered.
+func (a *App) hSeriesFor(hv *healthView) []hSeries {
 	sum := func(x, y float64) float64 { return x + y }
 	f := func(format string) func(float64) string {
 		return func(v float64) string { return fmt.Sprintf(format, v) }

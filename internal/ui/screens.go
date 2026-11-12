@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -107,61 +108,48 @@ func (a *App) healthCard(w int) []string {
 	n := max(8, w-lw-11)
 	l = append(l, fg(cMute).Render("Last 24 hours"))
 	now := time.Now()
-	bucket := func(pick func(r sample.Row) float64, agg func(a, b float64) float64, carry bool) ([]float64, float64) {
-		vals, seen := make([]float64, 2*n), make([]bool, 2*n)
-		span := float64(24 * time.Hour)
-		for _, r := range a.hist {
-			k := int((1 - float64(now.Sub(time.Unix(r.T, 0)))/span) * float64(2*n))
-			if k < 0 || k >= 2*n {
-				continue
-			}
-			if !seen[k] {
-				vals[k], seen[k] = pick(r), true
-			} else {
-				vals[k] = agg(vals[k], pick(r))
-			}
+	hv := &healthView{rows: a.hist, sar: a.histSar, to: now, since: now.Add(-24 * time.Hour)}
+	byLabel := map[string]hSeries{}
+	for _, s := range a.hSeriesFor(hv) {
+		byLabel[s.label] = s
+	}
+	// at most five graphs, those with data: the web side first, then what the kernel saw, then slow requests
+	for _, name := range []string{"5xx", "Workers", "Mem free", "I/O wait", "Slow"} {
+		s, ok := byLabel[name]
+		if !ok {
+			continue
 		}
-		top := 0.0
+		vals, has := hv.buckets(s, 2*n)
+		top := s.top
 		for k := range vals {
-			if carry && !seen[k] && k > 0 {
-				vals[k] = vals[k-1]
+			if !has[k] && k > 0 && (name == "Workers" || name == "Mem free") {
+				vals[k] = vals[k-1] // a hole in the data keeps the last value instead of looking like a crash
 			}
-			top = max(top, vals[k])
+			if s.top <= 0 {
+				top = max(top, vals[k])
+			}
 		}
-		return vals, top
+		_, vs := hv.pairs(s)
+		lo, hi, tot := math.MaxFloat64, 0.0, 0.0
+		for _, v := range vs {
+			lo, hi, tot = math.Min(lo, v), math.Max(hi, v), tot+v
+		}
+		var sum string
+		switch name {
+		case "5xx", "Slow":
+			sum = fmt.Sprintf("%.0f total", tot)
+		case "Workers":
+			sum = fmt.Sprintf("peak %.0f", hi)
+			if a.histMax > 0 {
+				sum += fmt.Sprintf("/%d", a.histMax)
+			}
+		case "Mem free":
+			sum = fmt.Sprintf("low %.0f MB", lo)
+		default:
+			sum = fmt.Sprintf("peak %.0f %%", hi)
+		}
+		l = append(l, fg(cMute).Render(pad(name, lw))+spark(vals, max(top, 1), n)+" "+sum)
 	}
-	sum := func(x, y float64) float64 { return x + y }
-	hi := func(x, y float64) float64 { return max(x, y) }
-	lo := func(x, y float64) float64 { return min(x, y) }
-	row := func(label string, vals []float64, top float64, val string) string {
-		return fg(cMute).Render(pad(label, lw)) + spark(vals, max(top, 1), n) + " " + val
-	}
-	v5, t5 := bucket(func(r sample.Row) float64 { return float64(r.E5xx) }, sum, false)
-	tot5 := 0
-	for _, r := range a.hist {
-		tot5 += r.E5xx
-	}
-	l = append(l, row("5xx", v5, t5, fmt.Sprintf("%d total", tot5)))
-	vf, tf := bucket(func(r sample.Row) float64 { return float64(r.FPM) }, hi, true)
-	ceil := float64(a.histMax)
-	if ceil == 0 {
-		ceil = tf
-	}
-	peak := 0
-	for _, r := range a.hist {
-		peak = max(peak, r.FPM)
-	}
-	wk := fmt.Sprintf("peak %d", peak)
-	if a.histMax > 0 {
-		wk += fmt.Sprintf("/%d", a.histMax)
-	}
-	l = append(l, row("Workers", vf, ceil, wk))
-	vm, tm := bucket(func(r sample.Row) float64 { return float64(r.Mem) }, lo, true)
-	low := a.hist[0].Mem
-	for _, r := range a.hist {
-		low = min(low, r.Mem)
-	}
-	l = append(l, row("Mem free", vm, tm, fmt.Sprintf("low %d MB", low)))
 
 	ev := append(sample.Notable(a.hist, a.histMax, a.metrics.CPUs), sample.SarNotable(a.histSar)...)
 	sort.Slice(ev, func(i, j int) bool { return ev[i].At.After(ev[j].At) })
