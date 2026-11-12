@@ -1,0 +1,6 @@
+[Unit]
+Description=tsa health sample
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tsa --sample

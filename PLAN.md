@@ -393,7 +393,7 @@ Features, none started:
   2. Detection only, no install offer (decided 2026-11-11): the health screen checks for `sar`/the collect timer and, if missing,
      shows a note there that sysstat is needed but not installed, for the user to deal with. Never a startup warning or a toast.
      Unit-tested with a stub runner.
-  3. `tsa --sample` from a systemd timer (every minute, same binary, no daemon): one row of app-level signals sysstat lacks
+  3. BUILT 2026-11-11, user-checked by hand (timer NOT installed yet, waits for a release): `internal/sample`, `tsa --sample`; units in `examples/systemd/`; worker count not busy count (no status endpoint); Overview graphs do not read it yet. `tsa --sample` from a systemd timer (every minute, same binary, no daemon): one row of app-level signals sysstat lacks
      (php-fpm active/idle children, nginx active connections, 5xx since last sample) in `/var/lib/tsa/`. Overview graphs read the
      history instead of the in-memory sparklines.
   4. Trigger snapshots, written by the sampler when a threshold trips (php-fpm at max_children, low available memory, load over CPU

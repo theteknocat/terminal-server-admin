@@ -155,3 +155,6 @@ func countFile(r io.Reader, s source, filt, isErr bool, start func(string) bool,
 		flush()
 	}
 }
+
+// Status is the HTTP status of an access line (0 if it can't be read).
+func Status(l string) int { return quickStatus(l) }

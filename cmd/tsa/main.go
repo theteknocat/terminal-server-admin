@@ -7,11 +7,13 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
+	"tsa/internal/sample"
 	"tsa/internal/ui"
 )
 
@@ -24,11 +26,19 @@ func main() {
 	dry := flag.Bool("dry-run", false, "never write anything")
 	color := flag.String("color", "auto", "auto | truecolor | 256")
 	ver := flag.Bool("version", false, "print version")
+	smp := flag.Bool("sample", false, "record one health sample (for the systemd timer) and exit")
 	flag.Parse()
 	applyColor(*color)
 	ui.Version = version
 	if *ver {
 		fmt.Println("tsa", version)
+		return
+	}
+	if *smp {
+		if _, err := sample.Run(sample.Default(*root), time.Now()); err != nil {
+			fmt.Fprintln(os.Stderr, "tsa --sample:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if os.Geteuid() != 0 && *root == "" && !*dry && !*demo {
