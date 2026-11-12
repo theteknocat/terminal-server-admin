@@ -32,9 +32,11 @@ Not a Webmin replacement.
 
 ## MVP screens
 
-1. **Overview** — BUILT as four cards (Health, Usage, System information, Sites & certificates). Health lists
-   service states (nginx, php-fpm, mariadb, docker, fail2ban, `certbot-renew.timer`), certs expiring under 30 days,
-   unreadable vhosts and missing webroots. Sites shows domain, enabled state, type and cert days-left (colour-coded).
+1. **Overview** — BUILT as four cards (Health, Usage, System information, Sites & certificates); the pane scrolls when they do
+   not fit. Health shows the recorded 24 h history and its notable events (see "Still to build", server health); it no longer
+   lists service or certificate problems (the status strip shows services). Sites & certificates (2026-11-11): the summary,
+   then one row per site with a ✔/⚠/✖ mark, the name and the certificate bar; a problem (certificate due or about to
+   expire, webroot missing, unreadable vhost) gets a message line under the site; problem sites first, disabled ones dim and last.
    The latest-backup-age idea was not built.
 2. **Vhosts**
    - Add site: port the logic of `/var/home/peter/Server Management/add-site.sh` (domain validation, www
@@ -409,7 +411,7 @@ Features, none started:
   a certificate expired/expiring/invalid, a site error or missing webroot; disabled sites are no longer mentioned), then 24 h
   graphs (5xx, php-fpm workers, free memory) and the notable events (`sample.Notable`: workers at the limit, memory under 100 MB,
   5xx bursts, load over 2x CPUs, gaps in the data). BUILT (steps 3 and 6 in first form; `--demo` has a made-up incident). The sampler also records MariaDB threads running/connected and row-lock waits (2026-11-11) so history exists for the database screen; the card does not show them yet. Launching the installed binary also rewrites changed units; sampler code changes need no step (the timer starts the installed binary each minute). Still to do:
-  trigger snapshots, a large zoomable modal view (decided over two-row graphs), a window picker / drill-down on the card, sar data, the sysstat-missing note, setup steps for journald and
+  the large view is BUILT (`healthview.go`; Enter or `z` on the Overview: windows 1 h/6 h/24 h/7 d/30 d with `+`/`-` or the wheel, a cursor reading every graph, `e`/`E` jump between events, `t` plain text for handing to Claude; the card shows MariaDB too only through it). Still to do: trigger snapshots, a window picker / drill-down on the card, sar data, the sysstat-missing note, setup steps for journald and
   request timings.
 - Databases: MariaDB list and backup freshness.
 - Umami / Docker status (`docker` needs root, which the app has).

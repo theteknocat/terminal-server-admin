@@ -201,6 +201,7 @@ type App struct {
 	metrics     sys.Metrics
 	info        [][2]string
 	loadH, memH []float64
+	hv          *healthView  // the big health view, when open
 	hist        []sample.Row // recorded health samples, last 24 h
 	histMax     int          // php-fpm worker limit
 	samples     int
@@ -217,6 +218,7 @@ type App struct {
 	dz           map[int]int // the dialog being drawn: its clickable lines
 	dlg          *dlg        // where the top-most dialog was drawn
 	phpScroll    int
+	ovScroll     int // Overview: lines scrolled off the top
 	fw           *firewall.Snapshot
 	fwScroll     int
 	fwCur        int  // selected row of the Bans list
@@ -331,7 +333,7 @@ func (a *App) loadSamples() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		m := samplesMsg{rows: a.src.Samples()}
+		m := samplesMsg{rows: a.src.Samples(time.Now().Add(-24 * time.Hour))}
 		if a.src.FPMMax != nil {
 			m.max = a.src.FPMMax()
 		}
@@ -385,6 +387,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if a.tick%240 == 0 { // the sampler writes once a minute
 			cmds = append(cmds, a.loadSamples())
+			if a.hv != nil {
+				a.hv.load(a, false)
+			}
 		}
 		if a.lg != nil && a.lg.live && a.section == secLogs && a.tick%logPollEv == 0 {
 			cmds = append(cmds, a.pollLogs())
@@ -452,6 +457,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.modal == nil && a.pager == nil && m.String() != "ctrl+c" {
 			if a.ns != nil {
 				return a, a.newSiteKey(m)
+			}
+			if a.hv != nil {
+				return a, a.healthKey(m.String())
 			}
 			if a.bd != nil {
 				return a, a.bdKey(m)
@@ -570,6 +578,23 @@ func (a *App) onKey(k string) tea.Cmd {
 			return a.openNewSite()
 		case "D":
 			return a.openDelete()
+		}
+	case secOverview:
+		switch k {
+		case "enter", "z":
+			return a.openHealth()
+		case "up", "k":
+			a.ovScroll = max(0, a.ovScroll-1)
+		case "down", "j":
+			a.ovScroll++
+		case "pgup", "alt+up":
+			a.ovScroll = max(0, a.ovScroll-10)
+		case "pgdown", "alt+down":
+			a.ovScroll += 10
+		case "home", "g", "alt+left":
+			a.ovScroll = 0
+		case "end", "G", "alt+right":
+			a.ovScroll = 100000
 		}
 	case secCerts:
 		return a.certsKey(k)

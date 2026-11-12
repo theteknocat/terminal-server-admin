@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"tsa/internal/certs"
 	"tsa/internal/sample"
 )
 
@@ -47,7 +46,18 @@ func (a *App) selRow(line string, i, cur, w int) string {
 
 // ---- Overview ----------------------------------------------------------------------------
 
+// overviewLines is the Overview, scrolled when the cards are taller than the pane.
 func (a *App) overviewLines(w, h int) []string {
+	l := a.overviewAll(w, h)
+	if over := len(l) - h; over > 0 {
+		a.ovScroll = min(a.ovScroll, over)
+		return l[a.ovScroll : a.ovScroll+h]
+	}
+	a.ovScroll = 0
+	return l
+}
+
+func (a *App) overviewAll(w, h int) []string {
 	cardW := w
 	wide := w >= 96
 	if wide {
@@ -86,33 +96,6 @@ func (a *App) overviewLines(w, h int) []string {
 
 func (a *App) healthCard(w int) []string {
 	var l []string
-	for _, u := range units {
-		if s, ok := a.services[u]; ok && s != "active" {
-			l = append(l, fg(cRed).Render("✖ ")+u+" is "+s)
-		}
-	}
-	for _, c := range a.certs {
-		switch {
-		case c.Days < 0:
-			l = append(l, fg(cRed).Render("✖ ")+fmt.Sprintf("%s expired %dd ago", c.Name, -c.Days))
-		case c.Days < 30 || !c.Valid:
-			l = append(l, fg(daysColor(c.Days)).Render("⚠ ")+fmt.Sprintf("%s expires in %dd", c.Name, c.Days))
-		}
-	}
-	for _, r := range a.rows {
-		switch {
-		case r.Err != nil:
-			l = append(l, fg(cAmber).Render("⚠ ")+r.Domain+": "+r.Err.Error())
-		case r.Enabled && r.Webroot != "" && !r.rootOK:
-			l = append(l, fg(cAmber).Render("⚠ ")+r.Domain+": webroot missing")
-		}
-	}
-	for i, ln := range l { // keep each problem on one line
-		l[i] = fitW(ln, w)
-	}
-	if len(l) > 0 {
-		l = append(l, "")
-	}
 	if len(a.hist) == 0 {
 		return append(l, fg(cMute).Render("No health samples yet."), fg(cMute).Render("The sampler records once a minute."))
 	}
@@ -261,12 +244,7 @@ func (a *App) sitesCard(w int) []string {
 	}
 	l = append(l, kv("Sites", fmt.Sprintf("%d total · %d enabled · %d disabled", len(a.rows), en, len(a.rows)-en), 7))
 	l = append(l, kv("", fmt.Sprintf("%s %d php  %s %d static  %s %d proxy", typeGlyph("php", a.nerd), types["php"], typeGlyph("static", a.nerd), types["static"], typeGlyph("proxy", a.nerd), types["proxy"]), 7), "")
-	cs := append([]certs.Cert(nil), a.certs...)
-	sort.Slice(cs, func(i, j int) bool { return cs[i].Days < cs[j].Days })
-	l = append(l, fg(cMute).Render("Certificates"))
-	for _, c := range cs[:min(len(cs), 6)] {
-		l = append(l, pad(trunc(c.Name, max(10, w-20)), max(10, w-20))+" "+daysBar(c.Days))
-	}
+	l = append(l, a.siteStatusList(w)...)
 	return l
 }
 
@@ -426,4 +404,77 @@ func statText(a *App, st rowStat, w int) string {
 		return fg(cGreen).Render("✔ " + st.msg)
 	}
 	return fg(cRed).Render("✖ Failed: " + trunc(st.msg, max(10, w-20)) + "  (o for output)")
+}
+
+// siteIssues lists what is wrong with an enabled site (most severe first) and how bad the worst of it is:
+// 2 = red (error, a certificate near or past its end), 1 = amber, 0 = fine.
+func siteIssues(r row) (level int, msgs []string) {
+	add := func(lv int, m string) {
+		level = max(level, lv)
+		msgs = append(msgs, m)
+	}
+	if r.Err != nil {
+		add(2, r.Err.Error())
+	}
+	if r.Enabled && r.CertName != "" {
+		switch {
+		case r.certErr != nil:
+			add(2, "certificate check failed")
+		case r.days < 0:
+			add(2, "certificate expired")
+		case r.days < 14:
+			add(2, "certificate about to expire")
+		case r.days < 30:
+			add(1, "certificate renewal is due")
+		}
+	}
+	if r.Enabled && r.Webroot != "" && !r.rootOK {
+		add(1, "webroot missing")
+	}
+	return
+}
+
+// siteStatusList is one row per site: a check, exclamation or cross, the name and the certificate bar; a site with a problem
+// gets its message on a line of its own below. Sites with problems come first, disabled ones last (dim, no message).
+func (a *App) siteStatusList(w int) []string {
+	rows := append([]row(nil), a.rows...)
+	sev := func(r row) int {
+		if !r.Enabled {
+			return -1
+		}
+		lv, _ := siteIssues(r)
+		return lv
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if si, sj := sev(rows[i]), sev(rows[j]); si != sj {
+			return si > sj
+		}
+		return rows[i].days < rows[j].days
+	})
+	const certW = 10
+	nameW := max(10, w-2-1-certW)
+	l := []string{fg(cMute).Bold(true).Render("  " + pad("SITE", nameW) + " " + pad("CERT", certW))}
+	for _, r := range rows {
+		lv, msgs := siteIssues(r)
+		mark, col := fg(cGreen).Render("✔"), cGreen
+		switch {
+		case !r.Enabled:
+			mark = fg(cMute).Render("○")
+		case lv == 2:
+			mark, col = fg(cRed).Render("✖"), cRed
+		case lv == 1:
+			mark, col = fg(cAmber).Render("⚠"), cAmber
+		}
+		name, cert := fg(cText), fg(cMute).Render("-")
+		if !r.Enabled {
+			name, cert = fg(cMute), ""
+		} else if r.CertName != "" && r.certErr == nil {
+			cert = daysBar(r.days)
+		}
+		l = append(l, mark+" "+name.Render(pad(trunc(r.Domain, nameW), nameW))+" "+pad(cert, certW))
+		if r.Enabled && len(msgs) > 0 {
+			l = append(l, "  "+fg(col).Render(trunc(strings.Join(msgs, " · "), w-2)))
+		}
+	}
+	return l
 }

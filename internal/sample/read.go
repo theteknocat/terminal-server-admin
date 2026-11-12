@@ -82,6 +82,16 @@ func Notable(rows []Row, maxFPM, cpus int) []Event {
 		}
 		return fmt.Sprintf("%d server errors (5xx) in %d requests", n, q)
 	})
+	run(func(r Row) bool { return r.DB < 0 }, 1, func(rs []Row) string {
+		return fmt.Sprintf("MariaDB did not answer for %d min", len(rs))
+	})
+	run(func(r Row) bool { return r.DBLck >= 1 }, 3, func(rs []Row) string {
+		hi := 0
+		for _, r := range rs {
+			hi = max(hi, r.DBLck)
+		}
+		return fmt.Sprintf("InnoDB row-lock waits for %d min (up to %d at once)", len(rs), hi)
+	})
 	if cpus > 0 {
 		run(func(r Row) bool { return r.Load >= 2*float64(cpus) }, 3, func(rs []Row) string {
 			hi := 0.0

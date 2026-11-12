@@ -149,6 +149,12 @@ func TestNotable(t *testing.T) {
 		if i == 14 || i == 15 {
 			r.Mem = 60
 		}
+		if i == 2 {
+			r.DB = -1
+		}
+		if i >= 26 && i < 29 {
+			r.DBLck = 2
+		}
 		rows = append(rows, r)
 	}
 	rows = append(rows[:20:20], rows[25:]...) // a 5-minute hole after row 19 -> 6 min gap
@@ -157,12 +163,12 @@ func TestNotable(t *testing.T) {
 	for _, e := range got {
 		text += e.Text + "\n"
 	}
-	for _, want := range []string{"php-fpm at 6/6 workers for 4 min", "20 server errors", "memory under 100 MB for 2 min (low 60 MB)", "no samples for 6 min"} {
+	for _, want := range []string{"php-fpm at 6/6 workers for 4 min", "20 server errors", "memory under 100 MB for 2 min (low 60 MB)", "MariaDB did not answer for 1 min", "InnoDB row-lock waits for 3 min (up to 2 at once)", "no samples for 6 min"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in:\n%s", want, text)
 		}
 	}
-	if len(got) != 4 {
+	if len(got) != 6 {
 		t.Errorf("events: %d\n%s", len(got), text)
 	}
 }

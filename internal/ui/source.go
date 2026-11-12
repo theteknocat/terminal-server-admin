@@ -35,8 +35,8 @@ type Source struct {
 	Certs       func() ([]certs.Cert, error)
 	Services    func() map[string]string
 	Metrics     func(n int) sys.Metrics
-	Samples     func() []sample.Row // the last 24 h of recorded health samples
-	FPMMax      func() int          // php-fpm pm.max_children (0 = unknown)
+	Samples     func(since time.Time) []sample.Row // recorded health samples since then
+	FPMMax      func() int                         // php-fpm pm.max_children (0 = unknown)
 	Info        func() [][2]string
 	ReadConfig  func(file string) (string, error)
 	ReadFile    func(path string) (string, error) // snippets, the nginx defaults file, php.ini (under --root in fixture mode)
@@ -82,7 +82,7 @@ func newSource(o Opts) Source {
 		Runner:  sys.Exec{},
 		Logs:    &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx"), FPMDir: filepath.Join(o.Root, "/var/log/php-fpm"), CertbotDir: filepath.Join(o.Root, "/var/log/letsencrypt")},
 		Metrics: func(int) sys.Metrics { return sys.ReadMetrics() },
-		Samples: func() []sample.Row { return sample.Load(sample.Default(o.Root), time.Now().Add(-24*time.Hour)) },
+		Samples: func(since time.Time) []sample.Row { return sample.Load(sample.Default(o.Root), since) },
 		FPMMax: func() int {
 			b, _ := os.ReadFile(filepath.Join(o.Root, "/etc/php-fpm.d/www.conf"))
 			m := regexp.MustCompile(`(?m)^\s*pm\.max_children\s*=\s*(\d+)`).FindSubmatch(b)
@@ -376,23 +376,31 @@ func phpFiles(root string) []string {
 	return texts
 }
 
-// demoSamples is a made-up 24 h: a quiet server with a php-fpm pile-up and 5xx burst 5 h ago, a memory squeeze 3 h ago
-// and a 20 minute hole in the data 9 h ago.
-func demoSamples() []sample.Row {
+// demoSamples is a made-up month: a quiet server with a php-fpm pile-up and 5xx burst 5 h ago, a memory squeeze 3 h ago,
+// a MariaDB lock pile-up 2 h ago, a 20 minute hole in the data 9 h ago and a long slow spell 3 days ago.
+func demoSamples(since time.Time) []sample.Row {
 	now := time.Now().Truncate(time.Minute)
 	var rows []sample.Row
-	for i := 24 * 60; i > 0; i-- {
-		t := now.Add(-time.Duration(i) * time.Minute)
-		ago := time.Duration(i) * time.Minute
-		if ago < 9*time.Hour && ago >= 9*time.Hour-20*time.Minute {
+	for t := since.Truncate(time.Minute); t.Before(now); t = t.Add(time.Minute) {
+		ago := now.Sub(t)
+		i := int(t.Unix() / 60)
+		in := func(start, length time.Duration) bool { return ago <= start && ago > start-length }
+		if in(9*time.Hour, 20*time.Minute) {
 			continue
 		}
-		r := sample.Row{T: t.Unix(), Load: 0.2 + 0.1*float64(i%7)/7, Mem: uint64(250 + i%9), Swap: 430, FPM: 2 + i%2, Conns: 1 + i%4, Reqs: 20 + i%15}
-		if ago < 5*time.Hour && ago >= 5*time.Hour-12*time.Minute {
+		r := sample.Row{T: t.Unix(), Load: 0.2 + 0.1*float64(i%7)/7, Mem: uint64(250 + i%9), Swap: 430, FPM: 2 + i%2, Conns: 1 + i%4,
+			Reqs: 20 + i%15, DB: 1, DBRun: 1 + i%2, DBCon: 4 + i%3}
+		if in(5*time.Hour, 12*time.Minute) {
 			r.FPM, r.Load, r.E5xx, r.Reqs = 6, 2.4, 25+i%6, 70
 		}
-		if ago < 3*time.Hour && ago >= 3*time.Hour-6*time.Minute {
+		if in(3*time.Hour, 6*time.Minute) {
 			r.Mem, r.Swap = uint64(70+i%10), 900
+		}
+		if in(2*time.Hour, 8*time.Minute) {
+			r.DBRun, r.DBLck, r.DBCon = 5+i%3, 2+i%3, 12
+		}
+		if in(72*time.Hour, 40*time.Minute) {
+			r.FPM, r.Load, r.E5xx, r.Reqs, r.Swap = 6, 3.1, 8+i%5, 90, 700
 		}
 		rows = append(rows, r)
 	}

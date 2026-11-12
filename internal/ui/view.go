@@ -61,6 +61,9 @@ func (a *App) View() string {
 	if a.editor != nil {
 		place(a.editorView())
 	}
+	if a.hv != nil {
+		place(a.healthViewRender())
+	}
 	if a.pager != nil {
 		place(a.pagerView())
 	}
@@ -152,6 +155,8 @@ func (a *App) footer() string {
 		items = append(append(append([]string{}, nav...), "1:enter details", "1:/ search", "2:a/e source", "3:d 444", "2:2-5 status", "2:l choose log", "2:B block IP", "2:L live", "3:c clear"), tail...)
 	case a.section == secSites:
 		items = append([]string{"1:↑/↓ select", "1:enter settings", "1:n new site", "2:D delete", "2:v view/edit", "2:space enable/disable", "3:o last output"}, tail...)
+	case a.section == secOverview:
+		items = append(append([]string{}, scroll...), append([]string{"1:enter health history"}, tail...)...)
 	default:
 		items = append([]string{"1:↑/↓ select"}, tail...)
 	}

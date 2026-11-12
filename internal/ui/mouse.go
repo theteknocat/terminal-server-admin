@@ -146,6 +146,21 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 			}
 		}
 		return nil
+	case a.hv != nil: // the wheel zooms; the buttons click; the rest does nothing (and does not reach the screen below)
+		if wheel < 0 {
+			return a.healthKey("+")
+		} else if wheel > 0 {
+			return a.healthKey("-")
+		}
+		if inDlg && ly == len(d.lines)-2 {
+			switch labelAt(d.lines[ly], lx, []string{"Text", "Close"}) {
+			case 0:
+				return a.healthKey("t")
+			case 1:
+				return a.healthKey("c")
+			}
+		}
+		return nil
 	case a.editor != nil:
 		return a.editorMouse(m, wheel, lx, ly, inDlg)
 	case a.ns != nil:
@@ -196,7 +211,7 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 		}
 		a.focus = focusContent
 		switch a.section {
-		case secSites, secCerts, secLogs, secPHP, secFirewall:
+		case secOverview, secSites, secCerts, secLogs, secPHP, secFirewall:
 			return key("up", "down", wheelStep)
 		}
 		return nil
