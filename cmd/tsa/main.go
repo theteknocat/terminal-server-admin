@@ -27,6 +27,7 @@ func main() {
 	color := flag.String("color", "auto", "auto | truecolor | 256")
 	ver := flag.Bool("version", false, "print version")
 	smp := flag.Bool("sample", false, "record one health sample (for the systemd timer) and exit")
+	snap := flag.Bool("snapshot", false, "write a health snapshot now (processes, 5xx, logs) and print its path")
 	instSmp := flag.Bool("install-sample", false, "install and start the systemd timer that runs --sample every minute")
 	rmSmp := flag.Bool("remove-sample", false, "stop and remove that timer (collected samples stay)")
 	flag.Parse()
@@ -58,6 +59,19 @@ func main() {
 		err = syscall.Exec(sudo, append([]string{"sudo", self}, os.Args[1:]...), os.Environ())
 		fmt.Fprintln(os.Stderr, "sudo failed:", err)
 		os.Exit(1)
+	}
+	if *snap {
+		if os.Geteuid() != 0 && *root == "" {
+			fmt.Fprintln(os.Stderr, "tsa --snapshot needs root (sudo tsa --snapshot)")
+			os.Exit(1)
+		}
+		p, err := sample.TakeNow(sample.Default(*root), time.Now())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "tsa --snapshot:", err)
+			os.Exit(1)
+		}
+		fmt.Println(p)
+		return
 	}
 	if *instSmp || *rmSmp {
 		fn := sample.Install

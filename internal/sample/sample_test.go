@@ -1,11 +1,15 @@
 package sample
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"tsa/internal/sys"
 )
 
 func w(t *testing.T, path, s string, appendTo bool) {
@@ -188,5 +192,136 @@ func TestDB(t *testing.T) {
 	}
 	if r, _ := Run(Default(t.TempDir()), time.Now()); r.DB != 0 {
 		t.Fatal("fixture run queried the database")
+	}
+}
+
+func init() { stubs() }
+
+// stubs: tests must not depend on the machine they run on.
+func stubs() {
+	readMetrics = func() sys.Metrics {
+		return sys.Metrics{CPUs: 2, Load: [3]float64{0.2, 0.2, 0.2}, MemTotal: 2 << 30, MemUsed: 512 << 20, SwapTotal: 1 << 30}
+	}
+	cpuWindow = time.Millisecond
+	execRun = func(time.Duration, string, ...string) (string, error) { return "", nil }
+}
+
+func TestLevelFor(t *testing.T) {
+	m := func(availMB uint64, load float64, swapPct uint64) sys.Metrics {
+		return sys.Metrics{CPUs: 2, Load: [3]float64{load}, MemTotal: 2048 << 20, MemUsed: (2048 - availMB) << 20, SwapTotal: 1000 << 20, SwapUsed: swapPct * 10 << 20}
+	}
+	for _, c := range []struct {
+		m    sys.Metrics
+		want Level
+	}{
+		{m(1500, 0.3, 5), Relaxed},
+		{m(250, 0.3, 5), Careful},  // under 300 MB free
+		{m(1500, 2.5, 5), Careful}, // load over the CPU count
+		{m(1500, 4.5, 5), Minimal}, // load at twice the CPUs
+		{m(80, 0.3, 5), Minimal},   // almost out of memory
+		{m(150, 0.3, 95), Minimal}, // swap nearly full and little memory
+	} {
+		if got := levelFor(c.m); got != c.want {
+			t.Errorf("avail %d MB load %.1f swap %d%%: %v, want %v", c.m.MemTotal-c.m.MemUsed>>20, c.m.Load[0], c.m.SwapUsed*100/c.m.SwapTotal, got, c.want)
+		}
+	}
+}
+
+func fakeProc(t *testing.T, root string, pid int, comm, cmdline string, ticks, rssPages int) {
+	dir := filepath.Join(root, "proc", strconv.Itoa(pid))
+	w(t, filepath.Join(dir, "stat"), fmt.Sprintf("%d (%s) S 1 1 1 0 -1 0 0 0 0 0 %d 0 0 0", pid, comm, ticks), false)
+	w(t, filepath.Join(dir, "statm"), fmt.Sprintf("100 %d 0 0 0 0 0", rssPages), false)
+	w(t, filepath.Join(dir, "cmdline"), cmdline+"\x00", false)
+}
+
+func snapFiles(root string) []string {
+	f, _ := filepath.Glob(filepath.Join(root, "var/lib/tsa/snapshots/snap-*.txt"))
+	return f
+}
+
+func TestSnapshots(t *testing.T) {
+	root := t.TempDir()
+	d := Default(root)
+	now := time.Date(2026, 11, 11, 20, 0, 0, 0, time.UTC)
+	logp := filepath.Join(root, "var/log/nginx/a.example.access.log")
+	fakeProc(t, root, 10, "php-fpm", "php-fpm: pool www", 5, 20000)
+	fakeProc(t, root, 11, "mariadbd", "/usr/sbin/mariadbd", 5, 90000)
+	w(t, filepath.Join(root, "var/log/nginx/error.log"), "2026/11/11 20:00:00 [error] boom one\n2026/11/11 20:00:01 [error] boom two\n", false)
+
+	// squeezed server: minimal mode
+	readMetrics = func() sys.Metrics {
+		return sys.Metrics{CPUs: 1, Load: [3]float64{0.5}, MemTotal: 765 << 20, MemUsed: 700 << 20, SwapTotal: 1 << 30, SwapUsed: 400 << 20}
+	}
+	defer stubs()
+	w(t, logp, line("200"), false)
+	Run(d, now) // first run: records the log ends
+	bad := ""
+	for i := 0; i < 6; i++ {
+		bad += line("500")
+	}
+	w(t, logp, bad+line("200"), true)
+	Run(d, now.Add(time.Minute))
+	files := snapFiles(root)
+	if len(files) != 1 {
+		t.Fatalf("snapshots after a 5xx burst: %v", files)
+	}
+	b, _ := os.ReadFile(files[0])
+	txt := string(b)
+	for _, want := range []string{"Why: ", "5xx", "Mode: minimal", "Skipped to go easy on the server: CPU per process, kernel OOM messages", "mariadbd", "6 × 500", "boom two"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("minimal snapshot lacks %q:\n%s", want, txt)
+		}
+	}
+	if strings.Contains(txt, "Processes by CPU") {
+		t.Error("minimal mode measured CPU")
+	}
+	if strings.Index(txt, "mariadbd") > strings.Index(txt, "php-fpm") {
+		t.Error("processes are not sorted by memory")
+	}
+
+	// another burst two minutes later: inside the quiet gap, no second snapshot
+	w(t, logp, bad, true)
+	Run(d, now.Add(2*time.Minute))
+	if n := len(snapFiles(root)); n != 1 {
+		t.Fatalf("snapshot inside the gap: %d files", n)
+	}
+
+	// healthy server, nginx installed but gone: relaxed mode, full detail
+	stubs()
+	w(t, filepath.Join(root, "usr/sbin/nginx"), "", false)
+	Run(d, now.Add(30*time.Minute))
+	files = snapFiles(root)
+	if len(files) != 2 {
+		t.Fatalf("snapshot for a stopped nginx: %v", files)
+	}
+	b, _ = os.ReadFile(files[1])
+	txt = string(b)
+	for _, want := range []string{"nginx not running", "Mode: relaxed", "Processes by CPU", "Kernel memory messages"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("relaxed snapshot lacks %q:\n%s", want, txt)
+		}
+	}
+	if strings.Contains(txt, "Skipped") {
+		t.Error("relaxed mode skipped something")
+	}
+	if got := Snapshots(d, now); len(got) != 2 || !strings.Contains(got[1].Why, "nginx not running") {
+		t.Errorf("Snapshots: %+v", got)
+	}
+	rows := Load(d, now.Add(-time.Hour))
+	if ev := Notable(rows, 0, 0); !strings.Contains(fmt.Sprint(ev), "nginx not running") {
+		t.Errorf("no down event: %v", ev)
+	}
+}
+
+func TestTakeNow(t *testing.T) {
+	root := t.TempDir()
+	fakeProc(t, root, 10, "php-fpm", "php-fpm: pool www", 5, 20000)
+	p, err := TakeNow(Default(root), time.Date(2026, 11, 11, 20, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), "taken by hand") || !strings.Contains(string(b), "Processes by memory") {
+		t.Fatalf("snapshot: %s", b)
 	}
 }

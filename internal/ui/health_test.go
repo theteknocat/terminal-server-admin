@@ -118,3 +118,34 @@ func TestSiteStatusList(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthSnapshots(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	a.section, a.focus = secOverview, focusContent
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(a.hv.snaps) != 2 {
+		t.Fatalf("demo snapshots in the 24 h window: %d", len(a.hv.snaps))
+	}
+	view := ansi.Strip(a.View())
+	if !strings.Contains(view, "◆") || !strings.Contains(view, "s snapshot") {
+		t.Error("no snapshot marker or hint")
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")}) // the cursor is at "now": nothing near
+	if a.pager != nil {
+		t.Fatal("s opened a snapshot far from any")
+	}
+	a.hv.at = a.hv.snaps[0].T
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	if a.pager == nil || !strings.Contains(strings.Join(a.pager.lines, "\n"), "Processes by memory") {
+		t.Fatal("s did not open the snapshot at the cursor")
+	}
+	checkFrame(t, a, "snapshot pager over the health view")
+	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if a.pager != nil || a.hv == nil {
+		t.Fatal("esc should close only the pager")
+	}
+	if !strings.Contains(strings.Join(a.healthText(), "\n"), "---- snapshot") {
+		t.Error("plain text lacks the snapshots")
+	}
+}

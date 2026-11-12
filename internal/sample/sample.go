@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,18 +24,19 @@ import (
 
 // Row is one sample. Memory and swap are MB.
 type Row struct {
-	T     int64   `json:"t"` // unix seconds
-	Load  float64 `json:"load"`
-	Mem   uint64  `json:"mem"`              // MemAvailable
-	Swap  uint64  `json:"swap"`             // swap in use
-	FPM   int     `json:"fpm"`              // php-fpm worker processes (the pool's children)
-	Conns int     `json:"conns"`            // established TCP connections on ports 80 and 443
-	Reqs  int     `json:"reqs"`             // access lines since the previous sample
-	E5xx  int     `json:"e5xx"`             // of those, status 5xx
-	DB    int     `json:"db,omitempty"`     // MariaDB: 1 answered, -1 did not answer in time, absent = no MariaDB (or a fixture run)
-	DBRun int     `json:"dbrun,omitempty"`  // Threads_running
-	DBCon int     `json:"dbcon,omitempty"`  // Threads_connected
-	DBLck int     `json:"dblock,omitempty"` // InnoDB row lock waits happening now
+	T     int64    `json:"t"` // unix seconds
+	Load  float64  `json:"load"`
+	Mem   uint64   `json:"mem"`              // MemAvailable
+	Swap  uint64   `json:"swap"`             // swap in use
+	FPM   int      `json:"fpm"`              // php-fpm worker processes (the pool's children)
+	Conns int      `json:"conns"`            // established TCP connections on ports 80 and 443
+	Reqs  int      `json:"reqs"`             // access lines since the previous sample
+	E5xx  int      `json:"e5xx"`             // of those, status 5xx
+	DB    int      `json:"db,omitempty"`     // MariaDB: 1 answered, -1 did not answer in time, absent = no MariaDB (or a fixture run)
+	DBRun int      `json:"dbrun,omitempty"`  // Threads_running
+	DBCon int      `json:"dbcon,omitempty"`  // Threads_connected
+	DBLck int      `json:"dblock,omitempty"` // InnoDB row lock waits happening now
+	Down  []string `json:"down,omitempty"`   // installed services with no master process: "nginx", "php-fpm"
 }
 
 // Keep is how many days of sample files are kept.
@@ -45,12 +48,13 @@ const maxRead = 32 << 20
 // Dirs are the places Run touches; Root prefixes all of them (fixtures).
 type Dirs struct {
 	Root, Data, Logs, Proc string
-	NoDB                   bool // skip the MariaDB query (fixtures)
+	FPMLog                 string // php-fpm log directory
+	NoDB                   bool   // skip the MariaDB query (fixtures)
 }
 
 // Default is the live server.
 func Default(root string) Dirs {
-	return Dirs{Root: root, Data: "/var/lib/tsa", Logs: "/var/log/nginx", Proc: "/proc", NoDB: root != ""}
+	return Dirs{Root: root, Data: "/var/lib/tsa", Logs: "/var/log/nginx", Proc: "/proc", FPMLog: "/var/log/php-fpm", NoDB: root != ""}
 }
 
 func (d Dirs) p(s string) string { return filepath.Join(d.Root, s) }
@@ -58,19 +62,10 @@ func (d Dirs) p(s string) string { return filepath.Join(d.Root, s) }
 // Run takes one sample, appends it to today's file and prunes old files.
 func Run(d Dirs, now time.Time) (Row, error) {
 	data := d.p(d.Data)
-	if err := os.MkdirAll(data, 0o755); err != nil {
-		return Row{}, err
+	r, m, tops, err := gather(d, now)
+	if err != nil {
+		return r, err
 	}
-	m := sys.ReadMetrics()
-	r := Row{T: now.Unix(), Load: m.Load[0], Mem: (m.MemTotal - m.MemUsed) >> 20, Swap: m.SwapUsed >> 20}
-	proc := d.p(d.Proc)
-	r.FPM = countFPM(proc)
-	r.Conns = countConns(proc)
-	r.Reqs, r.E5xx = countLogs(filepath.Join(data, "state.json"), d.p(d.Logs))
-	if !d.NoDB {
-		r.DB, r.DBRun, r.DBCon, r.DBLck = dbQuery()
-	}
-
 	line, _ := json.Marshal(r)
 	f, err := os.OpenFile(filepath.Join(data, "samples-"+now.Format("20060102")+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -80,19 +75,90 @@ func Run(d Dirs, now time.Time) (Row, error) {
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		maybeSnapshot(d, r, m, tops, now)
+	}
 	prune(data, now)
 	return r, err
 }
 
-func countFPM(proc string) int {
-	n := 0
+// gather takes the readings of one sample.
+func gather(d Dirs, now time.Time) (r Row, m sys.Metrics, tops map[string]int, err error) {
+	data := d.p(d.Data)
+	if err = os.MkdirAll(data, 0o755); err != nil {
+		return
+	}
+	m = readMetrics()
+	r = Row{T: now.Unix(), Load: m.Load[0], Mem: (m.MemTotal - m.MemUsed) >> 20, Swap: m.SwapUsed >> 20}
+	proc := d.p(d.Proc)
+	ps := scanProcs(proc)
+	r.FPM = ps.workers
+	r.Down = ps.down(d)
+	r.Conns = countConns(proc)
+	r.Reqs, r.E5xx, tops = countLogs(filepath.Join(data, "state.json"), d.p(d.Logs))
+	if !d.NoDB {
+		r.DB, r.DBRun, r.DBCon, r.DBLck = dbQuery()
+	}
+	return
+}
+
+// TakeNow writes a snapshot right away, whatever the triggers say ("tsa --snapshot"), and returns its path.
+// It reads the web logs like a sample does, so the next sample counts only what came after.
+func TakeNow(d Dirs, now time.Time) (string, error) {
+	r, m, tops, err := gather(d, now)
+	if err != nil {
+		return "", err
+	}
+	if err := writeSnapshot(d, r, m, []string{"taken by hand (tsa --snapshot)"}, tops, now); err != nil {
+		return "", err
+	}
+	return filepath.Join(d.p(d.Data), "snapshots", "snap-"+now.Format("20060102-150405")+".txt"), nil
+}
+
+// readMetrics is swapped in tests, which must not depend on the machine they run on.
+var readMetrics = sys.ReadMetrics
+
+// procs is what one pass over /proc found.
+type procs struct {
+	seen       int  // process directories read (0 = /proc is not there: a fixture)
+	workers    int  // php-fpm pool children
+	nginx, fpm bool // a master process exists
+}
+
+func scanProcs(proc string) (ps procs) {
 	ents, _ := os.ReadDir(proc)
 	for _, e := range ents {
-		if b, err := os.ReadFile(filepath.Join(proc, e.Name(), "cmdline")); err == nil && bytes.HasPrefix(b, []byte("php-fpm: pool ")) {
-			n++
+		b, err := os.ReadFile(filepath.Join(proc, e.Name(), "cmdline"))
+		if err != nil {
+			continue
+		}
+		ps.seen++
+		switch {
+		case bytes.HasPrefix(b, []byte("php-fpm: pool ")):
+			ps.workers++
+		case bytes.HasPrefix(b, []byte("php-fpm: master process")):
+			ps.fpm = true
+		case bytes.HasPrefix(b, []byte("nginx: master process")):
+			ps.nginx = true
 		}
 	}
-	return n
+	return
+}
+
+// down names the services that are installed but have no master process. Nothing is said when /proc could not be read.
+func (ps procs) down(d Dirs) (out []string) {
+	if ps.seen == 0 {
+		return nil
+	}
+	for _, s := range []struct {
+		name, bin string
+		up        bool
+	}{{"nginx", "/usr/sbin/nginx", ps.nginx}, {"php-fpm", "/usr/sbin/php-fpm", ps.fpm}} {
+		if _, err := os.Stat(d.p(s.bin)); err == nil && !s.up {
+			out = append(out, s.name)
+		}
+	}
+	return
 }
 
 // countConns counts ESTABLISHED sockets whose local port is 80 or 443 (/proc/net/tcp and tcp6, state 01).
@@ -123,7 +189,8 @@ type pos struct {
 // countLogs counts the lines each current *access.log gained since the last run. State is the
 // inode + offset per file; the first ever run only records the ends (no backlog counted).
 // ponytail: a log rotated between two runs loses its last minute (the old file is not re-read).
-func countLogs(statePath, dir string) (reqs, e5xx int) {
+func countLogs(statePath, dir string) (reqs, e5xx int, tops map[string]int) {
+	tops = map[string]int{}
 	st := map[string]pos{}
 	b, err := os.ReadFile(statePath)
 	first := err != nil
@@ -155,6 +222,10 @@ func countLogs(statePath, dir string) (reqs, e5xx int) {
 				reqs++
 				if s >= 500 {
 					e5xx++
+					if e, ok := logs.ParseAccess(ln); ok {
+						p, _, _ := strings.Cut(e.Path, "?") // the query string can hold anything
+						tops[fmt.Sprintf("%d %s %s %s", s, e.Site, e.Method, p)]++
+					}
 				}
 			}
 		}
@@ -177,7 +248,17 @@ func readAt(path string, off, n int64) []byte {
 	return buf[:got]
 }
 
+func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
+func jsonMarshal(v any) ([]byte, error)   { return json.Marshal(v) }
+
 func prune(dir string, now time.Time) {
+	snaps, _ := filepath.Glob(filepath.Join(dir, "snapshots", "snap-*.txt"))
+	scut := "snap-" + now.AddDate(0, 0, -Keep).Format("20060102")
+	for _, p := range snaps {
+		if filepath.Base(p) < scut {
+			_ = os.Remove(p)
+		}
+	}
 	cut := "samples-" + now.AddDate(0, 0, -Keep).Format("20060102") + ".jsonl"
 	old, _ := filepath.Glob(filepath.Join(dir, "samples-*.jsonl"))
 	sort.Strings(old)
@@ -224,4 +305,15 @@ func parseDB(out string) (run, con, lock int) {
 		}
 	}
 	return
+}
+
+// FPMMax is php-fpm's pm.max_children from the pool file (0 = unknown).
+func FPMMax(root string) int {
+	b, _ := os.ReadFile(filepath.Join(root, "/etc/php-fpm.d/www.conf"))
+	m := regexp.MustCompile(`(?m)^\s*pm\.max_children\s*=\s*(\d+)`).FindSubmatch(b)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(string(m[1]))
+	return n
 }

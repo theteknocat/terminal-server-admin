@@ -7,8 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
+
+// lowMem is the free memory (MB) under which something is wrong, for events and snapshots alike.
+const lowMem = 100
 
 // Load returns the rows recorded since the given time, oldest first (bad lines are skipped).
 func Load(d Dirs, since time.Time) []Row {
@@ -68,7 +72,7 @@ func Notable(rows []Row, maxFPM, cpus int) []Event {
 			return fmt.Sprintf("php-fpm at %d/%d workers for %d min", maxFPM, maxFPM, len(rs))
 		})
 	}
-	run(func(r Row) bool { return r.Mem < 100 }, 2, func(rs []Row) string {
+	run(func(r Row) bool { return r.Mem < lowMem }, 2, func(rs []Row) string {
 		lo := rs[0].Mem
 		for _, r := range rs {
 			lo = min(lo, r.Mem)
@@ -81,6 +85,9 @@ func Notable(rows []Row, maxFPM, cpus int) []Event {
 			n, q = n+r.E5xx, q+r.Reqs
 		}
 		return fmt.Sprintf("%d server errors (5xx) in %d requests", n, q)
+	})
+	run(func(r Row) bool { return len(r.Down) > 0 }, 1, func(rs []Row) string {
+		return fmt.Sprintf("%s not running for %d min", strings.Join(rs[0].Down, " and "), len(rs))
 	})
 	run(func(r Row) bool { return r.DB < 0 }, 1, func(rs []Row) string {
 		return fmt.Sprintf("MariaDB did not answer for %d min", len(rs))

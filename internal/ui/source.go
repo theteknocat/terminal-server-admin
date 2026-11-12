@@ -6,9 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,27 +29,29 @@ type row struct {
 
 // Source is where the UI gets its data; real, fixture and demo implementations plug in here.
 type Source struct {
-	Vhosts      func() ([]row, error)
-	Certs       func() ([]certs.Cert, error)
-	Services    func() map[string]string
-	Metrics     func(n int) sys.Metrics
-	Samples     func(since time.Time) []sample.Row // recorded health samples since then
-	FPMMax      func() int                         // php-fpm pm.max_children (0 = unknown)
-	Info        func() [][2]string
-	ReadConfig  func(file string) (string, error)
-	ReadFile    func(path string) (string, error) // snippets, the nginx defaults file, php.ini (under --root in fixture mode)
-	PHPIni      func() nginx.PHPIni               // the server-wide PHP values sites fall back to
-	Lookup      func(netip.Addr) firewall.Info    // owner and ranges of an address
-	History     func(ip string) []firewall.Record // a banned address's past bans and what triggered them (fail2ban database)
-	Firewall    func() firewall.Snapshot          // firewalld + fail2ban state
-	PHPInfo     func() (string, []string)         // PHP version and loaded extensions
-	PHPFiles    func() []string                   // php.ini then the php.d files, as text, in load order
-	DNS         func(names []string) []string     // warnings; empty = fine
-	DirExists   func(path string) bool
-	FileExists  func(path string) bool
-	WriteConfig func(oldFile, newFile, content string) // demo only: real writes happen in the job script
-	Logs        logs.Feed
-	Runner      sys.Runner
+	Vhosts       func() ([]row, error)
+	Certs        func() ([]certs.Cert, error)
+	Services     func() map[string]string
+	Metrics      func(n int) sys.Metrics
+	Samples      func(since time.Time) []sample.Row  // recorded health samples since then
+	FPMMax       func() int                          // php-fpm pm.max_children (0 = unknown)
+	Snapshots    func(since time.Time) []sample.Snap // incident snapshots the sampler took
+	ReadSnapshot func(path string) []string
+	Info         func() [][2]string
+	ReadConfig   func(file string) (string, error)
+	ReadFile     func(path string) (string, error) // snippets, the nginx defaults file, php.ini (under --root in fixture mode)
+	PHPIni       func() nginx.PHPIni               // the server-wide PHP values sites fall back to
+	Lookup       func(netip.Addr) firewall.Info    // owner and ranges of an address
+	History      func(ip string) []firewall.Record // a banned address's past bans and what triggered them (fail2ban database)
+	Firewall     func() firewall.Snapshot          // firewalld + fail2ban state
+	PHPInfo      func() (string, []string)         // PHP version and loaded extensions
+	PHPFiles     func() []string                   // php.ini then the php.d files, as text, in load order
+	DNS          func(names []string) []string     // warnings; empty = fine
+	DirExists    func(path string) bool
+	FileExists   func(path string) bool
+	WriteConfig  func(oldFile, newFile, content string) // demo only: real writes happen in the job script
+	Logs         logs.Feed
+	Runner       sys.Runner
 }
 
 func newSource(o Opts) Source {
@@ -79,19 +79,13 @@ func newSource(o Opts) Source {
 			out, _ := exec.Command("php", "-m").Output()
 			return ver, sortedExts(string(out))
 		},
-		Runner:  sys.Exec{},
-		Logs:    &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx"), FPMDir: filepath.Join(o.Root, "/var/log/php-fpm"), CertbotDir: filepath.Join(o.Root, "/var/log/letsencrypt")},
-		Metrics: func(int) sys.Metrics { return sys.ReadMetrics() },
-		Samples: func(since time.Time) []sample.Row { return sample.Load(sample.Default(o.Root), since) },
-		FPMMax: func() int {
-			b, _ := os.ReadFile(filepath.Join(o.Root, "/etc/php-fpm.d/www.conf"))
-			m := regexp.MustCompile(`(?m)^\s*pm\.max_children\s*=\s*(\d+)`).FindSubmatch(b)
-			if m == nil {
-				return 0
-			}
-			n, _ := strconv.Atoi(string(m[1]))
-			return n
-		},
+		Runner:       sys.Exec{},
+		Logs:         &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx"), FPMDir: filepath.Join(o.Root, "/var/log/php-fpm"), CertbotDir: filepath.Join(o.Root, "/var/log/letsencrypt")},
+		Metrics:      func(int) sys.Metrics { return sys.ReadMetrics() },
+		Samples:      func(since time.Time) []sample.Row { return sample.Load(sample.Default(o.Root), since) },
+		FPMMax:       func() int { return sample.FPMMax(o.Root) },
+		Snapshots:    func(since time.Time) []sample.Snap { return sample.Snapshots(sample.Default(o.Root), since) },
+		ReadSnapshot: sample.ReadSnapshot,
 		Vhosts: func() ([]row, error) {
 			vs, err := nginx.List(o.Root)
 			if err != nil {
@@ -178,8 +172,10 @@ func demoSource() Source {
 	}
 	files := map[string]string{}
 	return Source{
-		Samples: demoSamples,
-		FPMMax:  func() int { return 6 },
+		Samples:      demoSamples,
+		FPMMax:       func() int { return 6 },
+		Snapshots:    demoSnapshots,
+		ReadSnapshot: demoSnapshot,
 		DNS: func(names []string) []string {
 			var w []string
 			for _, n := range names {
@@ -405,4 +401,27 @@ func demoSamples(since time.Time) []sample.Row {
 		rows = append(rows, r)
 	}
 	return rows
+}
+
+// demoSnapshots: one at the start of the php-fpm pile-up 5 h ago, one for the lock waits 2 h ago.
+func demoSnapshots(since time.Time) []sample.Snap {
+	now := time.Now().Truncate(time.Minute)
+	var out []sample.Snap
+	for _, s := range []sample.Snap{
+		{T: now.Add(-5*time.Hour + 3*time.Minute), Why: "php-fpm at its worker limit (6/6); 25 server errors (5xx) in 70 requests"},
+		{T: now.Add(-2*time.Hour + 3*time.Minute), Why: "InnoDB row-lock waits (3 at once)"},
+	} {
+		if !s.T.Before(since) {
+			s.Path = "demo:" + s.T.Format("20060102-150405")
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func demoSnapshot(path string) []string {
+	return []string{"tsa snapshot (demo) " + strings.TrimPrefix(path, "demo:"), "Why: made-up incident",
+		"Mode: careful (timeout 5s, nice 10). Took 1.30s.", "", "== Processes by memory ==", "    PID     RSS  COMMAND",
+		"   1204   311 M  /usr/sbin/mariadbd", "   2210    64 M  php-fpm: pool www", "", "== Server errors (5xx) since the last sample: status, site, request ==",
+		"    18 × 502 peter-epp.dev POST /api/contact"}
 }

@@ -27,6 +27,7 @@ type healthView struct {
 	rows      []sample.Row
 	since, to time.Time
 	at        time.Time // the cursor
+	snaps     []sample.Snap
 }
 
 type hSeries struct {
@@ -52,6 +53,10 @@ func (hv *healthView) load(a *App, toEnd bool) {
 	hv.to = time.Now()
 	hv.since = hv.to.Add(-hWins[hv.win].d)
 	hv.rows = a.src.Samples(hv.since)
+	hv.snaps = nil
+	if a.src.Snapshots != nil {
+		hv.snaps = a.src.Snapshots(hv.since)
+	}
 	if toEnd || hv.at.Before(hv.since) || hv.at.After(hv.to) {
 		hv.at = hv.to
 	}
@@ -235,9 +240,15 @@ func (a *App) healthViewRender() string {
 			}
 		}
 		// cursor marker and time axis
-		mk := []rune(strings.Repeat(" ", cells))
-		mk[cur] = '▲'
-		lines = append(lines, strings.Repeat(" ", lw)+fg(cAmber).Render(string(mk)))
+		mk := make([]string, cells)
+		for i := range mk {
+			mk[i] = " "
+		}
+		for _, s := range hv.snaps {
+			mk[hv.cell(s.T, cells)] = fg(cCyan).Render("◆")
+		}
+		mk[cur] = fg(cAmber).Render("▲")
+		lines = append(lines, strings.Repeat(" ", lw)+strings.Join(mk, ""))
 		lines = append(lines, strings.Repeat(" ", lw)+fg(cMute).Render(hv.axis(cells)))
 		info := fg(cAmber).Render(hv.stamp(c0)+" – "+hv.stamp(c0.Add(cellDur))) + "  "
 		for _, e := range ev {
@@ -245,6 +256,9 @@ func (a *App) healthViewRender() string {
 				info += fg(cMute).Render("▶ " + e.Text)
 				break
 			}
+		}
+		if s := hv.snapNear(hv.at, 2*cellDur); s != nil {
+			info += "  " + fg(cCyan).Render("◆ snapshot (s opens it): "+s.Why)
 		}
 		lines = append(lines, strings.Repeat(" ", lw)+info)
 		if len(ev) == 0 {
@@ -260,19 +274,45 @@ func (a *App) healthViewRender() string {
 				if !e.Warn {
 					mark, col = "ℹ ", cMute
 				}
-				lines = append(lines, fg(col).Render(mark)+fg(cMute).Render(hv.stamp(e.At))+" "+e.Text)
+				snap := ""
+				if hv.snapFor(e) != nil {
+					snap = " " + fg(cCyan).Render("◆")
+				}
+				lines = append(lines, fg(col).Render(mark)+fg(cMute).Render(hv.stamp(e.At))+" "+e.Text+snap)
 			}
 		}
 	}
 	for len(lines) < inner-1 {
 		lines = append(lines, "")
 	}
-	hints := hs("1:←/→ move", "2:alt+←/→ ×10", "1:+/- zoom", "2:e/E events", "3:home/end")
+	hints := hs("1:←/→ move", "2:alt+←/→ ×10", "1:+/- zoom", "2:e/E events", "2:s snapshot", "3:home/end")
 	lines = append(lines[:min(len(lines), inner-1)], footerRow(iw, hints, buttonRow([]string{"Text", "Close"}, nil, 1, nil, nil)))
 	for i, l := range lines {
 		lines[i] = fitW(l, iw)
 	}
 	return frame("Health · "+a.host, lines, ow, oh, cAccent, cAccent)
+}
+
+// snapNear is the snapshot closest to t, within the given distance.
+func (hv *healthView) snapNear(t time.Time, within time.Duration) *sample.Snap {
+	var best *sample.Snap
+	for i := range hv.snaps {
+		d := hv.snaps[i].T.Sub(t).Abs()
+		if d <= within && (best == nil || d < best.T.Sub(t).Abs()) {
+			best = &hv.snaps[i]
+		}
+	}
+	return best
+}
+
+// snapFor is the snapshot taken for an event: one that falls within the event, give or take two minutes.
+func (hv *healthView) snapFor(e sample.Event) *sample.Snap {
+	for i := range hv.snaps {
+		if t := hv.snaps[i].T; !t.Before(e.At.Add(-2*time.Minute)) && !t.After(e.At.Add(e.Dur+2*time.Minute)) {
+			return &hv.snaps[i]
+		}
+	}
+	return nil
 }
 
 // axis labels the time scale under the graphs: start, end and evenly between.
@@ -342,6 +382,12 @@ func (a *App) healthKey(k string) tea.Cmd {
 		jump(true)
 	case "E":
 		jump(false)
+	case "s":
+		if sn := hv.snapNear(hv.at, max(2*step, 5*time.Minute)); sn != nil {
+			a.pager = &pager{title: "Snapshot · " + sn.T.Format("Jan 2 15:04:05"), lines: a.src.ReadSnapshot(sn.Path)}
+		} else {
+			a.note("No snapshot near the cursor (◆ marks where they are)")
+		}
 	case "t":
 		a.pager = &pager{title: "Health · " + hWins[hv.win].label + " · plain text", lines: a.healthText()}
 	}
@@ -383,7 +429,15 @@ func (a *App) healthText() []string {
 		l = append(l, "  none")
 	}
 	for _, e := range ev {
-		l = append(l, fmt.Sprintf("  %s  %s", e.At.Format("Jan 2 15:04"), e.Text))
+		note := ""
+		if hv.snapFor(e) != nil {
+			note = "  (snapshot below)"
+		}
+		l = append(l, fmt.Sprintf("  %s  %s%s", e.At.Format("Jan 2 15:04"), e.Text, note))
+	}
+	for i := len(hv.snaps) - 1; i >= 0 && i >= len(hv.snaps)-3; i-- { // the latest three, in full
+		l = append(l, "", "---- snapshot "+hv.snaps[i].T.Format("Jan 2 15:04:05")+" ----")
+		l = append(l, a.src.ReadSnapshot(hv.snaps[i].Path)...)
 	}
 	return l
 }
