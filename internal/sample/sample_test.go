@@ -84,3 +84,45 @@ func TestSample(t *testing.T) {
 		t.Fatalf("rows today: %d", n)
 	}
 }
+
+func TestInstallFixture(t *testing.T) {
+	root := t.TempDir()
+	var sb strings.Builder
+	if err := Install(root, &sb); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, unitDir, "tsa-sample.service"))
+	if err != nil || !strings.Contains(string(b), "ExecStart=/usr/local/bin/tsa --sample") {
+		t.Fatalf("service: %v %q", err, b)
+	}
+	if err := Remove(root, &sb); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, unitDir, "tsa-sample.timer")); err == nil {
+		t.Fatal("timer not removed")
+	}
+}
+
+func TestEnsure(t *testing.T) {
+	root := t.TempDir()
+	var sb strings.Builder
+	if ok, _ := Ensure(root, "/tmp/tsa-test", &sb); ok {
+		t.Fatal("installed from a test binary")
+	}
+	if ok, err := Ensure(root, binPath, &sb); !ok || err != nil {
+		t.Fatalf("first run: %v %v", ok, err)
+	}
+	if ok, _ := Ensure(root, binPath, &sb); ok {
+		t.Fatal("installed twice")
+	}
+	Remove(root, &sb)
+	if ok, _ := Ensure(root, binPath, &sb); ok {
+		t.Fatal("reinstalled after remove")
+	}
+	Install(root, &sb) // explicit install clears the marker
+	Remove(root, &sb)
+	os.Remove(filepath.Join(root, offFile))
+	if ok, _ := Ensure(root, binPath, &sb); !ok {
+		t.Fatal("no install once the marker is gone")
+	}
+}

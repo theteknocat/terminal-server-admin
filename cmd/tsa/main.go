@@ -27,6 +27,8 @@ func main() {
 	color := flag.String("color", "auto", "auto | truecolor | 256")
 	ver := flag.Bool("version", false, "print version")
 	smp := flag.Bool("sample", false, "record one health sample (for the systemd timer) and exit")
+	instSmp := flag.Bool("install-sample", false, "install and start the systemd timer that runs --sample every minute")
+	rmSmp := flag.Bool("remove-sample", false, "stop and remove that timer (collected samples stay)")
 	flag.Parse()
 	applyColor(*color)
 	ui.Version = version
@@ -56,6 +58,28 @@ func main() {
 		err = syscall.Exec(sudo, append([]string{"sudo", self}, os.Args[1:]...), os.Environ())
 		fmt.Fprintln(os.Stderr, "sudo failed:", err)
 		os.Exit(1)
+	}
+	if *instSmp || *rmSmp {
+		fn := sample.Install
+		if *rmSmp {
+			fn = sample.Remove
+		}
+		if err := fn(*root, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "tsa:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if os.Geteuid() == 0 && *root == "" && !*dry && !*demo {
+		if self, err := os.Executable(); err == nil {
+			var sb strings.Builder
+			switch ok, err := sample.Ensure("", self, &sb); {
+			case err != nil:
+				fmt.Fprintln(os.Stderr, "tsa: could not set up the health sampler:", err)
+			case ok:
+				fmt.Fprintln(os.Stderr, "tsa: installed the health sampler timer (undo with: tsa --remove-sample)")
+			}
+		}
 	}
 	if _, err := tea.NewProgram(ui.NewApp(ui.Opts{Root: *root, DryRun: *dry, Demo: *demo}), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
