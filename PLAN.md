@@ -383,7 +383,28 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
 ## Still to build (reviewed 2026-11-11)
 
 Features, none started:
-- SELinux denial viewer (`ausearch -m avc`, root).
+- **Server health history and incident view** (decided 2026-11-11, replaces the SELinux denial viewer: denials are rare on a stable
+  box and say little about slowness/outages; revisit only if `ausearch -m avc` shows real noise). Goal: after "it was slow/down at
+  X", pick a window and see what happened, instead of digging through logs by hand. Server facts (2026-11-11): no `sysstat`, no
+  `$request_time`/`$upstream_response_time` in `log_format main`, journald is volatile (no `/var/log/journal`, history only since
+  boot), RAM 765 MB with ~400 MB swap in use, so swap/iowait is the likeliest cause of slowness. Pieces, in build order:
+  1. `sysstat` for system metrics (load, run queue, memory, swap in/out, iowait, disk, network; 28 days). Collector interval set to
+     1 minute with a timer override. The app reads it with `sadf -d`. Installed and timer enabled by the user 2026-11-11 (interval not yet checked).
+  2. Detection only, no install offer (decided 2026-11-11): the health screen checks for `sar`/the collect timer and, if missing,
+     shows a note there that sysstat is needed but not installed, for the user to deal with. Never a startup warning or a toast.
+     Unit-tested with a stub runner.
+  3. `tsa --sample` from a systemd timer (every minute, same binary, no daemon): one row of app-level signals sysstat lacks
+     (php-fpm active/idle children, nginx active connections, 5xx since last sample) in `/var/lib/tsa/`. Overview graphs read the
+     history instead of the in-memory sparklines.
+  4. Trigger snapshots, written by the sampler when a threshold trips (php-fpm at max_children, low available memory, load over CPU
+     count, 5xx burst, service gone inactive): top processes by memory/CPU, php-fpm status, last nginx error lines, new OOM lines.
+     Rate-limited (about one per 10 min).
+  5. Setup steps offered in the app: persistent journald (`/var/log/journal`) so OOM kills and restarts survive a reboot, and
+     `$request_time $upstream_response_time` added to `log_format` (reuses the `H` diff + safe-write path).
+  6. Incident screen: choose a window; per-minute metrics strip on top, merged event timeline below (journal, nginx error, php-fpm,
+     snapshots, restarts), automatic "suspects" correlation (for example max_children at 14:02 + 5xx spike 14:02-14:09 + slowest
+     URL), and copy-as-text to hand the window to Claude. History starts the day the recorder is installed.
+  Open: recorder must stay light (tight RAM); show a "recorder running since" status and a way to turn it off.
 - Databases: MariaDB list and backup freshness.
 - Umami / Docker status (`docker` needs root, which the app has).
 - Overview: latest-backup age (dropped from the Overview build).
