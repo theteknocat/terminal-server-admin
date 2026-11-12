@@ -146,6 +146,18 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 			}
 		}
 		return nil
+	case a.sd != nil:
+		if wheel == 0 && inDlg && ly == len(d.lines)-2 {
+			switch labelAt(d.lines[ly], lx, []string{"Apply", "Later", "Skip all"}) {
+			case 0:
+				return a.setupKey("enter")
+			case 1:
+				return a.setupKey("esc")
+			case 2:
+				return a.setupKey("skipall")
+			}
+		}
+		return nil
 	case a.hv != nil: // the wheel zooms; the buttons click; the rest does nothing (and does not reach the screen below)
 		if wheel < 0 {
 			return a.healthKey("+")

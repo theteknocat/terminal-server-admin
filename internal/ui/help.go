@@ -123,9 +123,12 @@ func helpLines(w int) []string {
 	b("a / e: show or hide the access / error log. 2 3 4 5: show or hide status classes (access entries). s: choose the site from a list (it starts on the first one alphabetically, never the catch-all 0.0.0.0; \"(no site)\" holds access lines that predate the host field). /: search the raw text (enter keeps it, esc clears). c clears the other filters; the site stays.")
 	b("Navigation: alt+up / alt+down (or PgUp / PgDn) move a page; alt+left / alt+right (or g / G, Home / End) jump to the newest / oldest entry. Terminals can't send the Mac Cmd key, so on a Mac use option+arrows (fn+up/down = PgUp/PgDn also work).")
 	b("L: live updates (a new poll every 2 seconds). When the cursor is on the newest entry (the top) the list follows it; scroll back in time and your entry stays put. r reloads from disk, keeping your place.")
-	b("Site: error entries carry the site. Access entries only do once nginx's log_format records $host, which it doesn't by default. When no access line has a site, the screen says so; H shows the one-line change to nginx.conf as a diff and applies it with the usual backup, nginx -t and reload. Older lines stay without a site.")
+	b("Site: error entries carry the site. Access entries only do once nginx's log_format records $host, which it doesn't by default. When no access line has a site, the screen says so; tsa offers the change to nginx.conf in its setup dialog (S in the menu or here), shows it as a diff and applies it with the usual backup, nginx -t and reload. The same change adds request timings. Older lines stay without a site.")
 	b("Per-site logs: each <domain>.access.log / <domain>.error.log in /var/log/nginx is read too. Entries from them belong to that site whatever hostname they recorded, so history survives a rename; the HOST column then shows an old name in full. The main logs keep whatever no vhost handled.")
 	b("Only the newest few thousand entries per log are loaded, and 20,000 are kept while following.")
+
+	h("Setup")
+	p("A few things tsa uses may be missing on the server: the health recorder (a systemd timer running tsa --sample), a persistent system journal, and request timings plus the site in nginx's access log. After the first screen is drawn tsa lists what is missing; tick what to set up and press Apply. Unticked items are remembered as declined and not asked again; S in the menu lists everything, declined items included. The nginx change always shows its diff first. Nothing is required: screens that depend on an item say it is not set up.")
 
 	h("Keys")
 	p("? opens this page from the lists; F1 opens it from the form and the editor.")

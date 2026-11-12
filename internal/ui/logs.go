@@ -655,8 +655,8 @@ func (a *App) logsKey(k string) tea.Cmd {
 	case "c":
 		lg.showAcc, lg.showErr, lg.show444, lg.cls, lg.search = true, true, true, [4]bool{true, true, true, true}, "" // the site stays: one is always chosen
 		lg.rebuild()
-	case "H":
-		return a.askLogHost()
+	case "S": // the same setup list as the menu key
+		a.checkSetup(true)
 	}
 	return nil
 }
@@ -985,7 +985,7 @@ func (a *App) logsLines(w, h int) []string {
 		foot += "   " + fg(cMute).Render("· start of the logs")
 	}
 	if !lg.hasSites() && len(lg.all) > 0 {
-		foot += fg(cAmber).Render("   access lines have no site yet: H adds $host to nginx's log_format")
+		foot += fg(cAmber).Render("   access lines have no site yet: S sets up nginx's log_format")
 	}
 	return append(l[:h-1], foot)
 }
@@ -1052,6 +1052,12 @@ func (a *App) openLogDetail(e lrow) {
 		}
 		l = append(l, kv("Status", statusColor(e.Status).Render(st), kw))
 		add("Bytes sent", count(int(e.Bytes)))
+		if e.HasTimes {
+			add("Request time", fmt.Sprintf("%.3f s", e.ReqTime))
+			if e.UpTime > 0 {
+				add("Upstream time", fmt.Sprintf("%.3f s (php-fpm or the proxied app)", e.UpTime))
+			}
+		}
 		add("Referer", e.Referer)
 		add("User agent", e.Agent)
 	} else if e.Src == logs.KindFPM || e.Src == logs.KindCertbot {
@@ -1097,8 +1103,9 @@ func statusColor(s int) lipgloss.Style {
 
 // ---- adding $host to the access log format ----------------------------------------------------------
 
-// askLogHost shows nginx.conf's log_format change as a diff; Apply writes it through the usual safe pipeline.
-func (a *App) askLogHost() tea.Cmd {
+// askLogFormat shows the change to nginx.conf's log_format (the site and request timings, whichever are missing) as a diff;
+// Apply writes it through the usual safe pipeline.
+func (a *App) askLogFormat() tea.Cmd {
 	if !a.canWrite() {
 		a.note("Writes are disabled in --dry-run / fixture mode")
 		return nil
@@ -1108,13 +1115,14 @@ func (a *App) askLogHost() tea.Cmd {
 		a.alert("Can't open nginx.conf", err.Error())
 		return nil
 	}
-	if nginx.LogFormatHasHost(conf) {
-		a.note("The log format already records the host")
+	f0 := nginx.ParseLogFormat(conf)
+	if f0.Host && f0.Times {
+		a.note("The log format already records the site and request times")
 		return nil
 	}
-	next, ok := nginx.AddHostToLogFormat(conf)
+	next, ok := nginx.AddToLogFormat(conf, !f0.Host, !f0.Times)
 	if !ok {
-		a.alert("Can't add the host", "No `log_format main` found in nginx.conf: edit it by hand.")
+		a.alert("Can't change the log format", "No single-quoted `log_format main` in nginx.conf that can be extended: edit it by hand.")
 		return nil
 	}
 	f, err := os.CreateTemp("", "tsa-*.conf")
@@ -1131,9 +1139,12 @@ func (a *App) askLogHost() tea.Cmd {
 		pick: func(i int) tea.Cmd {
 			if i != 0 {
 				cleanup()
+				a.setupSkip["logformat"] = true // discarding the diff is declining it
+				a.saveSkip()
 				return nil
 			}
 			return a.run(jobSpec{title: "Update log format", target: "conf:nginx.conf", okMsg: "Updated", cleanup: cleanup,
+				onOK:   func() tea.Cmd { a.setup = a.src.Setup(); return nil },
 				script: nginx.ApplyScript(nginxConf, tmp, nginx.BackupDir),
 				show:   "write " + nginxConf + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")"})
 		}}

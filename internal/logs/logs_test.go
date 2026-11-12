@@ -354,3 +354,29 @@ ValueError: boom
 		t.Errorf("php-fpm tally: %+v", tl)
 	}
 }
+
+func TestAccessTimings(t *testing.T) {
+	base := `1.2.3.4 - - [11/Nov/2026:19:00:00 -0600] "GET /x HTTP/1.1" 200 10 "-" "ua" "-"`
+	for _, c := range []struct {
+		line   string
+		has    bool
+		rt, up float64
+		site   string
+	}{
+		{base, false, 0, 0, ""},
+		{base + ` "a.example"`, false, 0, 0, "a.example"},
+		{base + ` "a.example" 0.512 0.480`, true, 0.512, 0.48, "a.example"},
+		{base + ` "a.example" 2.000 -`, true, 2, 0, "a.example"},
+		{base + ` 0.250 0.250`, true, 0.25, 0.25, ""},
+		{base + ` "a.example" 3.100 0.004, 3.090`, true, 3.1, 0.004, "a.example"},
+	} {
+		e, ok := ParseAccess(c.line)
+		if !ok || e.HasTimes != c.has || e.ReqTime != c.rt || e.UpTime != c.up || e.Site != c.site {
+			t.Errorf("%q: ok=%v %+v", c.line, ok, e)
+		}
+		rt, qok := QuickTimes(c.line)
+		if qok != c.has || (c.has && rt != c.rt) {
+			t.Errorf("QuickTimes %q = %v, %v", c.line, rt, qok)
+		}
+	}
+}

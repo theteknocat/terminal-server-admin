@@ -143,7 +143,7 @@ func (a *App) saveCfg(key, val, what string) {
 	m := readCfg()
 	m[key] = val
 	var s string
-	for _, k := range []string{"icons", "theme"} {
+	for _, k := range []string{"icons", "theme", "setup_skip"} {
 		if v, ok := m[k]; ok {
 			s += k + "=" + v + "\n"
 		}

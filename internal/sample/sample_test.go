@@ -107,35 +107,35 @@ func TestInstallFixture(t *testing.T) {
 	}
 }
 
-func TestEnsure(t *testing.T) {
+func TestTimerState(t *testing.T) {
 	root := t.TempDir()
 	var sb strings.Builder
-	if got, _ := Ensure(root, "/tmp/tsa-test", &sb); got != "" {
-		t.Fatal("acted from a test binary")
+	if got := TimerState(root); got != "missing" {
+		t.Fatalf("empty: %q", got)
 	}
-	if got, err := Ensure(root, binPath, &sb); got != "installed" || err != nil {
-		t.Fatalf("first run: %q %v", got, err)
-	}
-	if got, _ := Ensure(root, binPath, &sb); got != "" {
-		t.Fatalf("acted twice: %q", got)
+	Install(root, &sb)
+	if got := TimerState(root); got != "ok" {
+		t.Fatalf("installed: %q", got)
 	}
 	tp := filepath.Join(root, unitDir, "tsa-sample.timer")
 	os.WriteFile(tp, []byte("old schedule"), 0o644)
-	if got, _ := Ensure(root, binPath, &sb); got != "updated" {
-		t.Fatalf("stale unit: %q", got)
+	if got := TimerState(root); got != "stale" {
+		t.Fatalf("changed unit: %q", got)
 	}
-	if b, _ := os.ReadFile(tp); string(b) != timer {
-		t.Fatal("timer not rewritten")
+	Install(root, &sb) // an update rewrites it
+	if got := TimerState(root); got != "ok" {
+		t.Fatalf("updated: %q", got)
 	}
 	Remove(root, &sb)
-	if got, _ := Ensure(root, binPath, &sb); got != "" {
-		t.Fatal("reinstalled after remove")
+	if got := TimerState(root); got != "off" {
+		t.Fatalf("removed on purpose: %q", got)
 	}
-	Install(root, &sb) // explicit install clears the marker
-	Remove(root, &sb)
-	os.Remove(filepath.Join(root, offFile))
-	if got, _ := Ensure(root, binPath, &sb); got != "installed" {
-		t.Fatal("no install once the marker is gone")
+	Install(root, &sb) // an explicit install clears the marker
+	if got := TimerState(root); got != "ok" {
+		t.Fatalf("reinstalled: %q", got)
+	}
+	if !Installed(binPath) || Installed("/tmp/tsa-test") {
+		t.Error("Installed")
 	}
 }
 
@@ -323,5 +323,69 @@ func TestTakeNow(t *testing.T) {
 	b, _ := os.ReadFile(p)
 	if !strings.Contains(string(b), "taken by hand") || !strings.Contains(string(b), "Processes by memory") {
 		t.Fatalf("snapshot: %s", b)
+	}
+}
+
+func TestJournal(t *testing.T) {
+	root := t.TempDir()
+	var sb strings.Builder
+	if did, err := SetupJournal(root, &sb); !did || err != nil {
+		t.Fatalf("first run: %v %v", did, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, journalConf)); !strings.Contains(string(b), "Storage=persistent") {
+		t.Fatalf("drop-in: %s", b)
+	}
+	os.Remove(filepath.Join(root, journalConf)) // an explicit choice, even volatile, is left alone
+	w(t, filepath.Join(root, "etc/systemd/journald.conf"), "[Journal]\nStorage=volatile\n", false)
+	if JournalNeeded(root) {
+		t.Fatal("overrode a chosen Storage=")
+	}
+	os.Remove(filepath.Join(root, "etc/systemd/journald.conf"))
+	w(t, filepath.Join(root, "etc/systemd/journald.conf"), "[Journal]\n#Storage=auto\n", false) // commented = default
+	if !JournalNeeded(root) {
+		t.Fatal("a commented Storage= should not count")
+	}
+	os.MkdirAll(filepath.Join(root, "var/log/journal"), 0o755)
+	if JournalNeeded(root) {
+		t.Fatal("persistent journal already exists")
+	}
+	os.Remove(filepath.Join(root, "var/log/journal"))
+	w(t, filepath.Join(root, journalOff), "", false)
+	if JournalNeeded(root) {
+		t.Fatal("ignored the off marker")
+	}
+}
+
+func TestSlowRequests(t *testing.T) {
+	root := t.TempDir()
+	d := Default(root)
+	now := time.Date(2026, 11, 11, 20, 0, 0, 0, time.UTC)
+	logp := filepath.Join(root, "var/log/nginx/a.example.access.log")
+	timed := func(st, rt string) string {
+		return `1.2.3.4 - - [11/Nov/2026:19:00:00 -0600] "GET /report?id=7 HTTP/1.1" ` + st + ` 10 "-" "-" "-" "a.example" ` + rt + " 0.100\n"
+	}
+	w(t, logp, timed("200", "0.100"), false)
+	Run(d, now)
+	slow := ""
+	for i := 0; i < 5; i++ {
+		slow += timed("200", "3.500")
+	}
+	for i := 0; i < 2; i++ { // two minutes of it: the trigger needs two
+		w(t, logp, slow+timed("200", "0.200"), true)
+		r, _ := Run(d, now.Add(time.Duration(i+1)*time.Minute))
+		if r.Slow != 5 || r.Reqs != 6 {
+			t.Fatalf("minute %d: %+v", i, r)
+		}
+	}
+	files := snapFiles(root)
+	if len(files) != 1 {
+		t.Fatalf("snapshots: %v", files)
+	}
+	b, _ := os.ReadFile(files[0])
+	if !strings.Contains(string(b), "slow requests") || !strings.Contains(string(b), "5 ×   3.5 s  a.example GET /report") || strings.Contains(string(b), "id=7") {
+		t.Errorf("snapshot:\n%s", b)
+	}
+	if ev := Notable(Load(d, now.Add(-time.Hour)), 0, 0); !strings.Contains(fmt.Sprint(ev), "10 slow requests") {
+		t.Errorf("no slow event: %v", ev)
 	}
 }

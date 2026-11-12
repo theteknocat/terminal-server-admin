@@ -283,11 +283,16 @@ func TestLogsHostBanner(t *testing.T) {
 	if !strings.Contains(ansi.Strip(a.View()), "no site yet") {
 		t.Error("access lines without a site should offer the log_format fix")
 	}
-	a.onKey("H")
-	if a.pager == nil || !a.pager.diff || !strings.Contains(strings.Join(a.pager.lines, "\n"), `+                      '"$http_user_agent" "$http_x_forwarded_for" "$host"';`) {
-		t.Fatalf("H should show the log_format diff: %+v", a.pager)
+	a.onKey("S")
+	if a.sd == nil || !strings.Contains(ansi.Strip(a.View()), "Record more in the nginx access log") {
+		t.Fatalf("S should open the setup dialog listing the log format change: %+v", a.sd)
 	}
-	a.onKey("esc") // discard
+	a.onKey("esc")
+	a.askLogFormat()
+	if a.pager == nil || !a.pager.diff || !strings.Contains(strings.Join(a.pager.lines, "\n"), `+                      '"$http_user_agent" "$http_x_forwarded_for" "$host" $request_time $upstream_response_time';`) {
+		t.Fatalf("the log_format diff should add the site and the timings: %+v", a.pager)
+	}
+	a.onKey("esc") // discard (remembered as declined)
 	if a.job != nil {
 		t.Error("discarding must not run anything")
 	}

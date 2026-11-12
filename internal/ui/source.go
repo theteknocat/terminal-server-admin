@@ -36,6 +36,7 @@ type Source struct {
 	Samples      func(since time.Time) []sample.Row  // recorded health samples since then
 	FPMMax       func() int                          // php-fpm pm.max_children (0 = unknown)
 	Snapshots    func(since time.Time) []sample.Snap // incident snapshots the sampler took
+	Setup        func() SetupState                   // what tsa could set up on this server
 	ReadSnapshot func(path string) []string
 	Info         func() [][2]string
 	ReadConfig   func(file string) (string, error)
@@ -85,6 +86,7 @@ func newSource(o Opts) Source {
 		Samples:      func(since time.Time) []sample.Row { return sample.Load(sample.Default(o.Root), since) },
 		FPMMax:       func() int { return sample.FPMMax(o.Root) },
 		Snapshots:    func(since time.Time) []sample.Snap { return sample.Snapshots(sample.Default(o.Root), since) },
+		Setup:        func() SetupState { return realSetup(o.Root) },
 		ReadSnapshot: sample.ReadSnapshot,
 		Vhosts: func() ([]row, error) {
 			vs, err := nginx.List(o.Root)
@@ -172,9 +174,12 @@ func demoSource() Source {
 	}
 	files := map[string]string{}
 	return Source{
-		Samples:      demoSamples,
-		FPMMax:       func() int { return 6 },
-		Snapshots:    demoSnapshots,
+		Samples:   demoSamples,
+		FPMMax:    func() int { return 6 },
+		Snapshots: demoSnapshots,
+		Setup: func() SetupState {
+			return SetupState{Journal: true, Timer: "missing", Installed: true, Format: nginx.LogFormat{Found: true, Known: true}}
+		},
 		ReadSnapshot: demoSnapshot,
 		DNS: func(names []string) []string {
 			var w []string

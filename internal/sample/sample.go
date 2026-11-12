@@ -32,12 +32,16 @@ type Row struct {
 	Conns int      `json:"conns"`            // established TCP connections on ports 80 and 443
 	Reqs  int      `json:"reqs"`             // access lines since the previous sample
 	E5xx  int      `json:"e5xx"`             // of those, status 5xx
+	Slow  int      `json:"slow,omitempty"`   // of those, taking SlowSecs or more (needs $request_time in the log format)
 	DB    int      `json:"db,omitempty"`     // MariaDB: 1 answered, -1 did not answer in time, absent = no MariaDB (or a fixture run)
 	DBRun int      `json:"dbrun,omitempty"`  // Threads_running
 	DBCon int      `json:"dbcon,omitempty"`  // Threads_connected
 	DBLck int      `json:"dblock,omitempty"` // InnoDB row lock waits happening now
 	Down  []string `json:"down,omitempty"`   // installed services with no master process: "nginx", "php-fpm"
 }
+
+// SlowSecs is the request time from which a request counts as slow.
+const SlowSecs = 2.0
 
 // Keep is how many days of sample files are kept.
 const Keep = 30
@@ -62,7 +66,7 @@ func (d Dirs) p(s string) string { return filepath.Join(d.Root, s) }
 // Run takes one sample, appends it to today's file and prunes old files.
 func Run(d Dirs, now time.Time) (Row, error) {
 	data := d.p(d.Data)
-	r, m, tops, err := gather(d, now)
+	r, m, st, err := gather(d, now)
 	if err != nil {
 		return r, err
 	}
@@ -76,14 +80,14 @@ func Run(d Dirs, now time.Time) (Row, error) {
 		err = cerr
 	}
 	if err == nil {
-		maybeSnapshot(d, r, m, tops, now)
+		maybeSnapshot(d, r, m, st, now)
 	}
 	prune(data, now)
 	return r, err
 }
 
 // gather takes the readings of one sample.
-func gather(d Dirs, now time.Time) (r Row, m sys.Metrics, tops map[string]int, err error) {
+func gather(d Dirs, now time.Time) (r Row, m sys.Metrics, st logStats, err error) {
 	data := d.p(d.Data)
 	if err = os.MkdirAll(data, 0o755); err != nil {
 		return
@@ -95,7 +99,8 @@ func gather(d Dirs, now time.Time) (r Row, m sys.Metrics, tops map[string]int, e
 	r.FPM = ps.workers
 	r.Down = ps.down(d)
 	r.Conns = countConns(proc)
-	r.Reqs, r.E5xx, tops = countLogs(filepath.Join(data, "state.json"), d.p(d.Logs))
+	st = countLogs(filepath.Join(data, "state.json"), d.p(d.Logs))
+	r.Reqs, r.E5xx, r.Slow = st.reqs, st.e5xx, st.slow
 	if !d.NoDB {
 		r.DB, r.DBRun, r.DBCon, r.DBLck = dbQuery()
 	}
@@ -105,11 +110,11 @@ func gather(d Dirs, now time.Time) (r Row, m sys.Metrics, tops map[string]int, e
 // TakeNow writes a snapshot right away, whatever the triggers say ("tsa --snapshot"), and returns its path.
 // It reads the web logs like a sample does, so the next sample counts only what came after.
 func TakeNow(d Dirs, now time.Time) (string, error) {
-	r, m, tops, err := gather(d, now)
+	r, m, st, err := gather(d, now)
 	if err != nil {
 		return "", err
 	}
-	if err := writeSnapshot(d, r, m, []string{"taken by hand (tsa --snapshot)"}, tops, now); err != nil {
+	if err := writeSnapshot(d, r, m, []string{"taken by hand (tsa --snapshot)"}, st, now); err != nil {
 		return "", err
 	}
 	return filepath.Join(d.p(d.Data), "snapshots", "snap-"+now.Format("20060102-150405")+".txt"), nil
@@ -186,15 +191,27 @@ type pos struct {
 	Off int64  `json:"off"`
 }
 
+// logStats is what one run found in the web logs' new lines.
+type logStats struct {
+	reqs, e5xx, slow int
+	tops5xx          map[string]int // "status site METHOD path" -> count
+	topsSlow         map[string]slowInfo
+}
+
+type slowInfo struct {
+	n   int
+	max float64
+}
+
 // countLogs counts the lines each current *access.log gained since the last run. State is the
 // inode + offset per file; the first ever run only records the ends (no backlog counted).
 // ponytail: a log rotated between two runs loses its last minute (the old file is not re-read).
-func countLogs(statePath, dir string) (reqs, e5xx int, tops map[string]int) {
-	tops = map[string]int{}
-	st := map[string]pos{}
+func countLogs(statePath, dir string) (st logStats) {
+	st.tops5xx, st.topsSlow = map[string]int{}, map[string]slowInfo{}
+	saved := map[string]pos{}
 	b, err := os.ReadFile(statePath)
 	first := err != nil
-	_ = json.Unmarshal(b, &st)
+	_ = json.Unmarshal(b, &saved)
 	files, _ := filepath.Glob(filepath.Join(dir, "*access.log"))
 	next := map[string]pos{}
 	for _, p := range files {
@@ -203,7 +220,7 @@ func countLogs(statePath, dir string) (reqs, e5xx int, tops map[string]int) {
 			continue
 		}
 		ino := fi.Sys().(*syscall.Stat_t).Ino
-		old, seen := st[p]
+		old, seen := saved[p]
 		if !seen && first {
 			next[p] = pos{ino, fi.Size()}
 			continue
@@ -219,12 +236,26 @@ func countLogs(statePath, dir string) (reqs, e5xx int, tops map[string]int) {
 		end := bytes.LastIndexByte(chunk, '\n') + 1 // a half-written last line waits for the next run
 		for _, ln := range strings.Split(string(chunk[:end]), "\n") {
 			if s := logs.Status(ln); s != 0 {
-				reqs++
+				st.reqs++
+				rt, timed := logs.QuickTimes(ln)
+				slow := timed && rt >= SlowSecs
+				if slow {
+					st.slow++
+				}
 				if s >= 500 {
-					e5xx++
+					st.e5xx++
+				}
+				if s >= 500 || slow {
 					if e, ok := logs.ParseAccess(ln); ok {
 						p, _, _ := strings.Cut(e.Path, "?") // the query string can hold anything
-						tops[fmt.Sprintf("%d %s %s %s", s, e.Site, e.Method, p)]++
+						if s >= 500 {
+							st.tops5xx[fmt.Sprintf("%d %s %s %s", s, e.Site, e.Method, p)]++
+						}
+						if slow {
+							k := fmt.Sprintf("%s %s %s", e.Site, e.Method, p)
+							v := st.topsSlow[k]
+							st.topsSlow[k] = slowInfo{v.n + 1, max(v.max, rt)}
+						}
 					}
 				}
 			}

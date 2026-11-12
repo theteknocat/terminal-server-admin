@@ -121,6 +121,13 @@ func demoSteps(script string) []step {
 		add("NEXT                        LEFT      LAST                        PASSED  UNIT                ACTIVATES",
 			"Wed 2026-10-15 03:41:00 UTC 5h 12min  Wed 2026-10-14 15:41:00 UTC 6h ago  certbot-renew.timer certbot-renew.service", "",
 			"1 timers listed.")
+	case strings.Contains(script, "--setup-journal") || strings.Contains(script, "--install-sample"):
+		if strings.Contains(script, "--setup-journal") {
+			add("▸ Persistent journal", "wrote /etc/systemd/journald.conf.d/tsa.conf", "systemctl restart ok", "systemctl kill ok")
+		}
+		if strings.Contains(script, "--install-sample") {
+			add("▸ Health recording timer", "wrote /etc/systemd/system/tsa-sample.service", "wrote /etc/systemd/system/tsa-sample.timer", "systemctl daemon-reload ok", "systemctl enable ok")
+		}
 	case strings.Contains(script, "--remove-entry"):
 		add("Unblocked (demo)", "Note removed")
 	case strings.Contains(script, "--add-entry"):

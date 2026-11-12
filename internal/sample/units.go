@@ -88,27 +88,28 @@ func systemctl(out io.Writer, steps [][]string) error {
 	return nil
 }
 
-// Ensure keeps the timer in place on launch and returns what it did ("installed", "updated" or ""). It only acts when
-// exe is the installed binary (so test builds in /tmp change nothing) and the user has not removed the timer on purpose.
-// It installs when the units are missing and rewrites them when they differ from this build's (a new schedule, say).
+// TimerState says how the sampler timer stands: "ok", "missing" (not installed), "stale" (installed, but the units differ
+// from this build's: a new schedule, say) or "off" (the user removed it on purpose, /etc/tsa/sampler-off).
 // The sampler code itself needs no update step: the timer starts /usr/local/bin/tsa fresh every minute.
-func Ensure(root, exe string, out io.Writer) (string, error) {
-	if r, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = r
-	}
-	if exe != binPath {
-		return "", nil
-	}
+func TimerState(root string) string {
 	if _, err := os.Stat(filepath.Join(root, offFile)); err == nil {
-		return "", nil
+		return "off"
 	}
 	cur, err := os.ReadFile(filepath.Join(root, unitDir, "tsa-sample.timer"))
 	if err != nil {
-		return "installed", Install(root, out)
+		return "missing"
 	}
 	svc, _ := os.ReadFile(filepath.Join(root, unitDir, "tsa-sample.service"))
-	if string(cur) == timer && string(svc) == service {
-		return "", nil
+	if string(cur) != timer || string(svc) != service {
+		return "stale"
 	}
-	return "updated", Install(root, out)
+	return "ok"
+}
+
+// Installed reports whether exe is the installed copy (/usr/local/bin/tsa, symlinks resolved): the one the timer starts.
+func Installed(exe string) bool {
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	return exe == binPath
 }

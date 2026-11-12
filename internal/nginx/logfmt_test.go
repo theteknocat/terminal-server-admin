@@ -35,3 +35,36 @@ func TestAddHostToLogFormat(t *testing.T) {
 		t.Error("no main format -> nothing to change")
 	}
 }
+
+func TestAddTimingsToLogFormat(t *testing.T) {
+	if f := ParseLogFormat(mainConf); !f.Found || !f.Known || f.Host || f.Times {
+		t.Fatalf("plain format: %+v", f)
+	}
+	both, ok := AddToLogFormat(mainConf, true, true)
+	if !ok || !strings.Contains(both, `"$host" $request_time $upstream_response_time'`) {
+		t.Fatalf("both: %v\n%s", ok, both)
+	}
+	if f := ParseLogFormat(both); !f.Host || !f.Times {
+		t.Fatalf("after: %+v", f)
+	}
+	if _, ok := AddToLogFormat(both, true, true); ok {
+		t.Error("changed a complete format")
+	}
+	// the host already there (the `H` change of before): only the timings are appended, after it
+	withHost, _ := AddHostToLogFormat(mainConf)
+	out, ok := AddToLogFormat(withHost, true, true)
+	if !ok || strings.Count(out, "$host") != 1 || !strings.Contains(out, `"$host" $request_time`) {
+		t.Fatalf("timings after host: %v\n%s", ok, out)
+	}
+	// timings without a host cannot be fixed by appending (the parser wants the host before the times)
+	timesOnly, _ := AddToLogFormat(mainConf, false, true)
+	if _, ok := AddToLogFormat(timesOnly, true, false); ok {
+		t.Error("appended the host after the timings")
+	}
+	if f := ParseLogFormat("log_format main '$remote_addr $request';"); f.Known {
+		t.Error("a custom format counted as known")
+	}
+	if f := ParseLogFormat("events {}"); f.Found {
+		t.Error("found a format in nothing")
+	}
+}

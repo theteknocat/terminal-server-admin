@@ -99,6 +99,7 @@ func triggers(r Row, m sys.Metrics, fpmMax int) []reason {
 		{"mem", fmt.Sprintf("free memory %d MB", r.Mem), 2, r.Mem < lowMem},
 		{"load", fmt.Sprintf("load %.1f on %d CPU", r.Load, m.CPUs), 3, m.CPUs > 0 && r.Load >= 2*float64(m.CPUs)},
 		{"5xx", fmt.Sprintf("%d server errors (5xx) in %d requests", r.E5xx, r.Reqs), 1, r.E5xx >= 5 && r.E5xx*20 >= r.Reqs},
+		{"slow", fmt.Sprintf("%d slow requests (%.0f s or more)", r.Slow, SlowSecs), 2, r.Slow >= 5},
 		{"db", "MariaDB did not answer", 1, r.DB < 0},
 		{"lock", fmt.Sprintf("InnoDB row-lock waits (%d at once)", r.DBLck), 3, r.DBLck >= 1},
 		{"down", strings.Join(r.Down, " and ") + " not running", 1, len(r.Down) > 0},
@@ -108,41 +109,41 @@ func triggers(r Row, m sys.Metrics, fpmMax int) []reason {
 // maybeSnapshot counts how long each trigger has been on and writes a snapshot when one has just crossed its threshold
 // (once per episode), unless one was taken lately.
 // ponytail: a trigger that fires inside the quiet gap is not retried; shorten snapGap if that proves to hide things.
-func maybeSnapshot(d Dirs, r Row, m sys.Metrics, tops map[string]int, now time.Time) {
+func maybeSnapshot(d Dirs, r Row, m sys.Metrics, st logStats, now time.Time) {
 	path := filepath.Join(d.p(d.Data), "triggers.json")
-	var st trigState
+	var ts trigState
 	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, &st)
+		_ = json.Unmarshal(b, &ts)
 	}
-	if st.Run == nil {
-		st.Run = map[string]int{}
+	if ts.Run == nil {
+		ts.Run = map[string]int{}
 	}
 	var active []string
 	fresh := false
 	for _, t := range triggers(r, m, FPMMax(d.Root)) {
 		if !t.hit {
-			delete(st.Run, t.name)
+			delete(ts.Run, t.name)
 			continue
 		}
-		st.Run[t.name]++
-		if st.Run[t.name] >= t.min {
+		ts.Run[t.name]++
+		if ts.Run[t.name] >= t.min {
 			active = append(active, t.text)
 		}
-		if st.Run[t.name] == t.min {
+		if ts.Run[t.name] == t.min {
 			fresh = true
 		}
 	}
-	if fresh && now.Unix()-st.Last >= int64(snapGap/time.Second) {
-		if writeSnapshot(d, r, m, active, tops, now) == nil {
-			st.Last = now.Unix()
+	if fresh && now.Unix()-ts.Last >= int64(snapGap/time.Second) {
+		if writeSnapshot(d, r, m, active, st, now) == nil {
+			ts.Last = now.Unix()
 		}
 	}
-	if b, err := json.Marshal(st); err == nil {
+	if b, err := json.Marshal(ts); err == nil {
 		_ = os.WriteFile(path, b, 0o644)
 	}
 }
 
-func writeSnapshot(d Dirs, r Row, m sys.Metrics, why []string, tops map[string]int, now time.Time) error {
+func writeSnapshot(d Dirs, r Row, m sys.Metrics, why []string, st logStats, now time.Time) error {
 	lvl := levelFor(m)
 	p := profileFor(lvl)
 	if p.nice > 0 {
@@ -176,14 +177,14 @@ func writeSnapshot(d Dirs, r Row, m sys.Metrics, why []string, tops map[string]i
 		skipped = append(skipped, "CPU per process")
 	}
 
-	if len(tops) > 0 {
+	if len(st.tops5xx) > 0 {
 		sec("Server errors (5xx) since the last sample: status, site, request")
 		type kv struct {
 			k string
 			n int
 		}
 		var l []kv
-		for k, n := range tops {
+		for k, n := range st.tops5xx {
 			l = append(l, kv{k, n})
 		}
 		sort.Slice(l, func(i, j int) bool { return l[i].n > l[j].n || l[i].n == l[j].n && l[i].k < l[j].k })
@@ -193,6 +194,26 @@ func writeSnapshot(d Dirs, r Row, m sys.Metrics, why []string, tops map[string]i
 				break
 			}
 			fmt.Fprintf(&b, "  %4d × %s\n", e.n, e.k)
+		}
+	}
+
+	if len(st.topsSlow) > 0 {
+		sec(fmt.Sprintf("Slow requests (%.0f s or more) since the last sample: count, slowest, site, request", SlowSecs))
+		type kv struct {
+			k string
+			v slowInfo
+		}
+		var l []kv
+		for k, v := range st.topsSlow {
+			l = append(l, kv{k, v})
+		}
+		sort.Slice(l, func(i, j int) bool { return l[i].v.n > l[j].v.n || l[i].v.n == l[j].v.n && l[i].k < l[j].k })
+		for i, e := range l {
+			if i == 10 {
+				fmt.Fprintf(&b, "  … and %d more\n", len(l)-10)
+				break
+			}
+			fmt.Fprintf(&b, "  %4d × %5.1f s  %s\n", e.v.n, e.v.max, e.k)
 		}
 	}
 

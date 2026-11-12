@@ -97,6 +97,9 @@ func (a *App) overviewAll(w, h int) []string {
 func (a *App) healthCard(w int) []string {
 	var l []string
 	if len(a.hist) == 0 {
+		if a.setup.Timer == "missing" || a.setup.Timer == "off" {
+			return append(l, fg(cMute).Render("Health recording isn't set up."), fg(cMute).Render("Press S in the menu to set it up."))
+		}
 		return append(l, fg(cMute).Render("No health samples yet."), fg(cMute).Render("The sampler records once a minute."))
 	}
 	// 24 h graphs: a cell holds two buckets

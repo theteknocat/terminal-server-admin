@@ -32,6 +32,9 @@ type Entry struct {
 	Referer   string
 	Agent     string
 	Forwarded string
+	ReqTime   float64 // $request_time in seconds; HasTimes says whether the log format records it
+	UpTime    float64 // $upstream_response_time (the first one, if there were several; 0 when "-")
+	HasTimes  bool
 
 	// error
 	Level    string
@@ -42,7 +45,7 @@ type Entry struct {
 }
 
 var (
-	accessRe = regexp.MustCompile(`^(\S+) - (\S+) \[([^\]]+)\] "([^"]*)" (\d{3}) (\d+|-) "([^"]*)" "([^"]*)"(?: "([^"]*)")?(?: "([^"]*)")?\s*$`)
+	accessRe = regexp.MustCompile(`^(\S+) - (\S+) \[([^\]]+)\] "([^"]*)" (\d{3}) (\d+|-) "([^"]*)" "([^"]*)"(?: "([^"]*)")?(?: "([^"]*)")?(?: (\d+\.\d+) (-|\d[^ ,]*)(?:[ ,:].*)?)?\s*$`)
 	errorRe  = regexp.MustCompile(`(?s)^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[(\w+)\] \d+#\d+: (?:\*\d+ )?(.*)$`)
 	kvRe     = regexp.MustCompile(`(client|server|request|upstream|host|referrer): ("[^"]*"|[^,]*)`)
 )
@@ -65,6 +68,11 @@ func ParseAccess(line string) (Entry, bool) {
 		return Entry{}, false
 	}
 	e := Entry{Time: t, Src: "access", Raw: line, Client: m[1], Referer: dash(m[7]), Agent: dash(m[8]), Forwarded: dash(m[9]), Site: dash(m[10])}
+	if m[11] != "" {
+		e.HasTimes = true
+		e.ReqTime, _ = strconv.ParseFloat(m[11], 64)
+		e.UpTime, _ = strconv.ParseFloat(m[12], 64) // "-" (static files) stays 0
+	}
 	e.Status, _ = strconv.Atoi(m[5])
 	e.Bytes, _ = strconv.ParseInt(m[6], 10, 64)
 	if p := strings.Fields(m[4]); len(p) == 3 {
@@ -303,4 +311,16 @@ func isCertbotStart(l string) bool {
 // Noisy reports an entry that a "quiet" view hides: php-fpm notices, certbot debug lines.
 func (e Entry) Noisy() bool {
 	return e.Src == KindFPM && e.Level == "notice" || e.Src == KindCertbot && e.Level == "debug"
+}
+
+// QuickTimes reads $request_time off the end of an access line without parsing the rest (ok is false when the log
+// format does not record it, which is every line written before it was added).
+func QuickTimes(l string) (reqTime float64, ok bool) {
+	f := strings.Fields(l)
+	for i := len(f) - 1; i >= 1 && i >= len(f)-6; i-- { // the upstream time can be several words ("0.004, 0.012")
+		if v, err := strconv.ParseFloat(f[i-1], 64); err == nil && strings.Contains(f[i-1], ".") && !strings.HasSuffix(f[i-1], ",") && !strings.HasPrefix(f[i], "\"") && (f[i] == "-" || f[i][0] >= '0' && f[i][0] <= '9') {
+			return v, true
+		}
+	}
+	return 0, false
 }

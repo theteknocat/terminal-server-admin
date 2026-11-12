@@ -201,9 +201,12 @@ type App struct {
 	metrics     sys.Metrics
 	info        [][2]string
 	loadH, memH []float64
-	hv          *healthView  // the big health view, when open
-	hist        []sample.Row // recorded health samples, last 24 h
-	histMax     int          // php-fpm worker limit
+	hv          *healthView     // the big health view, when open
+	sd          *setupDlg       // the setup dialog, when open
+	setup       SetupState      // what the server had when last checked
+	setupSkip   map[string]bool // setup items the user declined
+	hist        []sample.Row    // recorded health samples, last 24 h
+	histMax     int             // php-fpm worker limit
 	samples     int
 
 	rows         []row
@@ -290,6 +293,14 @@ type (
 func NewApp(o Opts) *App {
 	a := &App{opts: o, src: newSource(o), status: map[string]rowStat{}, services: map[string]string{}}
 	a.host, _ = os.Hostname()
+	a.setupSkip = map[string]bool{}
+	if o.Root == "" && !o.Demo {
+		for _, id := range strings.Split(readCfg()["setup_skip"], ",") {
+			if id != "" {
+				a.setupSkip[id] = true
+			}
+		}
+	}
 	a.nerd = loadNerd(o)
 	a.refreshCustom()
 	setTheme(loadTheme(o))
@@ -345,7 +356,7 @@ func (a *App) loadServices() tea.Cmd {
 }
 
 func (a *App) Init() tea.Cmd {
-	return tea.Batch(tickCmd(), a.loadVhosts(), a.loadCerts(), a.loadServices(), a.loadSamples())
+	return tea.Batch(tickCmd(), a.loadVhosts(), a.loadCerts(), a.loadServices(), a.loadSamples(), setupCheckCmd())
 }
 
 // note shows a short, passing message in a floating toast (see toast.go): refusals and plain information.
@@ -410,6 +421,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case certsMsg:
 		a.certs, a.certsErr, a.certsReady = m.list, m.err, true
 		a.certCur = min(a.certCur, max(0, len(a.certs)-1))
+	case setupCheckMsg:
+		a.checkSetup(false)
 	case servicesMsg:
 		a.services = m
 	case samplesMsg:
@@ -457,6 +470,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.modal == nil && a.pager == nil && m.String() != "ctrl+c" {
 			if a.ns != nil {
 				return a, a.newSiteKey(m)
+			}
+			if a.sd != nil {
+				return a, a.setupKey(m.String())
 			}
 			if a.hv != nil {
 				return a, a.healthKey(m.String())
@@ -540,6 +556,8 @@ func (a *App) onKey(k string) tea.Cmd {
 			a.openIcons()
 		case "T":
 			a.openThemes()
+		case "S":
+			a.checkSetup(true)
 		}
 		return nil
 	}

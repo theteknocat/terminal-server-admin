@@ -28,6 +28,7 @@ func main() {
 	ver := flag.Bool("version", false, "print version")
 	smp := flag.Bool("sample", false, "record one health sample (for the systemd timer) and exit")
 	snap := flag.Bool("snapshot", false, "write a health snapshot now (processes, 5xx, logs) and print its path")
+	setupJ := flag.Bool("setup-journal", false, "make the system journal persistent now (200 MB, 30 days) so crashes and OOM kills survive a reboot")
 	instSmp := flag.Bool("install-sample", false, "install and start the systemd timer that runs --sample every minute")
 	rmSmp := flag.Bool("remove-sample", false, "stop and remove that timer (collected samples stay)")
 	flag.Parse()
@@ -73,6 +74,21 @@ func main() {
 		fmt.Println(p)
 		return
 	}
+	if *setupJ {
+		if os.Geteuid() != 0 && *root == "" {
+			fmt.Fprintln(os.Stderr, "tsa --setup-journal needs root (sudo tsa --setup-journal)")
+			os.Exit(1)
+		}
+		did, err := sample.SetupJournal(*root, os.Stdout)
+		switch {
+		case err != nil:
+			fmt.Fprintln(os.Stderr, "tsa:", err)
+			os.Exit(1)
+		case !did:
+			fmt.Println("nothing to do: the journal is already persistent, set up by hand, or switched off (/etc/tsa/journal-off)")
+		}
+		return
+	}
 	if *instSmp || *rmSmp {
 		fn := sample.Install
 		if *rmSmp {
@@ -83,17 +99,6 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	}
-	if os.Geteuid() == 0 && *root == "" && !*dry && !*demo {
-		if self, err := os.Executable(); err == nil {
-			var sb strings.Builder
-			switch did, err := sample.Ensure("", self, &sb); {
-			case err != nil:
-				fmt.Fprintln(os.Stderr, "tsa: could not set up the health sampler:", err)
-			case did != "":
-				fmt.Fprintf(os.Stderr, "tsa: %s the health sampler timer (undo with: tsa --remove-sample)\n", did)
-			}
-		}
 	}
 	if _, err := tea.NewProgram(ui.NewApp(ui.Opts{Root: *root, DryRun: *dry, Demo: *demo}), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"tsa/internal/nginx"
 )
 
 func TestHealthCardDemo(t *testing.T) {
@@ -17,6 +19,7 @@ func TestHealthCardDemo(t *testing.T) {
 	lines := a.healthCard(42)
 	txt := ansi.Strip(strings.Join(lines, "\n"))
 	t.Log("\n" + txt)
+	txt = strings.Join(strings.Fields(txt), " ") // events wrap differently depending on the time of day
 	for _, want := range []string{"Last 24 hours", "5xx", "Workers", "peak 6/6", "Mem free", "php-fpm at 6/6 workers for 12 min", "… and 1 more"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q", want)
@@ -147,5 +150,135 @@ func TestHealthSnapshots(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(a.healthText(), "\n"), "---- snapshot") {
 		t.Error("plain text lacks the snapshots")
+	}
+}
+
+func TestSetupItems(t *testing.T) {
+	a := loadedApp(t)
+	all := SetupState{Journal: true, Timer: "missing", Installed: true, Format: nginx.LogFormat{Found: true, Known: true}}
+	items := a.setupItems(all, false)
+	ids := func(l []setupItem) (s string) {
+		for _, it := range l {
+			s += it.id + " "
+		}
+		return
+	}
+	if got := ids(items); got != "journal timer logformat " {
+		t.Fatalf("items: %q", got)
+	}
+	a.setupSkip["journal"] = true
+	if got := ids(a.setupItems(all, false)); got != "timer logformat " {
+		t.Fatalf("declined item still offered: %q", got)
+	}
+	if got := a.setupItems(all, true); len(got) != 3 || !got[0].declined {
+		t.Fatalf("review should list the declined one, marked: %+v", got)
+	}
+	a.setupSkip = map[string]bool{}
+	// not the installed copy: information only; custom format: information only; host-after-timings: information only
+	cases := []struct {
+		st   SetupState
+		want string
+	}{
+		{SetupState{Timer: "missing"}, "timer-info "},
+		{SetupState{Timer: "ok", Format: nginx.LogFormat{Found: true}}, "logformat-info "},
+		{SetupState{Timer: "stale", Installed: true}, "timer "},
+		{SetupState{Timer: "off", Format: nginx.LogFormat{Found: true, Known: true, Host: true, Times: true}}, ""},
+		{SetupState{Timer: "ok", Format: nginx.LogFormat{Found: true, Known: true, Times: true}}, "logformat-info "},
+	}
+	for i, c := range cases {
+		if got := ids(a.setupItems(c.st, false)); got != c.want {
+			t.Errorf("case %d: %q, want %q", i, got, c.want)
+		}
+	}
+}
+
+func TestSetupDialogDemo(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	a.Update(setupCheckMsg{})
+	if a.sd == nil {
+		t.Fatal("the demo server needs setup: the dialog should open")
+	}
+	checkFrame(t, a, "setup dialog")
+	view := ansi.Strip(a.View())
+	for _, want := range []string{"Set up tsa", "Keep the system log across reboots", "Record server health every minute", "Record more in the nginx access log", "[x]"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("dialog lacks %q", want)
+		}
+	}
+	// untick the journal (first item), apply: it is remembered as declined; the others run, then the diff appears
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" ")})
+	if a.sd.on["journal"] {
+		t.Fatal("space should untick")
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if a.sd != nil || !a.setupSkip["journal"] || a.setupSkip["timer"] {
+		t.Fatalf("apply: dialog=%v skip=%v", a.sd != nil, a.setupSkip)
+	}
+	for i := 0; i < 80 && a.pager == nil; i++ { // the demo runner takes a few seconds
+		if a.job != nil && a.job.running {
+			ev := <-a.job.ch
+			a.Update(jobMsg{ev})
+		} else if a.pager == nil {
+			break
+		}
+	}
+	if a.pager == nil || !strings.Contains(strings.Join(a.pager.lines, "\n"), `+`) || !strings.Contains(strings.Join(a.pager.lines, "\n"), "$request_time") {
+		t.Fatalf("no log format diff after the job: %+v", a.pager)
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	// menu key S lists everything, the declined one marked
+	a.pager, a.modal = nil, nil
+	a.focus = focusMenu
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("S")})
+	if a.sd == nil || !a.sd.items[0].declined || a.sd.on["journal"] {
+		t.Fatal("S should list the declined item, unticked")
+	}
+	checkFrame(t, a, "setup review")
+	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if a.sd != nil {
+		t.Fatal("esc should close")
+	}
+}
+
+func TestHealthCardNotSetUp(t *testing.T) {
+	a := loadedApp(t)
+	a.setup = SetupState{Timer: "missing", Installed: true}
+	txt := ansi.Strip(strings.Join(a.healthCard(40), "\n"))
+	if !strings.Contains(txt, "isn't set up") || !strings.Contains(txt, "Press S") {
+		t.Errorf("card without recording: %q", txt)
+	}
+}
+
+func TestSetupDialogButtonsFocus(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	a.Update(setupCheckMsg{})
+	key := func(k tea.KeyType) { a.Update(tea.KeyMsg{Type: k}) }
+	key(tea.KeyTab)
+	if !a.sd.onBtn || a.sd.btn != 0 {
+		t.Fatal("tab should move to the buttons")
+	}
+	key(tea.KeyRight)
+	if a.sd.btn != 1 {
+		t.Fatal("right should move to the next button")
+	}
+	key(tea.KeyUp)
+	if a.sd.onBtn {
+		t.Fatal("up should return to the list")
+	}
+	key(tea.KeyDown)
+	key(tea.KeyDown)
+	key(tea.KeyDown) // past the last item: onto the buttons
+	if !a.sd.onBtn {
+		t.Fatal("down from the last item should reach the buttons")
+	}
+	key(tea.KeyRight) // Later
+	key(tea.KeyEnter)
+	if a.sd != nil {
+		t.Fatal("enter on Later should close the dialog")
+	}
+	if len(a.setupSkip) != 0 {
+		t.Fatalf("Later must not decline anything: %v", a.setupSkip)
 	}
 }

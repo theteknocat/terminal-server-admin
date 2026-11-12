@@ -99,6 +99,13 @@ func Notable(rows []Row, maxFPM, cpus int) []Event {
 		}
 		return fmt.Sprintf("InnoDB row-lock waits for %d min (up to %d at once)", len(rs), hi)
 	})
+	run(func(r Row) bool { return r.Slow >= 5 }, 2, func(rs []Row) string {
+		n := 0
+		for _, r := range rs {
+			n += r.Slow
+		}
+		return fmt.Sprintf("%d slow requests (%.0f s or more) over %d min", n, SlowSecs, len(rs))
+	})
 	if cpus > 0 {
 		run(func(r Row) bool { return r.Load >= 2*float64(cpus) }, 3, func(rs []Row) string {
 			hi := 0.0

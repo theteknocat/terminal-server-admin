@@ -83,6 +83,12 @@ func (a *App) hSeries() []hSeries {
 		{"Load", cAccent, all(func(r sample.Row) float64 { return r.Load }), math.Max, 0, f("%.2f")},
 	}
 	for _, r := range a.hv.rows {
+		if r.Slow > 0 { // timings are in the log: a graph of slow requests
+			s = append(s[:2:2], append([]hSeries{{"Slow", cAmber, all(func(r sample.Row) float64 { return float64(r.Slow) }), sum, 0, f("%.0f")}}, s[2:]...)...)
+			break
+		}
+	}
+	for _, r := range a.hv.rows {
 		if r.DB != 0 {
 			db := func(g func(sample.Row) float64) func(sample.Row) (float64, bool) {
 				return func(r sample.Row) (float64, bool) { return g(r), r.DB == 1 }
