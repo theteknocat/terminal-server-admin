@@ -71,9 +71,7 @@ Not a Webmin replacement.
    Level names are shortened (`warn`, `crit`) to fit the status column; php-fpm and certbot rows have no client column; messages
    are whitespace-trimmed. Per-site log files: next section. Decided against (2026-11-05): certbot lines shown inside a site's own view (the certbot log picker entry is enough).
 
-Later (not MVP): SELinux denial viewer (`ausearch -m avc`, root), firewall view (allowlisted
-`firewall-cmd --list-all`), fail2ban bans, DB list/backup freshness, Umami compose status
-(`docker` needs root), btop launcher.
+Later (not MVP): see "Still to build" at the end. (The firewall view and fail2ban bans from this list are built.)
 
 ## Per-site log files (BUILT 2026-11-03, user-verified on all vhosts)
 
@@ -219,14 +217,19 @@ repo's own patterns), not a full grammar. Unknown constructs are shown raw, neve
 5. DONE: new-site wizard (port of `add-site.sh`; the script remains the reference; the app's www handling is a
    deliberate variation and must not be changed).
 6. DONE: Logs screen (nginx access + error, per-site log files, per-log paged loading, php-fpm and certbot logs); mouse support
-   (wheel, clicks, double-click opens; user-verified); site deletion (`D`; verify on a throwaway site first). NEXT: to be chosen. Deploy is manual: `go build`, `scp` to
-   `peter:/tmp/tsa-test.new` then `mv` over `/tmp/tsa-test` (one fixed name; `scp` cannot overwrite a running binary, `mv` can),
-   then the user runs `sudo /tmp/tsa-test` or installs it to `/usr/local/bin/tsa` themselves. There is no Makefile.
+   (wheel, clicks, double-click opens; user-verified); site deletion (`D`, user-verified). Test deploy: `go build`, `scp` to
+   `peter:/tmp/tsa.new` then `mv` over `/tmp/tsa-test` (`scp` cannot overwrite a running binary, `mv` can); release: `./deploy.sh`
+   (stripped binary to `peter:/tmp/tsa.new`, prints the `sudo install` line for the user's own tty). No Makefile.
 7. DONE: UI polish pass: redundant help text removed, docroot's `/var/www/vhosts/` shown as a fixed prefix, framework
    docroot warnings (Laravel `/public`, Drupal `/web` or `/docroot`), aligned fields, optional Nerd Font icons
    (`I` in the menu, kept in `/etc/tsa/config`).
 
-## Firewall screen (PLANNED 2026-11-05; nothing built)
+8. DONE: Firewall screen (bans via ipsets, allow list, lookups, search, ban detail), see below.
+9. DONE: colour schemes, sudo re-exec, release workflow (0.4.0-0.6.0); 0.6.0 also reworked dialogs: shared buttons with coloured
+   shortcut letters, floating toasts, error dialogs, a progress dialog for creating/saving a site, hints-left/buttons-right footer in
+   pager, output view and editor.
+
+## Firewall screen (original plan 2026-11-05; BUILT, see the two "Firewall:" sections below for what differs)
 
 Scope chosen with the user after comparing Cockpit, Webmin's firewalld module, CSF/LFD and Juggernaut: a small screen, not a
 firewall manager. NOT in scope: editing ports/services (rarely changes), zones, country blocking, port redirects, rich-rule editor.
@@ -331,7 +334,7 @@ own keys, shared actions, tab, `r reload`, esc, q, `?`. A toast wraps over both 
 - Does anything intentionally rely on the 1 MB nginx body limit? (Unlikely, but check before raising.)
 - Whether `btop` should be launchable from inside the app. (Colour theme preference: BUILT, see "Colour schemes".)
 
-## Status (2026-11-03; later work is in the sections above)
+## Status (2026-11-03; later work is in the sections above; app is at 0.6.0)
 
 Verified on the real server (by the user): sites settings form (upload fence set/clear, enable/disable, forced and dry-run
 cert renewal), the new-site wizard (`n` on Sites; subdomain create with cert issue), subdomain rename with cert issue,
@@ -376,3 +379,24 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
   but the vhost stays removed and the list refreshes. Snippets are never deleted. Disabled vhosts can be deleted too.
   Still to decide/offer later: cleaning up the leftover `foobar` test cert and webroot (use this on a throwaway first).
 - Mouse support: BUILT and user-verified in Konsole (2026-11-05). Wheel scrolls lists, the diff review, output and editor; clicks select menu items, list rows (double-click opens), dialog buttons, tabs, form fields, radios and checkboxes, and place the editor cursor. Clickable rows carry invisible tags (`mouse.go`: `tag`/`harvest`) and the last drawn dialog position is remembered. Not done: clicks in the editor find bar, drag, right-click. The terminal needs a modifier (Shift in Konsole) for its own text selection. Keyboard stays fully functional.
+
+## Still to build (reviewed 2026-11-11)
+
+Features, none started:
+- SELinux denial viewer (`ausearch -m avc`, root).
+- Databases: MariaDB list and backup freshness.
+- Umami / Docker status (`docker` needs root, which the app has).
+- Overview: latest-backup age (dropped from the Overview build).
+
+Nice to have / deferred:
+- Custom-block include file for vhosts (deferred in the site form).
+- `btop` launcher (open question; would need a terminal handoff, which the design rules out).
+- Mouse: clicks in the editor find bar, drag, right-click.
+- Prune `/var/backups/tsa` (backups and `.deleted-*` vhosts are never pruned).
+- Allow-list expiry and URL range import: decided against, listed so they are not re-proposed.
+
+Verification and housekeeping (not features):
+- Unverified on the server: wizard failure/cleanup paths, Firewall overlap swaps, spa-api and laravel templates on nginx 1.20.1.
+- Test leftovers on the server: `foobaz` site + cert, `foobar` cert + webroot (`phpcheck.php`); delete via `D` when the user says.
+- `princessfarms.com` wildcard DNS still points at the server (name.com, user's call).
+- Open questions above (php.ini path, 1 MB body limit reliance) are old; confirm they are answered or drop them.
