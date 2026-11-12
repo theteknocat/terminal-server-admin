@@ -73,11 +73,11 @@ func main() {
 	if os.Geteuid() == 0 && *root == "" && !*dry && !*demo {
 		if self, err := os.Executable(); err == nil {
 			var sb strings.Builder
-			switch ok, err := sample.Ensure("", self, &sb); {
+			switch did, err := sample.Ensure("", self, &sb); {
 			case err != nil:
 				fmt.Fprintln(os.Stderr, "tsa: could not set up the health sampler:", err)
-			case ok:
-				fmt.Fprintln(os.Stderr, "tsa: installed the health sampler timer (undo with: tsa --remove-sample)")
+			case did != "":
+				fmt.Fprintf(os.Stderr, "tsa: %s the health sampler timer (undo with: tsa --remove-sample)\n", did)
 			}
 		}
 	}

@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/certs"
+	"tsa/internal/sample"
 )
 
 func daysColor(d int) lipgloss.Color {
@@ -89,9 +92,11 @@ func (a *App) healthCard(w int) []string {
 		}
 	}
 	for _, c := range a.certs {
-		if c.Days < 30 {
-			col := daysColor(c.Days)
-			l = append(l, fg(col).Render("⚠ ")+fmt.Sprintf("%s expires in %dd", c.Name, c.Days))
+		switch {
+		case c.Days < 0:
+			l = append(l, fg(cRed).Render("✖ ")+fmt.Sprintf("%s expired %dd ago", c.Name, -c.Days))
+		case c.Days < 30 || !c.Valid:
+			l = append(l, fg(daysColor(c.Days)).Render("⚠ ")+fmt.Sprintf("%s expires in %dd", c.Name, c.Days))
 		}
 	}
 	for _, r := range a.rows {
@@ -102,12 +107,100 @@ func (a *App) healthCard(w int) []string {
 			l = append(l, fg(cAmber).Render("⚠ ")+r.Domain+": webroot missing")
 		}
 	}
-	if len(l) == 0 {
-		l = append(l, fg(cGreen).Render("✔ ")+"All services running", fg(cGreen).Render("✔ ")+"Certificates healthy")
+	for i, ln := range l { // keep each problem on one line
+		l[i] = fitW(ln, w)
 	}
-	for _, r := range a.rows {
-		if !r.Enabled {
-			l = append(l, fg(cMute).Render("ℹ "+r.Domain+" is disabled"))
+	if len(l) > 0 {
+		l = append(l, "")
+	}
+	if len(a.hist) == 0 {
+		return append(l, fg(cMute).Render("No health samples yet."), fg(cMute).Render("The sampler records once a minute."))
+	}
+	// 24 h graphs: a cell holds two buckets
+	lw := 9
+	n := max(8, w-lw-11)
+	l = append(l, fg(cMute).Render("Last 24 hours"))
+	now := time.Now()
+	bucket := func(pick func(r sample.Row) float64, agg func(a, b float64) float64, carry bool) ([]float64, float64) {
+		vals, seen := make([]float64, 2*n), make([]bool, 2*n)
+		span := float64(24 * time.Hour)
+		for _, r := range a.hist {
+			k := int((1 - float64(now.Sub(time.Unix(r.T, 0)))/span) * float64(2*n))
+			if k < 0 || k >= 2*n {
+				continue
+			}
+			if !seen[k] {
+				vals[k], seen[k] = pick(r), true
+			} else {
+				vals[k] = agg(vals[k], pick(r))
+			}
+		}
+		top := 0.0
+		for k := range vals {
+			if carry && !seen[k] && k > 0 {
+				vals[k] = vals[k-1]
+			}
+			top = max(top, vals[k])
+		}
+		return vals, top
+	}
+	sum := func(x, y float64) float64 { return x + y }
+	hi := func(x, y float64) float64 { return max(x, y) }
+	lo := func(x, y float64) float64 { return min(x, y) }
+	row := func(label string, vals []float64, top float64, val string) string {
+		return fg(cMute).Render(pad(label, lw)) + spark(vals, max(top, 1), n) + " " + val
+	}
+	v5, t5 := bucket(func(r sample.Row) float64 { return float64(r.E5xx) }, sum, false)
+	tot5 := 0
+	for _, r := range a.hist {
+		tot5 += r.E5xx
+	}
+	l = append(l, row("5xx", v5, t5, fmt.Sprintf("%d total", tot5)))
+	vf, tf := bucket(func(r sample.Row) float64 { return float64(r.FPM) }, hi, true)
+	ceil := float64(a.histMax)
+	if ceil == 0 {
+		ceil = tf
+	}
+	peak := 0
+	for _, r := range a.hist {
+		peak = max(peak, r.FPM)
+	}
+	wk := fmt.Sprintf("peak %d", peak)
+	if a.histMax > 0 {
+		wk += fmt.Sprintf("/%d", a.histMax)
+	}
+	l = append(l, row("Workers", vf, ceil, wk))
+	vm, tm := bucket(func(r sample.Row) float64 { return float64(r.Mem) }, lo, true)
+	low := a.hist[0].Mem
+	for _, r := range a.hist {
+		low = min(low, r.Mem)
+	}
+	l = append(l, row("Mem free", vm, tm, fmt.Sprintf("low %d MB", low)))
+
+	ev := sample.Notable(a.hist, a.histMax, a.metrics.CPUs)
+	if len(ev) == 0 {
+		return append(l, "", fg(cGreen).Render("✔ ")+"Nothing unusual recorded")
+	}
+	l = append(l, "")
+	for i, e := range ev {
+		if i == 4 {
+			l = append(l, fg(cMute).Render(fmt.Sprintf("  … and %d more", len(ev)-4)))
+			break
+		}
+		when := e.At.Format("15:04")
+		if e.At.YearDay() != now.YearDay() {
+			when = e.At.Format("Jan 2 15:04")
+		}
+		mark, col := "⚠ ", cAmber
+		if !e.Warn {
+			mark, col = "ℹ ", cMute
+		}
+		for k, part := range strings.Split(ansi.Wordwrap(when+" "+e.Text, w-2, ""), "\n") {
+			lead := "  "
+			if k == 0 {
+				lead = fg(col).Render(mark)
+			}
+			l = append(l, lead+fg(cMute).Render(part))
 		}
 	}
 	return l

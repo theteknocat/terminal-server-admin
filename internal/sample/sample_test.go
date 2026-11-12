@@ -106,23 +106,81 @@ func TestInstallFixture(t *testing.T) {
 func TestEnsure(t *testing.T) {
 	root := t.TempDir()
 	var sb strings.Builder
-	if ok, _ := Ensure(root, "/tmp/tsa-test", &sb); ok {
-		t.Fatal("installed from a test binary")
+	if got, _ := Ensure(root, "/tmp/tsa-test", &sb); got != "" {
+		t.Fatal("acted from a test binary")
 	}
-	if ok, err := Ensure(root, binPath, &sb); !ok || err != nil {
-		t.Fatalf("first run: %v %v", ok, err)
+	if got, err := Ensure(root, binPath, &sb); got != "installed" || err != nil {
+		t.Fatalf("first run: %q %v", got, err)
 	}
-	if ok, _ := Ensure(root, binPath, &sb); ok {
-		t.Fatal("installed twice")
+	if got, _ := Ensure(root, binPath, &sb); got != "" {
+		t.Fatalf("acted twice: %q", got)
+	}
+	tp := filepath.Join(root, unitDir, "tsa-sample.timer")
+	os.WriteFile(tp, []byte("old schedule"), 0o644)
+	if got, _ := Ensure(root, binPath, &sb); got != "updated" {
+		t.Fatalf("stale unit: %q", got)
+	}
+	if b, _ := os.ReadFile(tp); string(b) != timer {
+		t.Fatal("timer not rewritten")
 	}
 	Remove(root, &sb)
-	if ok, _ := Ensure(root, binPath, &sb); ok {
+	if got, _ := Ensure(root, binPath, &sb); got != "" {
 		t.Fatal("reinstalled after remove")
 	}
 	Install(root, &sb) // explicit install clears the marker
 	Remove(root, &sb)
 	os.Remove(filepath.Join(root, offFile))
-	if ok, _ := Ensure(root, binPath, &sb); !ok {
+	if got, _ := Ensure(root, binPath, &sb); got != "installed" {
 		t.Fatal("no install once the marker is gone")
+	}
+}
+
+func TestNotable(t *testing.T) {
+	var rows []Row
+	base := int64(1_000_000)
+	for i := 0; i < 30; i++ {
+		r := Row{T: base + int64(i)*60, Mem: 200, FPM: 3, Reqs: 50}
+		if i >= 5 && i < 9 { // 4 min at the worker limit
+			r.FPM = 6
+		}
+		if i == 12 { // one bad minute
+			r.E5xx, r.Reqs = 20, 60
+		}
+		if i == 14 || i == 15 {
+			r.Mem = 60
+		}
+		rows = append(rows, r)
+	}
+	rows = append(rows[:20:20], rows[25:]...) // a 5-minute hole after row 19 -> 6 min gap
+	got := Notable(rows, 6, 1)
+	text := ""
+	for _, e := range got {
+		text += e.Text + "\n"
+	}
+	for _, want := range []string{"php-fpm at 6/6 workers for 4 min", "20 server errors", "memory under 100 MB for 2 min (low 60 MB)", "no samples for 6 min"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+	if len(got) != 4 {
+		t.Errorf("events: %d\n%s", len(got), text)
+	}
+}
+
+func TestDB(t *testing.T) {
+	if r, c, l := parseDB("Innodb_row_lock_current_waits\t2\nThreads_connected\t7\nThreads_running\t3\n"); r != 3 || c != 7 || l != 2 {
+		t.Fatalf("parse: %d %d %d", r, c, l)
+	}
+	old := dbQuery
+	defer func() { dbQuery = old }()
+	dbQuery = func() (int, int, int, int) { return -1, 0, 0, 0 }
+	d := Default(t.TempDir())
+	d.NoDB = false
+	r, err := Run(d, time.Now())
+	if err != nil || r.DB != -1 {
+		t.Fatalf("db down not recorded: %+v %v", r, err)
+	}
+	if r, _ := Run(Default(t.TempDir()), time.Now()); r.DB != 0 {
+		t.Fatal("fixture run queried the database")
 	}
 }

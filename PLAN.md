@@ -405,6 +405,12 @@ Features, none started:
      snapshots, restarts), automatic "suspects" correlation (for example max_children at 14:02 + 5xx spike 14:02-14:09 + slowest
      URL), and copy-as-text to hand the window to Claude. History starts the day the recorder is installed.
   Open: recorder must stay light (tight RAM); show a "recorder running since" status and a way to turn it off.
+  Decided 2026-11-11: no separate screen. The Overview's Health card shows it: problems only when present (a service not active,
+  a certificate expired/expiring/invalid, a site error or missing webroot; disabled sites are no longer mentioned), then 24 h
+  graphs (5xx, php-fpm workers, free memory) and the notable events (`sample.Notable`: workers at the limit, memory under 100 MB,
+  5xx bursts, load over 2x CPUs, gaps in the data). BUILT (steps 3 and 6 in first form; `--demo` has a made-up incident). The sampler also records MariaDB threads running/connected and row-lock waits (2026-11-11) so history exists for the database screen; the card does not show them yet. Launching the installed binary also rewrites changed units; sampler code changes need no step (the timer starts the installed binary each minute). Still to do:
+  trigger snapshots, a large zoomable modal view (decided over two-row graphs), a window picker / drill-down on the card, sar data, the sysstat-missing note, setup steps for journald and
+  request timings.
 - Databases: MariaDB list and backup freshness.
 - Umami / Docker status (`docker` needs root, which the app has).
 - Overview: latest-backup age (dropped from the Overview build).

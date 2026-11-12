@@ -35,6 +35,7 @@ WantedBy=timers.target
 // The units run /usr/local/bin/tsa, so install the binary there first.
 func Install(root string, out io.Writer) error {
 	dir := filepath.Join(root, unitDir)
+	_, had := os.Stat(filepath.Join(dir, "tsa-sample.timer"))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -49,7 +50,11 @@ func Install(root string, out io.Writer) error {
 		return nil
 	}
 	_, _ = exec.Command("restorecon", "-R", unitDir).Output() // best effort: SELinux label
-	return systemctl(out, [][]string{{"daemon-reload"}, {"enable", "--now", "tsa-sample.timer"}})
+	steps := [][]string{{"daemon-reload"}, {"enable", "--now", "tsa-sample.timer"}}
+	if had == nil { // replacing a running timer: restart it so the new schedule applies
+		steps = append(steps, []string{"restart", "tsa-sample.timer"})
+	}
+	return systemctl(out, steps)
 }
 
 // Remove stops and disables the timer and deletes the units (collected samples stay in /var/lib/tsa).
@@ -83,20 +88,27 @@ func systemctl(out io.Writer, steps [][]string) error {
 	return nil
 }
 
-// Ensure installs the timer on first run: only when exe is the installed binary (so test builds in /tmp
-// change nothing), the units are not there yet, and the user has not removed the timer on purpose.
-// It reports whether it installed.
-func Ensure(root, exe string, out io.Writer) (bool, error) {
+// Ensure keeps the timer in place on launch and returns what it did ("installed", "updated" or ""). It only acts when
+// exe is the installed binary (so test builds in /tmp change nothing) and the user has not removed the timer on purpose.
+// It installs when the units are missing and rewrites them when they differ from this build's (a new schedule, say).
+// The sampler code itself needs no update step: the timer starts /usr/local/bin/tsa fresh every minute.
+func Ensure(root, exe string, out io.Writer) (string, error) {
 	if r, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = r
 	}
 	if exe != binPath {
-		return false, nil
+		return "", nil
 	}
-	for _, p := range []string{offFile, filepath.Join(unitDir, "tsa-sample.timer")} {
-		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
-			return false, nil
-		}
+	if _, err := os.Stat(filepath.Join(root, offFile)); err == nil {
+		return "", nil
 	}
-	return true, Install(root, out)
+	cur, err := os.ReadFile(filepath.Join(root, unitDir, "tsa-sample.timer"))
+	if err != nil {
+		return "installed", Install(root, out)
+	}
+	svc, _ := os.ReadFile(filepath.Join(root, unitDir, "tsa-sample.service"))
+	if string(cur) == timer && string(svc) == service {
+		return "", nil
+	}
+	return "updated", Install(root, out)
 }

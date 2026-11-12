@@ -13,6 +13,7 @@ import (
 	"tsa/internal/certs"
 	"tsa/internal/firewall"
 	"tsa/internal/nginx"
+	"tsa/internal/sample"
 	"tsa/internal/sys"
 )
 
@@ -200,6 +201,8 @@ type App struct {
 	metrics     sys.Metrics
 	info        [][2]string
 	loadH, memH []float64
+	hist        []sample.Row // recorded health samples, last 24 h
+	histMax     int          // php-fpm worker limit
 	samples     int
 
 	rows         []row
@@ -269,8 +272,12 @@ type (
 		err  error
 	}
 	servicesMsg map[string]string
-	jobMsg      struct{ ev sys.Event }
-	editDone    struct {
+	samplesMsg  struct {
+		rows []sample.Row
+		max  int
+	}
+	jobMsg   struct{ ev sys.Event }
+	editDone struct {
 		row       row
 		orig, tmp string
 		renew     string // cert to renew after the config is applied ("" = none)
@@ -319,12 +326,24 @@ func (a *App) loadVhosts() tea.Cmd {
 func (a *App) loadCerts() tea.Cmd {
 	return func() tea.Msg { l, err := a.src.Certs(); return certsMsg{l, err} }
 }
+func (a *App) loadSamples() tea.Cmd {
+	if a.src.Samples == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		m := samplesMsg{rows: a.src.Samples()}
+		if a.src.FPMMax != nil {
+			m.max = a.src.FPMMax()
+		}
+		return m
+	}
+}
 func (a *App) loadServices() tea.Cmd {
 	return func() tea.Msg { return servicesMsg(a.src.Services()) }
 }
 
 func (a *App) Init() tea.Cmd {
-	return tea.Batch(tickCmd(), a.loadVhosts(), a.loadCerts(), a.loadServices())
+	return tea.Batch(tickCmd(), a.loadVhosts(), a.loadCerts(), a.loadServices(), a.loadSamples())
 }
 
 // note shows a short, passing message in a floating toast (see toast.go): refusals and plain information.
@@ -364,6 +383,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.tick%40 == 0 {
 			cmds = append(cmds, a.loadServices())
 		}
+		if a.tick%240 == 0 { // the sampler writes once a minute
+			cmds = append(cmds, a.loadSamples())
+		}
 		if a.lg != nil && a.lg.live && a.section == secLogs && a.tick%logPollEv == 0 {
 			cmds = append(cmds, a.pollLogs())
 		}
@@ -385,6 +407,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.certCur = min(a.certCur, max(0, len(a.certs)-1))
 	case servicesMsg:
 		a.services = m
+	case samplesMsg:
+		a.hist, a.histMax = m.rows, m.max
 	case logsMsg:
 		return a, a.onLogs(m)
 	case nsSettleMsg:

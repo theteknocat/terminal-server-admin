@@ -5,8 +5,10 @@ package sample
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -22,12 +24,16 @@ import (
 type Row struct {
 	T     int64   `json:"t"` // unix seconds
 	Load  float64 `json:"load"`
-	Mem   uint64  `json:"mem"`   // MemAvailable
-	Swap  uint64  `json:"swap"`  // swap in use
-	FPM   int     `json:"fpm"`   // php-fpm worker processes (the pool's children)
-	Conns int     `json:"conns"` // established TCP connections on ports 80 and 443
-	Reqs  int     `json:"reqs"`  // access lines since the previous sample
-	E5xx  int     `json:"e5xx"`  // of those, status 5xx
+	Mem   uint64  `json:"mem"`              // MemAvailable
+	Swap  uint64  `json:"swap"`             // swap in use
+	FPM   int     `json:"fpm"`              // php-fpm worker processes (the pool's children)
+	Conns int     `json:"conns"`            // established TCP connections on ports 80 and 443
+	Reqs  int     `json:"reqs"`             // access lines since the previous sample
+	E5xx  int     `json:"e5xx"`             // of those, status 5xx
+	DB    int     `json:"db,omitempty"`     // MariaDB: 1 answered, -1 did not answer in time, absent = no MariaDB (or a fixture run)
+	DBRun int     `json:"dbrun,omitempty"`  // Threads_running
+	DBCon int     `json:"dbcon,omitempty"`  // Threads_connected
+	DBLck int     `json:"dblock,omitempty"` // InnoDB row lock waits happening now
 }
 
 // Keep is how many days of sample files are kept.
@@ -37,11 +43,14 @@ const Keep = 30
 const maxRead = 32 << 20
 
 // Dirs are the places Run touches; Root prefixes all of them (fixtures).
-type Dirs struct{ Root, Data, Logs, Proc string }
+type Dirs struct {
+	Root, Data, Logs, Proc string
+	NoDB                   bool // skip the MariaDB query (fixtures)
+}
 
 // Default is the live server.
 func Default(root string) Dirs {
-	return Dirs{Root: root, Data: "/var/lib/tsa", Logs: "/var/log/nginx", Proc: "/proc"}
+	return Dirs{Root: root, Data: "/var/lib/tsa", Logs: "/var/log/nginx", Proc: "/proc", NoDB: root != ""}
 }
 
 func (d Dirs) p(s string) string { return filepath.Join(d.Root, s) }
@@ -58,6 +67,9 @@ func Run(d Dirs, now time.Time) (Row, error) {
 	r.FPM = countFPM(proc)
 	r.Conns = countConns(proc)
 	r.Reqs, r.E5xx = countLogs(filepath.Join(data, "state.json"), d.p(d.Logs))
+	if !d.NoDB {
+		r.DB, r.DBRun, r.DBCon, r.DBLck = dbQuery()
+	}
 
 	line, _ := json.Marshal(r)
 	f, err := os.OpenFile(filepath.Join(data, "samples-"+now.Format("20060102")+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -174,4 +186,42 @@ func prune(dir string, now time.Time) {
 			_ = os.Remove(p)
 		}
 	}
+}
+
+// dbQuery asks MariaDB for three status counters over the root socket (no password). It gives up after 5 s,
+// so a clogged server cannot hang the sampler; that itself is recorded (db = -1).
+// ponytail: one client process per run; a persistent connection would be cheaper but is more to keep alive.
+var dbQuery = func() (state, run, con, lock int) {
+	if _, err := exec.LookPath("mariadb"); err != nil {
+		return 0, 0, 0, 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "mariadb", "-N", "-B", "-e",
+		"SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_running','Threads_connected','Innodb_row_lock_current_waits')").Output()
+	if err != nil {
+		return -1, 0, 0, 0
+	}
+	run, con, lock = parseDB(string(out))
+	return 1, run, con, lock
+}
+
+// parseDB reads the "name<TAB>value" lines of SHOW GLOBAL STATUS.
+func parseDB(out string) (run, con, lock int) {
+	for _, ln := range strings.Split(out, "\n") {
+		f := strings.Fields(ln)
+		if len(f) != 2 {
+			continue
+		}
+		n, _ := strconv.Atoi(f[1])
+		switch f[0] {
+		case "Threads_running":
+			run = n
+		case "Threads_connected":
+			con = n
+		case "Innodb_row_lock_current_waits":
+			lock = n
+		}
+	}
+	return
 }
