@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"tsa/internal/certs"
+	"tsa/internal/db"
 	"tsa/internal/firewall"
 	"tsa/internal/logs"
 	"tsa/internal/nginx"
@@ -47,6 +48,7 @@ type Source struct {
 	Lookup       func(netip.Addr) firewall.Info    // owner and ranges of an address
 	History      func(ip string) []firewall.Record // a banned address's past bans and what triggered them (fail2ban database)
 	Firewall     func() firewall.Snapshot          // firewalld + fail2ban state
+	Databases    func() db.Snapshot                // MariaDB databases, their users and backups
 	PHPInfo      func() (string, []string)         // PHP version and loaded extensions
 	PHPFiles     func() []string                   // php.ini then the php.d files, as text, in load order
 	DNS          func(names []string) []string     // warnings; empty = fine
@@ -70,6 +72,7 @@ func newSource(o Opts) Source {
 		PHPIni:     func() nginx.PHPIni { return nginx.ParsePHPIni(phpFiles(o.Root)...) },
 		PHPFiles:   func() []string { return phpFiles(o.Root) },
 		Firewall:   realFirewall(o.Root),
+		Databases:  realDatabases(o.Root),
 		History:    realHistory(o.Root),
 		Lookup:     realLookup(o.Root),
 		PHPInfo: func() (string, []string) {
@@ -239,6 +242,7 @@ func demoSource() Source {
 			p := netip.PrefixFrom(ip, 24).Masked()
 			return firewall.Info{Owner: "Example Hosting Ltd (EXAMPLE-NET)", Country: "NL", ASN: "64500", ASName: "EXAMPLE-AS, NL", Registered: netip.PrefixFrom(ip, 20).Masked(), Announced: p}
 		},
+		Databases: demoDatabases,
 		Firewall: func() firewall.Snapshot {
 			return firewall.Snapshot{Notes: map[string]firewall.Note{},
 				Zone: firewall.Zone{Name: "public"},

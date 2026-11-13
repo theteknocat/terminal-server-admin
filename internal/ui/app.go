@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/certs"
+	"tsa/internal/db"
 	"tsa/internal/firewall"
 	"tsa/internal/nginx"
 	"tsa/internal/sample"
@@ -37,13 +38,14 @@ const (
 	secPHP
 	secLogs
 	secFirewall
+	secDatabases
 )
 
 var sections = []struct {
 	name, icon string
 	ready      bool
 }{
-	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "◇", true}, {"Logs", "▥", true}, {"Firewall", "▦", true},
+	{"Overview", "◈", true}, {"Sites", "▤", true}, {"Certificates", "◆", true}, {"PHP Settings", "◇", true}, {"Logs", "▥", true}, {"Firewall", "▦", true}, {"Databases", "▣", true},
 }
 
 type statKind int
@@ -224,6 +226,12 @@ type App struct {
 	phpScroll    int
 	ovScroll     int // Overview: lines scrolled off the top
 	fw           *firewall.Snapshot
+	dbs          *db.Snapshot // Databases screen data (nil until loaded)
+	dbLoading    bool
+	dbCur        int
+	dbPane       int // Databases: 0 = the list has the keyboard, 1 = the backups below it
+	bkCur        int // selected backup of the selected database
+	dbTop, bkTop int // first visible row of each list
 	fwScroll     int
 	fwCur        int  // selected row of the Bans list
 	fwFollow     bool // scroll so the selected ban is visible
@@ -445,6 +453,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fwMsg:
 		a.fwStore(m)
 		return a, nil
+	case dbMsg:
+		a.dbStore(m)
+		return a, nil
 	case banHistMsg:
 		a.onBanDetail(m.ip, func(d *banDetail) { d.recs, d.recsDone = m.recs, true })
 		return a, nil
@@ -457,7 +468,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case editDone:
 		return a, a.onEdited(m)
 	case tea.MouseMsg:
-		return a, tea.Batch(a.onMouse(m), a.ensureLogs(), a.ensureFirewall())
+		return a, tea.Batch(a.onMouse(m), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases())
 	case tea.KeyMsg:
 		if m.String() == "f1" && a.modal == nil && a.pager == nil {
 			a.openHelp()
@@ -505,7 +516,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, a.logsSearchKey(m)
 			}
 		}
-		return a, tea.Batch(a.onKey(m.String()), a.ensureLogs(), a.ensureFirewall())
+		return a, tea.Batch(a.onKey(m.String()), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases())
 	}
 	return a, nil
 }
@@ -571,9 +582,16 @@ func (a *App) onKey(k string) tea.Cmd {
 		a.clearFwSearch()
 		return nil
 	}
+	if a.section == secDatabases && a.dbPane == 1 && (k == "esc" || k == "left" || k == "h") { // first back to the databases list
+		a.dbPane = 0
+		return nil
+	}
 	if k == "esc" || k == "left" || k == "h" {
 		a.focus = focusMenu
 		return nil
+	}
+	if a.section == secDatabases && (k == "tab" || k == "shift+tab") { // the Databases screen uses Tab for its two lists
+		return a.dbKey(k)
 	}
 	if k == "tab" || k == "shift+tab" { // between the focus stops of the screen (nothing when it has fewer than two)
 		a.cycleStops(k == "shift+tab")
@@ -602,6 +620,8 @@ func (a *App) onKey(k string) tea.Cmd {
 			return a.openNewSite()
 		case "D":
 			return a.openDelete()
+		case "d":
+			a.openDBPicker()
 		}
 	case secOverview:
 		switch k {
@@ -628,6 +648,8 @@ func (a *App) onKey(k string) tea.Cmd {
 		return a.phpKey(k)
 	case secFirewall:
 		return a.fwKey(k)
+	case secDatabases:
+		return a.dbKey(k)
 	}
 	return nil
 }

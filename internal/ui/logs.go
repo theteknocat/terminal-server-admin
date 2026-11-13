@@ -1161,6 +1161,9 @@ type picker struct {
 	pick     func(i int) tea.Cmd
 	moved    func(i int) // optional: called when the highlight moves (live preview)
 	onEsc    func()      // optional: called when dismissed with esc
+	enter    string      // optional: what enter does, for the hint (default "select")
+	lead     string      // optional: a line above the items, e.g. "Select site for"; name follows it
+	name     string      // the name lead refers to: on the same line if it fits, else its own line, cut with … to fit
 }
 
 func (a *App) openSitePicker() {
@@ -1238,7 +1241,11 @@ func (a *App) pickerKey(k string) tea.Cmd {
 
 func (a *App) pickerView() string {
 	p := a.picker
-	rows := max(3, min(len(p.items), a.h-12))
+	introRows := 0
+	if p.lead != "" {
+		introRows = 3 // at most lead + name + blank
+	}
+	rows := max(3, min(len(p.items), a.h-12-introRows))
 	if p.sel < p.top {
 		p.top = p.sel
 	}
@@ -1249,17 +1256,33 @@ func (a *App) pickerView() string {
 	for _, it := range p.items {
 		w = max(w, lipgloss.Width(it))
 	}
-	w = max(w+8, 40) // the dialog is at least 40 wide; the selection bar fills it
+	enter := p.enter
+	if enter == "" {
+		enter = "select"
+	}
+	hints := hs("0:enter "+enter, "0:esc cancel") // priority 0: hint rows under 50 wide keep only those (the arrows are obvious)
+	w = max(w+8, 40, lipgloss.Width(p.title)+8)   // at least 40 wide, and as wide as the title; the selection bar fills it
+	w = min(w, max(24, a.w-4))                    // but never wider than the screen
 	var l []string
+	if p.lead != "" {
+		in := w - 4
+		if line := p.lead + " " + p.name; lipgloss.Width(line) <= in {
+			l = append(l, fg(cMute).Render(p.lead)+" "+fg(cText).Bold(true).Render(p.name))
+		} else {
+			l = append(l, fg(cMute).Render(p.lead), fg(cText).Bold(true).Render(trunc(p.name, in)))
+		}
+		l = append(l, "")
+	}
 	for i := p.top; i < min(len(p.items), p.top+rows); i++ {
-		line := "  " + fg(cText).Render(p.items[i])
+		it := trunc(p.items[i], w-6)
+		line := "  " + fg(cText).Render(it)
 		if i == p.sel {
-			line = onBg(fg(cText).Bold(true).Render("▌ "+p.items[i]), w-4, cSelBg)
+			line = onBg(fg(cText).Bold(true).Render("▌ "+it), w-4, cSelBg)
 		}
 		l = append(l, tag(i)+line)
 	}
 	l = append(l, "")
-	l = append(l, hintLines(hs("1:↑/↓ choose", "1:enter select", "0:esc cancel"), w-4, "")...)
+	l = append(l, hintLines(hints, w-4, "")...)
 	l, a.dz = harvest(l)
 	return frame(p.title, l, w, len(l)+2, cAccent, cAccent)
 }

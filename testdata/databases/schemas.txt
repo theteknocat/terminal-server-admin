@@ -1,0 +1,3 @@
+information_schema	utf8mb3	80	212992
+mementopoodles	utf8mb4	329	72000000
+mysql	latin1	31	6700000

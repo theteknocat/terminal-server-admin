@@ -6,8 +6,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// nerdIcons are Nerd Font glyphs for the menu sections, in the order of `sections`: dashboard, globe, lock, PHP, list, shield.
-var nerdIcons = []string{"", "", "", "", "", ""}
+// nerdIcons are Nerd Font glyphs for the menu sections, in the order of `sections`: dashboard, globe, lock, PHP, list, shield, database.
+var nerdIcons = []string{"", "", "", "", "", "", ""}
 
 // configPath is where UI choices are kept as key=value lines (one admin, one server: not per user).
 const configPath = "/etc/tsa/config"

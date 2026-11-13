@@ -223,7 +223,13 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 		}
 		a.focus = focusContent
 		switch a.section {
-		case secOverview, secSites, secCerts, secLogs, secPHP, secFirewall:
+		case secOverview, secSites, secCerts, secLogs, secPHP, secFirewall, secDatabases:
+			if i, ok := a.zones[m.Y-4]; ok && a.section == secDatabases { // the wheel scrolls the list under the pointer
+				a.dbPane = 0
+				if i >= dbBkTag {
+					a.dbPane = 1
+				}
+			}
 			return key("up", "down", wheelStep)
 		}
 		return nil
@@ -248,6 +254,12 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 		a.siteCur = i
 	case secCerts:
 		a.certCur = i
+	case secDatabases:
+		if i >= dbBkTag {
+			a.bkCur, a.dbPane = i-dbBkTag, 1
+		} else {
+			a.dbCur, a.bkCur, a.dbPane = i, 0, 0
+		}
 	case secLogs:
 		if a.lg != nil {
 			a.lg.cur = i

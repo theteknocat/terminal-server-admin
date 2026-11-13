@@ -318,7 +318,7 @@ func (a *App) sitesLines(w int) []string {
 	if r.CertName != "" {
 		l = append(l, kv(" Certificate", fmt.Sprintf("%s (%dd left)", r.CertName, r.days), 14))
 	}
-	return l
+	return append(l, a.siteDBLine(r.Domain))
 }
 
 func orDash(s string) string {
