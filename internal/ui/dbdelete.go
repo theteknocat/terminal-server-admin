@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -144,7 +145,7 @@ func (a *App) dbdPress(i int) tea.Cmd {
 	a.dbd = nil
 	var script, show []string
 	if backupFirst {
-		script = append(script, db.DumpScript(dbBackupRoot, g.d.Name, g.d.Bytes))
+		script = append(script, db.DumpScript(dbBackupRoot, g.d.Name, g.d.Bytes, time.Now()))
 		show = append(show, "mariadb-dump "+g.d.Name+" > "+dbBackupRoot+"/"+db.TsaDir+"/"+g.d.Name+"/…")
 	}
 	script = append(script, db.DeleteScript(dbBackupRoot, spec))

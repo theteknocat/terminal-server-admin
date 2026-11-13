@@ -156,15 +156,15 @@ func (a *App) footer() string {
 	case a.section == secFirewall:
 		items = append(append(append([]string{}, scroll...), "1:space/enter expand or collapse", "2:a allow an IP", "2:b block address/range", "2:tab next box"), tail...)
 	case a.section == secDatabases && a.dbPane == 1:
-		items = append([]string{"1:↑/↓ select", "1:enter download", "1:tab databases", "1:esc databases", "2:pgup/pgdn page"}, tail...)
+		items = append([]string{"1:↑/↓ select", "1:enter download", "1:i restore", "1:tab databases", "1:esc databases", "2:pgup/pgdn page"}, tail...)
 	case a.section == secDatabases:
-		items = append([]string{"1:↑/↓ select", "1:tab backups", "1:b back up", "1:n new", "1:s link site", "2:D delete", "1:esc menu", "2:pgup/pgdn page"}, tail...)
+		items = append([]string{"1:↑/↓ select", "1:tab backups", "1:e export", "2:i import", "1:n new", "1:s link site", "2:D delete", "1:esc menu", "2:pgup/pgdn page"}, tail...)
 	case a.section == secPHP:
 		items = append(append(append([]string{}, scroll...), "1:space/enter show or hide extensions", "1:e edit defaults"), tail...)
 	case a.section == secLogs:
 		items = append(append(append([]string{}, nav...), "1:enter details", "1:/ search", "2:a/e source", "3:d 444", "2:2-5 status", "2:l choose log", "2:B block IP", "2:L live", "3:c clear"), tail...)
 	case a.section == secSites:
-		items = append([]string{"1:↑/↓ select", "1:enter settings", "1:n new site", "2:d databases", "2:b back up", "2:D delete", "2:v view/edit", "2:space enable/disable", "3:o last output"}, tail...)
+		items = append([]string{"1:↑/↓ select", "1:enter settings", "1:n new site", "2:d databases", "2:e export db", "2:D delete", "2:v view/edit", "2:space enable/disable", "3:o last output"}, tail...)
 	case a.section == secOverview:
 		items = append(append([]string{}, scroll...), append([]string{"1:enter health history"}, tail...)...)
 	default:

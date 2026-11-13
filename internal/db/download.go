@@ -9,15 +9,16 @@ import (
 	"time"
 )
 
-// DownloadsDir is the folder in the sudo user's home that downloads are staged in, for them to scp.
-const DownloadsDir = "tsa-downloads"
+// TransferDir is the folder in the sudo user's home for moving files both ways: downloads are staged there for them to scp,
+// and .sql/.sql.gz files they scp there are offered for import.
+const TransferDir = "tsa-transfer"
 
 // DownloadDirsFile lists every staging folder ever used, so the sampler can sweep them without scanning homes.
 const DownloadDirsFile = "/var/lib/tsa/download-dirs"
 
 var safePath = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`) // nothing that needs quoting in a shell
 
-// StageScript copies a backup into <home>/tsa-downloads as the user (mode 600, folder 700) and records the folder for
+// StageScript copies a backup into <home>/tsa-transfer as the user (mode 600, folder 700) and records the folder for
 // the sweep. The home folder belongs to the user who ran sudo, so nobody else can plant a symlink there.
 func StageScript(root, src, home, user string) (string, error) {
 	src, home = filepath.Clean(src), filepath.Clean(home)
@@ -29,7 +30,7 @@ func StageScript(root, src, home, user string) (string, error) {
 	case !ValidUser(user) || user == "root":
 		return "", fmt.Errorf("user %q can't receive downloads", user)
 	}
-	d := home + "/" + DownloadsDir
+	d := home + "/" + TransferDir
 	return fmt.Sprintf(`set -e
 d=%[1]s
 [ ! -L "$d" ] || { echo "Refusing: $d is a symlink"; exit 1; }
@@ -49,7 +50,7 @@ func SweepDownloads(listFile string, now time.Time) (removed int) {
 		return 0
 	}
 	for _, dir := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if !strings.HasSuffix(dir, "/"+DownloadsDir) {
+		if !strings.HasSuffix(dir, "/"+TransferDir) {
 			continue
 		}
 		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {

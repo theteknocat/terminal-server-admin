@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/muesli/termenv"
@@ -12,44 +11,8 @@ import (
 	"tsa/internal/db"
 )
 
-// askBackupNow confirms a dump of one database into tsa's own short-lived folder.
-func (a *App) askBackupNow(d db.DB) {
-	if !a.canWrite() {
-		a.note("Writes are disabled in --dry-run / fixture mode")
-		return
-	}
-	if d.Orphan || !db.ValidName(d.Name) {
-		a.note("Nothing to back up")
-		return
-	}
-	a.modal = &modal{title: "Back up " + d.Name + "?", buttons: []string{"Back up", "Cancel"},
-		body: []string{"Dumps " + d.Name + " (" + humanBytes(uint64(d.Bytes)) + ") into", dbBackupRoot + "/" + db.TsaDir + "/" + d.Name + "/.", "",
-			fg(cAmber).Render("tsa's backups are deleted after 24 h: download it to keep it.")},
-		pick: func(i int) tea.Cmd {
-			if i != 0 {
-				return nil
-			}
-			name := d.Name
-			return a.run(jobSpec{title: "Back up " + name, target: "db:" + name, okMsg: "Backed up " + name,
-				script: db.DumpScript(dbBackupRoot, name, d.Bytes), show: "mariadb-dump " + name + " | gzip > " + dbBackupRoot + "/" + db.TsaDir + "/" + name + "/…",
-				onOK: func() tea.Cmd {
-					if a.opts.Demo && a.dbs != nil { // the demo data is fixed: add the dump by hand
-						for i := range a.dbs.DBs {
-							if a.dbs.DBs[i].Name == name {
-								b := db.Backup{File: "tsa_" + name + time.Now().Format("_2006-01-02_15h04m05") + ".sql.gz", Period: db.TsaDir, Time: time.Now(), Size: d.Bytes / 25}
-								a.dbs.DBs[i].Backups = append([]db.Backup{b}, a.dbs.DBs[i].Backups...)
-							}
-						}
-						return nil
-					}
-					a.dbs = nil
-					return a.loadDatabases()
-				}})
-		}}
-}
-
-// siteBackup is b on the Sites screen: back up the site's database, choosing first when it has several.
-func (a *App) siteBackup() {
+// siteExport is e on the Sites screen: export the site's database, choosing first when it has several.
+func (a *App) siteExport() {
 	if len(a.rows) == 0 || a.dbs == nil {
 		return
 	}
@@ -66,15 +29,15 @@ func (a *App) siteBackup() {
 	case 0:
 		a.note("No database linked to " + site + " (d to link one)")
 	case 1:
-		a.askBackupNow(mine[0])
+		a.askExport(mine[0])
 	default:
 		items := make([]string, len(mine))
 		for i, d := range mine {
 			items[i] = d.Name
 		}
-		a.picker = &picker{title: "Back up database", lead: "Select database for", name: site, enter: "back up", items: items, pick: func(i int) tea.Cmd {
+		a.picker = &picker{title: "Export database", lead: "Select database for", name: site, enter: "export", items: items, pick: func(i int) tea.Cmd {
 			a.picker = nil
-			a.askBackupNow(mine[i])
+			a.askExport(mine[i])
 			return nil
 		}}
 	}
@@ -113,7 +76,7 @@ func (a *App) askDownload(d db.DB, b db.Backup) {
 		a.alert("Can't stage a download", err.Error())
 		return
 	}
-	dest := home + "/" + db.DownloadsDir + "/" + b.File
+	dest := home + "/" + db.TransferDir + "/" + b.File
 	a.modal = &modal{title: "Download backup", buttons: []string{"Copy to my home", "Cancel"},
 		body: []string{b.File, humanBytes(uint64(b.Size)) + ", " + b.Time.Format("2006-01-02 15:04"), "",
 			"Copies it to " + filepath.Dir(dest) + " (yours, mode 600),", "then shows the command to fetch it.",

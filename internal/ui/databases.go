@@ -125,9 +125,19 @@ func (a *App) dbKey(k string) tea.Cmd {
 		} else if nb > 0 {
 			a.dbPane = 1
 		}
-	case "b":
+	case "e":
 		if a.dbPane == 0 && n > 0 {
-			a.askBackupNow(a.dbs.DBs[a.dbCur])
+			a.askExport(a.dbs.DBs[a.dbCur])
+		}
+	case "i":
+		if n == 0 {
+			break
+		}
+		d := a.dbs.DBs[a.dbCur]
+		if a.dbPane == 1 && !d.Orphan { // restore the selected backup
+			a.askImport(d, importable{backupPath(d, d.Backups[a.bkCur]), backupLabel(d.Backups[a.bkCur])})
+		} else if a.dbPane == 0 {
+			a.openImport(d)
 		}
 	case "r":
 		a.dbs = nil

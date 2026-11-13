@@ -97,7 +97,7 @@ func TestDumpAndDelete(t *testing.T) {
 	if b, ok := ParseBackup(Entry{"tsa_shop_2026-11-12_23h05m10.sql.gz", 1}); !ok || b.Period != "tsa" || b.Time.Minute() != 5 {
 		t.Fatalf("tsa dump name: %+v %v", b, ok)
 	}
-	if s := DumpScript("/b", "shop", 100<<20); !strings.Contains(s, "mariadb-dump --single-transaction") || !strings.Contains(s, "/b/tsa/shop") || !strings.Contains(s, "-gt 35840 ]") || !strings.Contains(s, "setfacl --set-file=-") {
+	if s := DumpScript("/b", "shop", 100<<20, time.Now()); !strings.Contains(s, "mariadb-dump --single-transaction") || !strings.Contains(s, "/b/tsa/shop") || !strings.Contains(s, "-gt 35840 ]") || !strings.Contains(s, "setfacl --set-file=-") {
 		t.Fatalf("dump script:\n%s", s)
 	}
 	if (DeleteSpec{Name: "a-b"}).Validate() == nil || (DeleteSpec{Name: "x", Users: []string{"u'@h"}}).Validate() == nil {
@@ -147,11 +147,11 @@ func TestDownloads(t *testing.T) {
 		t.Fatal("root has no staging folder")
 	}
 	s, err := StageScript("/b", "/b/daily/x/daily_x_2026-11-12_03h00m_Thursday.sql.gz", "/home/peter", "peter")
-	if err != nil || !strings.Contains(s, "install -m 600 -o peter") || !strings.Contains(s, "d=/home/peter/tsa-downloads") {
+	if err != nil || !strings.Contains(s, "install -m 600 -o peter") || !strings.Contains(s, "d=/home/peter/tsa-transfer") {
 		t.Fatalf("%v\n%s", err, s)
 	}
 	home := t.TempDir()
-	dir := home + "/" + DownloadsDir
+	dir := home + "/" + TransferDir
 	os.MkdirAll(dir, 0o700)
 	old, fresh := dir+"/old.sql.gz", dir+"/new.sql.gz"
 	os.WriteFile(old, nil, 0o600)
@@ -166,5 +166,27 @@ func TestDownloads(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatal("fresh copy should stay")
+	}
+}
+
+func TestImportScript(t *testing.T) {
+	if _, err := ImportScript("/b", "shop", "utf8mb4", "/home/peter/x.txt", 1, time.Now()); err == nil {
+		t.Fatal("only .sql/.sql.gz")
+	}
+	if _, err := ImportScript("/b", "shop", "utf8mb4; drop", "/home/peter/x.sql", 1, time.Now()); err == nil {
+		t.Fatal("charset must be checked")
+	}
+	s, err := ImportScript("/b", "shop", "utf8mb4", "/home/peter/tsa-transfer/a.sql.gz", 1<<20, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dump, drop := strings.Index(s, "mariadb-dump"), strings.Index(s, "DROP DATABASE")
+	for _, want := range []string{"zcat \"$f\"", "/^(CREATE DATABASE|USE )/d", "CREATE DATABASE `shop` CHARACTER SET utf8mb4", "[ ! -L \"$f\" ]"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+	if dump < 0 || drop < dump {
+		t.Error("the backup must come before the drop")
 	}
 }

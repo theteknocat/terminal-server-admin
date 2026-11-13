@@ -237,41 +237,82 @@ func TestDeleteDatabase(t *testing.T) {
 	}
 }
 
-// Back up now and download in the demo: b adds a tsa dump; enter on a backup stages it and shows the scp command.
-func TestBackupAndDownload(t *testing.T) {
+// Download in the demo: enter on an existing backup stages it and shows the scp command; e on Sites exports the site's database.
+func TestDownloadAndSiteExport(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.section, a.focus = secDatabases, focusContent
 	a.Update(a.ensureDatabases()())
-	n := len(a.dbs.DBs[0].Backups)
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
-	if a.modal == nil || !strings.Contains(ansi.Strip(a.View()), "deleted after 24 h") {
-		t.Fatal("b should ask, warning about the 24 h life")
-	}
-	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	drive(a, cmd)
-	if b := a.dbs.DBs[0].Backups; len(b) != n+1 || b[0].Period != "tsa" {
-		t.Fatalf("no new tsa backup: %d → %d", n, len(b))
-	}
 	a.Update(tea.KeyMsg{Type: tea.KeyTab})
 	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if a.modal == nil || a.modal.title != "Download backup" {
 		t.Fatal("enter on a backup should offer the download")
 	}
 	checkFrame(t, a, "download")
-	_, cmd = a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	drive(a, cmd)
 	if a.modal == nil || a.modal.title != "Ready to download" || !strings.Contains(ansi.Strip(a.View()), "scp ") {
 		t.Fatalf("scp command not shown: %+v", a.modal)
 	}
-	// on the Sites screen, b backs up the site's linked database
 	a.modal = nil
 	a.section = secSites
 	for a.rows[a.siteCur].Domain != "mementopoodles.ca" {
 		a.siteCur++
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
-	if a.modal == nil || a.modal.title != "Back up mementopoodles?" {
-		t.Fatalf("Sites b: %+v", a.modal)
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
+	if a.modal == nil || a.modal.title != "Export mementopoodles?" {
+		t.Fatalf("Sites e: %+v", a.modal)
+	}
+}
+
+// Export and import in the demo: e stages a dump; i offers uploads and backups, and runs only once the name is typed.
+func TestExportImport(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.section, a.focus = secDatabases, focusContent
+	a.Update(a.ensureDatabases()())
+	runes := func(s string) tea.Cmd { _, c := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}); return c }
+	enter := func() tea.Cmd { _, c := a.Update(tea.KeyMsg{Type: tea.KeyEnter}); return c }
+	runes("e")
+	if a.modal == nil || a.modal.title != "Export mementopoodles?" {
+		t.Fatalf("e: %+v", a.modal)
+	}
+	drive(a, enter())
+	if a.modal == nil || a.modal.title != "Ready to download" {
+		t.Fatalf("export should end with the scp command: %+v", a.modal)
+	}
+	a.modal = nil
+	runes("i")
+	if a.picker == nil || !strings.Contains(a.picker.items[0], "tsa-transfer") {
+		t.Fatal("i should list the uploads first")
+	}
+	enter()
+	if a.modal == nil || a.modal.title != "Import into mementopoodles" {
+		t.Fatalf("import dialog: %+v", a.modal)
+	}
+	checkFrame(t, a, "import")
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "Replaces everything in mementopoodles") {
+		t.Fatalf("must say what it replaces:\n%s", v)
+	}
+	if cmd := enter(); cmd != nil || a.job != nil && strings.HasPrefix(a.job.title, "Import") {
+		t.Fatal("must not import before the name is typed")
+	}
+	if a.modal == nil {
+		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("i")})
+		enter()
+	}
+	runes("mementopoodles")
+	drive(a, enter())
+	if a.job == nil || a.job.title != "Import into mementopoodles" || a.job.running {
+		t.Fatalf("import did not run: %+v", a.job)
+	}
+	// i on a selected backup restores it (first close the finished job's progress dialog)
+	for i := 0; a.progressUp() && i < 3; i++ {
+		a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyTab})
+	runes("i")
+	if a.modal == nil || !strings.Contains(strings.Join(a.modal.body, " "), "From: tsa ") && !strings.Contains(strings.Join(a.modal.body, " "), "From: daily ") {
+		t.Fatalf("restore dialog: %+v", a.modal)
 	}
 }
