@@ -12,7 +12,7 @@ import (
 // Backup is one AutoMariaDBBackup dump (file name parsed, mtime is not trusted).
 type Backup struct {
 	File   string
-	Period string // daily, weekly or monthly
+	Period string // daily, weekly, monthly, or tsa (tsa's own short-lived dumps)
 	Time   time.Time
 	Size   int64
 }
@@ -52,7 +52,8 @@ type Entry struct {
 
 var system = map[string]bool{"information_schema": true, "performance_schema": true, "sys": true, "mysql": true}
 
-var backupRe = regexp.MustCompile(`^(daily|weekly|monthly)_.+_(\d{4}-\d{2}-\d{2})_(\d{2})h(\d{2})m_[^_]+\.sql\.gz$`)
+// backupRe matches AutoMariaDBBackup's daily_<db>_2026-11-12_03h00m_Thursday.sql.gz and tsa's tsa_<db>_2026-11-12_23h05m10.sql.gz.
+var backupRe = regexp.MustCompile(`^(daily|weekly|monthly|tsa)_.+_(\d{4}-\d{2}-\d{2})_(\d{2})h(\d{2})m(?:\d{2})?(?:_[^_.]+)?\.sql\.gz$`)
 
 // ParseBackup reads a dump file name; ok is false for anything else.
 func ParseBackup(e Entry) (Backup, bool) {
@@ -120,7 +121,7 @@ func Gather(run func(name string, args ...string) (string, error), list func(dir
 		byName[dbs[i].Name] = &dbs[i]
 	}
 	orphans := map[string]*DB{}
-	for _, period := range []string{"daily", "weekly", "monthly"} {
+	for _, period := range []string{"daily", "weekly", "monthly", TsaDir} {
 		dirs, err := list(backupRoot + "/" + period)
 		if err != nil {
 			continue

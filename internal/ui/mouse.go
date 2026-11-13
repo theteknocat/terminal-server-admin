@@ -181,6 +181,8 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 		return a.bdMouse(wheel, lx, ly, inDlg)
 	case a.dd != nil:
 		return a.ddMouse(wheel, lx, ly, inDlg)
+	case a.dbd != nil:
+		return a.dbdMouse(wheel, lx, ly, inDlg)
 	case a.pf != nil:
 		return a.pfMouse(wheel, lx, ly, inDlg)
 	case a.form != nil:

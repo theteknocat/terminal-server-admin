@@ -2,7 +2,10 @@ package db
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseBackup(t *testing.T) {
@@ -60,5 +63,78 @@ func TestLinks(t *testing.T) {
 	}
 	if len(ParseLinks("garbage")) != 0 {
 		t.Fatal("damaged file should be empty")
+	}
+}
+
+func TestCreate(t *testing.T) {
+	for s, ok := range map[string]bool{"shop": true, "shop_2": true, "a-b": false, "x;drop": false, "": false, "b`q": false} {
+		if ValidName(s) != ok {
+			t.Errorf("ValidName(%q) = %v", s, !ok)
+		}
+	}
+	if !ValidUser("peter-portfolio") || ValidUser("a'b") {
+		t.Error("ValidUser")
+	}
+	p, q := GenPassword(), GenPassword()
+	if len(p) != 24 || p == q {
+		t.Fatalf("GenPassword %q %q", p, q)
+	}
+	sql := CreateSQL("shop", "shop", "PW")
+	for _, want := range []string{"CREATE USER 'shop'@'127.0.0.1' IDENTIFIED BY 'PW'", "CREATE DATABASE `shop` CHARACTER SET utf8mb4", "GRANT ALL PRIVILEGES ON `shop`.* TO 'shop'@'127.0.0.1';"} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("missing %q in\n%s", want, sql)
+		}
+	}
+	if strings.Contains(sql, "GRANT OPTION") {
+		t.Error("must not grant GRANT OPTION")
+	}
+	if s := CreateScript("shop", "shop", "/run/tsa-x.sql"); strings.Contains(s, "PW") || !strings.Contains(s, `mariadb < "$f"`) {
+		t.Error("script must read the SQL file, never hold the password")
+	}
+}
+
+func TestDumpAndDelete(t *testing.T) {
+	if b, ok := ParseBackup(Entry{"tsa_shop_2026-11-12_23h05m10.sql.gz", 1}); !ok || b.Period != "tsa" || b.Time.Minute() != 5 {
+		t.Fatalf("tsa dump name: %+v %v", b, ok)
+	}
+	if s := DumpScript("/b", "shop", 100<<20); !strings.Contains(s, "mariadb-dump --single-transaction") || !strings.Contains(s, "/b/tsa/shop") || !strings.Contains(s, "-gt 35840 ]") || !strings.Contains(s, "setfacl --set-file=-") {
+		t.Fatalf("dump script:\n%s", s)
+	}
+	if (DeleteSpec{Name: "a-b"}).Validate() == nil || (DeleteSpec{Name: "x", Users: []string{"u'@h"}}).Validate() == nil {
+		t.Fatal("Validate let a bad name through")
+	}
+	s := DeleteScript("/b", DeleteSpec{Name: "shop", DropDB: true, Users: []string{"shop@127.0.0.1"}, Backups: true, KeepTsa: true})
+	for _, want := range []string{"DROP DATABASE `shop`", "DROP USER 'shop'@'127.0.0.1'", "rm -rf -- '/b/daily/shop'", `[ "$n" = 1 ]`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "/b/tsa/shop") {
+		t.Error("KeepTsa must keep the fresh dump")
+	}
+	if o := DeleteScript("/b", DeleteSpec{Name: "gone", Backups: true}); strings.Contains(o, "DROP") || !strings.Contains(o, `[ "$n" = 0 ]`) || !strings.Contains(o, "/b/tsa/gone") {
+		t.Errorf("orphan delete:\n%s", o)
+	}
+}
+
+func TestSweep(t *testing.T) {
+	root := t.TempDir()
+	dir := root + "/tsa/shop"
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.Local)
+	for _, n := range []string{"tsa_shop_2026-11-12_11h00m00.sql.gz", "tsa_shop_2026-11-13_09h00m00.sql.gz", "notes.txt"} {
+		os.WriteFile(dir+"/"+n, nil, 0o600)
+	}
+	os.MkdirAll(root+"/daily/shop", 0o700)
+	os.WriteFile(root+"/daily/shop/daily_shop_2026-01-01_03h00m_Thursday.sql.gz", nil, 0o600)
+	if n := Sweep(root, now); n != 1 {
+		t.Fatalf("removed %d, want 1 (the day-old dump)", n)
+	}
+	for _, keep := range []string{dir + "/tsa_shop_2026-11-13_09h00m00.sql.gz", dir + "/notes.txt", root + "/daily/shop/daily_shop_2026-01-01_03h00m_Thursday.sql.gz"} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("%s should stay", keep)
+		}
 	}
 }

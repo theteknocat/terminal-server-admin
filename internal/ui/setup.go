@@ -152,7 +152,7 @@ func (a *App) checkSetup(review bool) {
 // overlayUp is true while something is open over the screen or a job runs.
 func (a *App) overlayUp() bool {
 	return a.modal != nil || a.pager != nil || a.picker != nil || a.hv != nil || a.sd != nil || a.editor != nil || a.form != nil ||
-		a.pf != nil || a.dd != nil || a.bd != nil || a.ns != nil || a.showLog || a.progressUp() || a.busy()
+		a.pf != nil || a.dd != nil || a.dbd != nil || a.bd != nil || a.ns != nil || a.showLog || a.progressUp() || a.busy()
 }
 
 func (a *App) setupKey(k string) tea.Cmd {

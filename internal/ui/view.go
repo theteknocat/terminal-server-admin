@@ -52,6 +52,9 @@ func (a *App) View() string {
 	if a.dd != nil {
 		place(a.nm(a.ddView()))
 	}
+	if a.dbd != nil {
+		place(a.nm(a.dbdView()))
+	}
 	if a.bd != nil {
 		place(a.bdView())
 	}
@@ -155,7 +158,7 @@ func (a *App) footer() string {
 	case a.section == secDatabases && a.dbPane == 1:
 		items = append([]string{"1:↑/↓ select", "1:tab databases", "1:esc databases", "2:pgup/pgdn page"}, tail...)
 	case a.section == secDatabases:
-		items = append([]string{"1:↑/↓ select", "1:tab backups", "1:s link site", "1:esc menu", "2:pgup/pgdn page"}, tail...)
+		items = append([]string{"1:↑/↓ select", "1:tab backups", "1:n new", "1:s link site", "2:D delete", "1:esc menu", "2:pgup/pgdn page"}, tail...)
 	case a.section == secPHP:
 		items = append(append(append([]string{}, scroll...), "1:space/enter show or hide extensions", "1:e edit defaults"), tail...)
 	case a.section == secLogs:

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
+	"tsa/internal/db"
 	"tsa/internal/sample"
 	"tsa/internal/ui"
 )
@@ -39,6 +41,7 @@ func main() {
 		return
 	}
 	if *smp {
+		db.Sweep(filepath.Join(*root, "/var/backups/db"), time.Now()) // tsa's own dumps live 24 h
 		if _, err := sample.Run(sample.Default(*root), time.Now()); err != nil {
 			fmt.Fprintln(os.Stderr, "tsa --sample:", err)
 			os.Exit(1)

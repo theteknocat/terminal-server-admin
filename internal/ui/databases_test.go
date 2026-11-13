@@ -123,3 +123,116 @@ func TestPickerLongName(t *testing.T) {
 		}
 	}
 }
+
+// Creating a database in the demo: n, a name, Next, Create; the password shows once and never reaches the job output.
+func TestCreateDatabase(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.section, a.focus = secDatabases, focusContent
+	a.Update(a.ensureDatabases()())
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	if a.modal == nil || len(a.modal.inputs) != 2 {
+		t.Fatal("n should open the new database dialog")
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("mementopoodles")})
+	if r := a.modal.live(); r.ready {
+		t.Fatal("an existing database name must be refused")
+	}
+	for range "mementopoodles" {
+		a.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("shop")})
+	checkFrame(t, a, "new database")
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if a.modal == nil || !strings.Contains(a.modal.title, "shop") {
+		t.Fatal("Next should show the SQL review")
+	}
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "GRANT ALL PRIVILEGES ON `shop`.*") || !strings.Contains(v, "••••••") {
+		t.Fatalf("review should show the masked SQL:\n%s", v)
+	}
+	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	drive(a, cmd)
+	if a.modal == nil || a.modal.title != "Database created" {
+		t.Fatalf("password dialog not shown: %+v", a.modal)
+	}
+	var pw string
+	for _, l := range a.modal.body {
+		if s := strings.TrimSpace(ansi.Strip(l)); len(s) == 24 && !strings.Contains(s, " ") {
+			pw = s
+		}
+	}
+	if pw == "" {
+		t.Fatal("no password in the dialog")
+	}
+	if strings.Contains(strings.Join(a.job.lines, "\n"), pw) {
+		t.Fatal("the password must never be in the job output")
+	}
+	checkFrame(t, a, "password")
+	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if a.dbs.DBs[0].Name != "shop" {
+		t.Fatal("the new database should be listed")
+	}
+}
+
+// Deleting in the demo: D, the dialog describes it, buttons stay off until the name is typed, Delete only removes it.
+func TestDeleteDatabase(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.section, a.focus = secDatabases, focusContent
+	a.Update(a.ensureDatabases()())
+	pick := func(name string) {
+		for a.dbCur = 0; a.dbs.DBs[a.dbCur].Name != name; a.dbCur++ {
+		}
+	}
+	key := func(s string) tea.Cmd {
+		var m tea.KeyMsg
+		switch s {
+		case "tab", "right", "enter", "esc", "space":
+			m = map[string]tea.KeyMsg{"tab": {Type: tea.KeyTab}, "right": {Type: tea.KeyRight}, "enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc}, "space": spaceKey}[s]
+		default:
+			m = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+		}
+		_, cmd := a.Update(m)
+		return cmd
+	}
+	pick("lechiencollars")
+	key("D")
+	if a.dbd == nil {
+		t.Fatal("D should open the delete dialog")
+	}
+	checkFrame(t, a, "delete database")
+	v := ansi.Strip(a.View())
+	for _, want := range []string{"341 tables", "lechiencollars.ca (the link is removed)", "lechien@127.0.0.1", "Also delete its backups", "Backup and delete", "Delete only"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("missing %q:\n%s", want, v)
+		}
+	}
+	key("esc")
+	pick("scratch")
+	key("D")
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "empty (no tables)") && !strings.Contains(v, "3 tables") {
+		t.Fatalf("contents line missing:\n%s", v)
+	}
+	key("tab") // to the buttons without typing: nothing may run
+	key("right")
+	key("enter")
+	if a.dbd == nil || a.job != nil && a.job.title == "Delete database scratch" {
+		t.Fatal("must not delete before the name is typed")
+	}
+	a.dbd.at = 0 // back to the confirm field
+	a.dbd.focus()
+	key("scratch")
+	key("tab")
+	a.dbd.btn = 1 // Delete only
+	drive(a, key("enter"))
+	for _, d := range a.dbs.DBs {
+		if d.Name == "scratch" {
+			t.Fatal("scratch should be gone")
+		}
+	}
+	pick("princessfarms") // an orphan set: only its backups go
+	key("D")
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "Delete the backups of princessfarms") || strings.Contains(v, "Backup and delete") {
+		t.Fatalf("orphan dialog:\n%s", v)
+	}
+}

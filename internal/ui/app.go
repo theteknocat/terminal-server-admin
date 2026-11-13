@@ -219,6 +219,7 @@ type App struct {
 	php          *phpData
 	pf           *phpForm
 	dd           *delDlg     // the delete-site dialog
+	dbd          *dbDelDlg   // the delete-database dialog
 	nerd         bool        // Nerd Font icons in the menu
 	zones        map[int]int // content-pane screen line -> row index, from the last render (for clicks)
 	dz           map[int]int // the dialog being drawn: its clickable lines
@@ -499,6 +500,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if a.dd != nil {
 				return a, a.ddKey(m)
+			}
+			if a.dbd != nil {
+				return a, a.dbdKey(m)
 			}
 			if a.pf != nil {
 				return a, a.pfKey(m)

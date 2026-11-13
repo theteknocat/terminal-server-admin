@@ -129,6 +129,12 @@ func (a *App) dbKey(k string) tea.Cmd {
 		if a.dbPane == 0 && n > 0 {
 			a.openLinkPicker()
 		}
+	case "n":
+		a.openCreateDB()
+	case "D":
+		if a.dbPane == 0 {
+			a.openDBDelete()
+		}
 	}
 	return nil
 }
@@ -346,7 +352,7 @@ func (a *App) dbLines(w, h int) []string {
 	}
 	a.bkCur = min(a.bkCur, len(d.Backups)-1)
 	a.bkTop = follow(min(a.bkTop, max(0, len(d.Backups)-bkRows)), a.bkCur, bkRows)
-	count := fmt.Sprintf("%d kept by AutoMariaDBBackup", len(d.Backups))
+	count := fmt.Sprintf("%d", len(d.Backups))
 	if len(d.Backups) > bkRows {
 		count += fmt.Sprintf(" (%d-%d shown)", a.bkTop+1, min(len(d.Backups), a.bkTop+bkRows))
 	}
