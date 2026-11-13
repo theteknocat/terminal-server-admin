@@ -42,6 +42,9 @@ func main() {
 	}
 	if *smp {
 		db.Sweep(filepath.Join(*root, "/var/backups/db"), time.Now()) // tsa's own dumps live 24 h
+		if *root == "" {
+			db.SweepDownloads(db.DownloadDirsFile, time.Now()) // and so do the copies staged for download
+		}
 		if _, err := sample.Run(sample.Default(*root), time.Now()); err != nil {
 			fmt.Fprintln(os.Stderr, "tsa --sample:", err)
 			os.Exit(1)

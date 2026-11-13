@@ -119,8 +119,15 @@ func (a *App) dbKey(k string) tea.Cmd {
 			a.dbPane = 0
 		}
 	case "enter", "right", "l":
-		if nb > 0 {
+		if a.dbPane == 1 && k == "enter" {
+			d := a.dbs.DBs[a.dbCur]
+			a.askDownload(d, d.Backups[a.bkCur])
+		} else if nb > 0 {
 			a.dbPane = 1
+		}
+	case "b":
+		if a.dbPane == 0 && n > 0 {
+			a.askBackupNow(a.dbs.DBs[a.dbCur])
 		}
 	case "r":
 		a.dbs = nil

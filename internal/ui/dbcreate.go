@@ -124,14 +124,14 @@ func (a *App) createDB(name, user string) tea.Cmd {
 }
 
 // showPassword is the one time the password is on screen. c sends it to the clipboard with OSC 52, which the terminal
-// may or may not allow and never confirms, so the dialog says "sent", and Shift+drag selection is the fallback.
+// may or may not allow and never confirms, so the dialog says "sent", and selecting it by hand is the fallback.
 func (a *App) showPassword(name, user, pw string, sent bool) {
 	body := []string{"Database " + name + " and user " + user + "@" + db.AppHost + " are ready.", "",
 		fg(cMute).Render("Password (shown once, never saved):"), "", "  " + fg(cText).Bold(true).Render(pw), ""}
 	if sent {
 		body = append(body, fg(cGreen).Render("Sent to clipboard."))
 	} else {
-		body = append(body, fg(cMute).Render("c copies (if your terminal allows) · Shift+drag to select"))
+		body = append(body, fg(cMute).Render("c copies (if your terminal allows), or select it yourself"))
 	}
 	a.modal = &modal{title: "Database created", buttons: []string{"Copy", "Link to site", "Done"}, body: body,
 		pick: func(i int) tea.Cmd {

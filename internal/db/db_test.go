@@ -138,3 +138,33 @@ func TestSweep(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloads(t *testing.T) {
+	if _, err := StageScript("/b", "/etc/shadow", "/home/peter", "peter"); err == nil {
+		t.Fatal("must only stage backups under the root")
+	}
+	if _, err := StageScript("/b", "/b/daily/x/a.sql.gz", "/home/peter", "root"); err == nil {
+		t.Fatal("root has no staging folder")
+	}
+	s, err := StageScript("/b", "/b/daily/x/daily_x_2026-11-12_03h00m_Thursday.sql.gz", "/home/peter", "peter")
+	if err != nil || !strings.Contains(s, "install -m 600 -o peter") || !strings.Contains(s, "d=/home/peter/tsa-downloads") {
+		t.Fatalf("%v\n%s", err, s)
+	}
+	home := t.TempDir()
+	dir := home + "/" + DownloadsDir
+	os.MkdirAll(dir, 0o700)
+	old, fresh := dir+"/old.sql.gz", dir+"/new.sql.gz"
+	os.WriteFile(old, nil, 0o600)
+	os.WriteFile(fresh, nil, 0o600)
+	os.WriteFile(dir+"/keep.txt", nil, 0o600)
+	now := time.Now()
+	os.Chtimes(old, now.Add(-25*time.Hour), now.Add(-25*time.Hour))
+	list := home + "/list"
+	os.WriteFile(list, []byte(dir+"\n/etc\n"), 0o600)
+	if n := SweepDownloads(list, now); n != 1 {
+		t.Fatalf("removed %d, want 1", n)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("fresh copy should stay")
+	}
+}

@@ -236,3 +236,42 @@ func TestDeleteDatabase(t *testing.T) {
 		t.Fatalf("orphan dialog:\n%s", v)
 	}
 }
+
+// Back up now and download in the demo: b adds a tsa dump; enter on a backup stages it and shows the scp command.
+func TestBackupAndDownload(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	a.section, a.focus = secDatabases, focusContent
+	a.Update(a.ensureDatabases()())
+	n := len(a.dbs.DBs[0].Backups)
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	if a.modal == nil || !strings.Contains(ansi.Strip(a.View()), "deleted after 24 h") {
+		t.Fatal("b should ask, warning about the 24 h life")
+	}
+	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	drive(a, cmd)
+	if b := a.dbs.DBs[0].Backups; len(b) != n+1 || b[0].Period != "tsa" {
+		t.Fatalf("no new tsa backup: %d → %d", n, len(b))
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyTab})
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if a.modal == nil || a.modal.title != "Download backup" {
+		t.Fatal("enter on a backup should offer the download")
+	}
+	checkFrame(t, a, "download")
+	_, cmd = a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	drive(a, cmd)
+	if a.modal == nil || a.modal.title != "Ready to download" || !strings.Contains(ansi.Strip(a.View()), "scp ") {
+		t.Fatalf("scp command not shown: %+v", a.modal)
+	}
+	// on the Sites screen, b backs up the site's linked database
+	a.modal = nil
+	a.section = secSites
+	for a.rows[a.siteCur].Domain != "mementopoodles.ca" {
+		a.siteCur++
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	if a.modal == nil || a.modal.title != "Back up mementopoodles?" {
+		t.Fatalf("Sites b: %+v", a.modal)
+	}
+}

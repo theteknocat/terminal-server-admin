@@ -626,6 +626,8 @@ func (a *App) onKey(k string) tea.Cmd {
 			return a.openDelete()
 		case "d":
 			a.openDBPicker()
+		case "b":
+			a.siteBackup()
 		}
 	case secOverview:
 		switch k {
