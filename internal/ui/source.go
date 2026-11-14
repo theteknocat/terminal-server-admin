@@ -35,6 +35,7 @@ type Source struct {
 	Services     func() map[string]string
 	Metrics      func(n int) sys.Metrics
 	Samples      func(since time.Time) []sample.Row          // recorded health samples since then
+	FirstSample  func() time.Time                            // when the oldest kept sample was taken (zero = none)
 	FPMMax       func() int                                  // php-fpm pm.max_children (0 = unknown)
 	Snapshots    func(since time.Time) []sample.Snap         // incident snapshots the sampler took
 	Setup        func() SetupState                           // what tsa could set up on this server
@@ -89,6 +90,7 @@ func newSource(o Opts) Source {
 		Logs:         &logs.Files{Dir: filepath.Join(o.Root, "/var/log/nginx"), FPMDir: filepath.Join(o.Root, "/var/log/php-fpm"), CertbotDir: filepath.Join(o.Root, "/var/log/letsencrypt")},
 		Metrics:      func(int) sys.Metrics { return sys.ReadMetrics() },
 		Samples:      func(since time.Time) []sample.Row { return sample.Load(sample.Default(o.Root), since) },
+		FirstSample:  func() time.Time { return sample.First(sample.Default(o.Root)) },
 		FPMMax:       func() int { return sample.FPMMax(o.Root) },
 		Snapshots:    func(since time.Time) []sample.Snap { return sample.Snapshots(sample.Default(o.Root), since) },
 		Setup:        func() SetupState { return realSetup(o.Root) },
@@ -181,11 +183,12 @@ func demoSource() Source {
 	}
 	files := map[string]string{}
 	return Source{
-		Samples:   demoSamples,
-		FPMMax:    func() int { return 6 },
-		Snapshots: demoSnapshots,
-		Sar:       demoSar,
-		SarOK:     func() bool { return true },
+		Samples:     demoSamples,
+		FirstSample: func() time.Time { return time.Now().Add(-30 * 24 * time.Hour) },
+		FPMMax:      func() int { return 6 },
+		Snapshots:   demoSnapshots,
+		Sar:         demoSar,
+		SarOK:       func() bool { return true },
 		Setup: func() SetupState {
 			return SetupState{Journal: true, Timer: "missing", Installed: true, Format: nginx.LogFormat{Found: true, Known: true}}
 		},

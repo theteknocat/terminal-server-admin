@@ -14,6 +14,29 @@ import (
 // lowMem is the free memory (MB) under which something is wrong, for events and snapshots alike.
 const lowMem = 100
 
+// First is when the oldest kept sample was taken (zero = none). History older than Keep days is pruned, so it says
+// "since" only up to that age.
+func First(d Dirs) time.Time {
+	files, _ := filepath.Glob(filepath.Join(d.p(d.Data), "samples-*.jsonl"))
+	sort.Strings(files)
+	for _, p := range files {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			var r Row
+			if json.Unmarshal(sc.Bytes(), &r) == nil && r.T > 0 {
+				f.Close()
+				return time.Unix(r.T, 0)
+			}
+		}
+		f.Close()
+	}
+	return time.Time{}
+}
+
 // Load returns the rows recorded since the given time, oldest first (bad lines are skipped).
 func Load(d Dirs, since time.Time) []Row {
 	var rows []Row

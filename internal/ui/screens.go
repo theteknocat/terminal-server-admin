@@ -106,7 +106,7 @@ func (a *App) healthCard(w int) []string {
 	// 24 h graphs: a cell holds two buckets
 	lw := 9
 	n := max(8, w-lw-11)
-	l = append(l, fg(cMute).Render("Last 24 hours"))
+	l = append(l, fg(cMute).Render("Last 24 hours")+fg(cMute).Render(recordingFor(a.histFirst, time.Now())))
 	now := time.Now()
 	hv := &healthView{rows: a.hist, sar: a.histSar, to: now, since: now.Add(-24 * time.Hour)}
 	byLabel := map[string]hSeries{}
@@ -469,4 +469,22 @@ func (a *App) siteStatusList(w int) []string {
 		}
 	}
 	return l
+}
+
+// recordingFor says how long the sampler has been recording, from its oldest kept sample ("" when unknown).
+// Older samples are pruned after sample.Keep days, so past that it can only say "30+ days".
+func recordingFor(first, now time.Time) string {
+	if first.IsZero() {
+		return ""
+	}
+	d := now.Sub(first)
+	switch {
+	case d >= sample.Keep*24*time.Hour-time.Hour: // the oldest file has started being pruned
+		return fmt.Sprintf(" · recording %d+ days", sample.Keep)
+	case d >= 48*time.Hour:
+		return fmt.Sprintf(" · recording %d days", int(d.Hours()/24))
+	case d >= 2*time.Hour:
+		return fmt.Sprintf(" · recording %d h", int(d.Hours()))
+	}
+	return " · recording since " + first.Format("15:04")
 }

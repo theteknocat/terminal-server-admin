@@ -409,7 +409,7 @@ Features, none started:
   Setup dialog BUILT 2026-11-12 (`ui/setup.go`), replacing the silent startup actions: once the first screen is up, missing items (persistent journal, sampler timer or its update, `$host` and `$request_time $upstream_response_time` in `log_format main`) are listed in one dialog; ticked ones run as one job, the nginx change then shows its diff (the old `H` key is gone); unticked ones are remembered as declined (`setup_skip` in /etc/tsa/config) and menu key S (or S on Logs) lists everything again. Nothing is required, screens degrade (Health card says "Press S"). The timer item needs the installed copy (/usr/local/bin/tsa); other copies see an information line. Timings: the log parser reads them (optional, old lines unchanged), the sampler records `slow` (>= 2 s) per minute, snapshots list the slowest requests, the health view graphs "Slow" when present. UNVERIFIED on the server.
   sar data BUILT 2026-11-12 (`sample/sar.go`): `LoadSar` runs `sadf -d -U <day file> -- -u -W` for the days in the window (parallel, cached per file mtime), series I/O wait, CPU steal, Swap I/O in the health view, events (I/O wait >= 20 %, steal >= 10 %, swapping >= 200 pages/s, each for 3 min) in the view and on the card; the view says when sysstat is not installed (installing it stays the user's job). UNVERIFIED on the server beyond parsing a real day file.
   Overview card (2026-11-12): up to five graphs, those with data (5xx, Workers, Mem free, I/O wait, Slow); Enter opens the large view with the cursor on the newest event. No window picker on the card by decision (the large view zooms).
-  Open: recorder must stay light (tight RAM); show a "recorder running since" status and a way to turn it off.
+  Open: recorder must stay light (tight RAM). "Recording for" on the card and `--remove-sample` BUILT 2026-11-14.
   Decided 2026-11-11: no separate screen. The Overview's Health card shows it: problems only when present (a service not active,
   a certificate expired/expiring/invalid, a site error or missing webroot; disabled sites are no longer mentioned), then 24 h
   graphs (5xx, php-fpm workers, free memory) and the notable events (`sample.Notable`: workers at the limit, memory under 100 MB,
@@ -430,10 +430,12 @@ Features, none started:
 
 Nice to have / deferred:
 - Custom-block include file for vhosts (deferred in the site form).
-- `btop` launcher (open question; would need a terminal handoff, which the design rules out).
 - Mouse: clicks in the editor find bar, drag, right-click.
-- Prune `/var/backups/tsa` (backups and `.deleted-*` vhosts are never pruned).
 - Allow-list expiry and URL range import: decided against, listed so they are not re-proposed.
+
+Built 2026-11-14 (unverified on the server):
+- `/var/backups/tsa` pruning by `tsa --sample` (`nginx.PruneBackups`, user decision): `.bak-<time>` copies after 30 days, the newest per file always kept; `.deleted-<time>` vhosts after 90 days; only regular files with a parseable time.
+- Health card says how long the sampler has been recording (oldest kept sample; "30+ days" once pruning starts). `--remove-sample` is the off switch.
 
 Verification and housekeeping (not features):
 - Unverified on the server: wizard failure/cleanup paths, Firewall overlap swaps, spa-api and laravel templates on nginx 1.20.1.

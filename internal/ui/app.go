@@ -209,6 +209,7 @@ type App struct {
 	setup       SetupState        // what the server had when last checked
 	setupSkip   map[string]bool   // setup items the user declined
 	hist        []sample.Row      // recorded health samples, last 24 h
+	histFirst   time.Time         // oldest kept sample (zero = none)
 	histSar     []sample.SarPoint // sysstat over the same day
 	histMax     int               // php-fpm worker limit
 	samples     int
@@ -289,9 +290,10 @@ type (
 	}
 	servicesMsg map[string]string
 	samplesMsg  struct {
-		rows []sample.Row
-		sar  []sample.SarPoint
-		max  int
+		rows  []sample.Row
+		sar   []sample.SarPoint
+		max   int
+		first time.Time
 	}
 	jobMsg   struct{ ev sys.Event }
 	editDone struct {
@@ -363,6 +365,9 @@ func (a *App) loadSamples() tea.Cmd {
 		}
 		if a.src.FPMMax != nil {
 			m.max = a.src.FPMMax()
+		}
+		if a.src.FirstSample != nil {
+			m.first = a.src.FirstSample()
 		}
 		return m
 	}
@@ -442,7 +447,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case servicesMsg:
 		a.services = m
 	case samplesMsg:
-		a.hist, a.histSar, a.histMax = m.rows, m.sar, m.max
+		a.hist, a.histSar, a.histMax, a.histFirst = m.rows, m.sar, m.max, m.first
 	case healthLogsMsg:
 		if a.hv != nil {
 			a.toast = ""

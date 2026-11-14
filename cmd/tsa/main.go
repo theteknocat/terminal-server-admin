@@ -15,6 +15,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"tsa/internal/db"
+	"tsa/internal/nginx"
 	"tsa/internal/sample"
 	"tsa/internal/ui"
 )
@@ -41,7 +42,8 @@ func main() {
 		return
 	}
 	if *smp {
-		db.Sweep(filepath.Join(*root, "/var/backups/db"), time.Now()) // tsa's own dumps live 24 h
+		db.Sweep(filepath.Join(*root, "/var/backups/db"), time.Now())         // tsa's own dumps live 24 h
+		nginx.PruneBackups(filepath.Join(*root, nginx.BackupDir), time.Now()) // config backups 30 d (newest kept), deleted vhosts 90 d
 		if *root == "" {
 			db.SweepDownloads(db.DownloadDirsFile, time.Now()) // and so do the copies staged for download
 		}
