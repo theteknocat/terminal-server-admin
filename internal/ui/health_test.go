@@ -150,7 +150,7 @@ func TestHealthSnapshots(t *testing.T) {
 	if a.pager != nil || a.hv == nil {
 		t.Fatal("esc should close only the pager")
 	}
-	if !strings.Contains(strings.Join(a.healthText(), "\n"), "---- snapshot") {
+	if !strings.Contains(strings.Join(a.healthText(), "\n"), "◆ Snapshot") {
 		t.Error("plain text lacks the snapshots")
 	}
 }
@@ -469,5 +469,29 @@ func TestHealthViewWheelPan(t *testing.T) {
 	a.Update(tea.MouseMsg{X: 60, Y: 6, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress}) // on a graph
 	if hv.win != 1 {
 		t.Error("the plain wheel on the graphs no longer zooms")
+	}
+}
+
+// The text views lay their sections out as panes that fit the pager at any width.
+func TestHealthTextPanes(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(a.loadSamples()())
+	for _, w := range []int{72, 120, 170, 200, 260} {
+		a.Update(tea.WindowSizeMsg{Width: w, Height: 45})
+		a.section, a.focus = secOverview, focusContent
+		a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		a.healthKey("t")
+		text := a.pager.lines
+		a.pager = nil
+		a.Update(a.healthKey("enter")())
+		for _, ln := range append(text, a.pager.lines...) {
+			if lw := ansi.StringWidth(ln); lw > w-12 {
+				t.Errorf("width %d: line %d wide: %q", w, lw, ansi.Strip(ln))
+			}
+		}
+		if !strings.Contains(ansi.Strip(strings.Join(text, "\n")), "╭─ Summary ───") { // the rule runs on after the title
+			t.Errorf("width %d: no Summary pane", w)
+		}
+		a.pager, a.hv = nil, nil
 	}
 }

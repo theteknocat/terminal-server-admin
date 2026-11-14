@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/logs"
 	"tsa/internal/sample"
@@ -584,20 +585,27 @@ func (a *App) healthKey(k string) tea.Cmd {
 			a.note("No snapshot near the cursor (◆ marks where they are)")
 		}
 	case "t":
-		a.pager = &pager{title: "Health · " + hWins[hv.win].label + " · plain text", lines: a.healthText()}
+		a.pager = &pager{title: "Health · " + hWins[hv.win].label + " · as text", lines: a.healthText(), raw: true}
 	}
 	return nil
 }
 
-// healthText is the window as plain text, to read or to select and hand to someone else.
+// healthText is the window as text to read, or to select and hand to someone else: a summary table of every graph,
+// the events, and the latest snapshots in full.
 func (a *App) healthText() []string {
 	hv := a.hv
-	l := []string{fmt.Sprintf("Server health on %s, %s to %s (%s window, one sample a minute)", a.host,
-		hv.since.Format("2006-01-02 15:04"), hv.to.Format("2006-01-02 15:04"), hWins[hv.win].label), ""}
+	w := a.w - 12 // the pager's text width
+	// ponytail: laid out for the width at opening; a resize keeps that layout until the view is opened again
+	l := []string{
+		fg(cText).Bold(true).Render("Server health on "+a.host) + fg(cMute).Render("  ·  ") +
+			fg(cAmber).Render(hv.since.Format("2006-01-02 15:04")+" → "+hv.to.Format("2006-01-02 15:04")) +
+			fg(cMute).Render(fmt.Sprintf("  ·  %s window, one sample a minute", hWins[hv.win].label))}
+	l[0] = fitW(l[0], w)
 	if len(hv.rows) == 0 && len(hv.sar) == 0 {
-		return append(l, "No samples in this window.")
+		return append(l, "", fg(cMute).Render("No samples in this window."))
 	}
-	l = append(l, "Summary")
+	const lw, cw = 11, 13
+	sum := []string{fg(cMute).Render(pad("", lw) + pad("low", cw) + pad("average", cw) + pad("peak", cw) + "at")}
 	for _, s := range a.hSeries() {
 		var lo, hi, tot, n float64
 		lo = math.MaxFloat64
@@ -611,27 +619,96 @@ func (a *App) healthText() []string {
 			tot, n = tot+v, n+1
 		}
 		if n == 0 {
+			sum = append(sum, fg(cMute).Render(pad(s.label, lw)+"no data"))
 			continue
 		}
-		l = append(l, fmt.Sprintf("  %-10s low %s, average %s, peak %s at %s", s.label, s.val(lo), s.val(tot/n), s.val(hi), hiAt.Format("Jan 2 15:04")))
+		peak := fg(s.col).Bold(true).Render(pad(s.val(hi), cw))
+		at := fg(cMute).Render(hiAt.Format("Jan 2 15:04"))
+		if hi == 0 {
+			peak, at = fg(cFaint).Render(pad(s.val(hi), cw)), ""
+		}
+		sum = append(sum, fg(cText).Render(pad(s.label, lw))+fg(cFaint).Render(pad(s.val(lo), cw)+pad(s.val(tot/n), cw))+peak+at)
 	}
-	l = append(l, "", "Events")
 	ev := hv.ev
+	var evs []string
 	if len(ev) == 0 {
-		l = append(l, "  none")
+		evs = append(evs, fg(cGreen).Render("✔ ")+fg(cText).Render("Nothing unusual in this window"))
 	}
 	for _, e := range ev {
+		mark := fg(cAmber).Render("⚠ ")
+		text := fg(cText).Render(e.Text)
+		if !e.Warn {
+			mark, text = fg(cMute).Render("ℹ "), fg(cFaint).Render(e.Text)
+		}
 		note := ""
 		if hv.snapFor(e) != nil {
-			note = "  (snapshot below)"
+			note = fg(cCyan).Render("  ◆")
 		}
-		l = append(l, fmt.Sprintf("  %s  %s%s", e.At.Format("Jan 2 15:04"), e.Text, note))
+		evs = append(evs, mark+fg(cMute).Render(e.At.Format("Jan 2 15:04"))+"  "+text+note)
 	}
-	for i := len(hv.snaps) - 1; i >= 0 && i >= len(hv.snaps)-3; i-- { // the latest three, in full
-		l = append(l, "", "---- snapshot "+hv.snaps[i].T.Format("Jan 2 15:04:05")+" ----")
-		l = append(l, a.src.ReadSnapshot(hv.snaps[i].Path)...)
+	l = append(l, panes(w, 76, box{"Summary", sum}, box{fmt.Sprintf("Events · %d", len(ev)), evs})...)
+	var snaps []box
+	for i := len(hv.snaps) - 1; i >= 0 && i >= len(hv.snaps)-4; i-- { // the latest four, in full
+		snaps = append(snaps, box{"◆ Snapshot " + hv.snaps[i].T.Format("Jan 2 15:04") + " · " + hv.snaps[i].Why, snapLines(a.src.ReadSnapshot(hv.snaps[i].Path))})
+	}
+	for i := 0; i < len(snaps); i += 2 {
+		l = append(l, panes(w, 80, snaps[i:min(i+2, len(snaps))]...)...)
 	}
 	return l
+}
+
+// box is one titled pane of a text view.
+type box struct {
+	title string
+	lines []string
+}
+
+// panes draws boxes side by side when each can be at least minW wide, else one under the other, as text lines.
+func panes(w, minW int, bs ...box) []string {
+	draw := func(bw int, b box, h int) string {
+		return frame(ansi.Truncate(b.title, bw-6, "…"), b.lines, bw, max(h, len(b.lines)+2), cDim, cAccent) // a long title would widen the box (fitW would pad a short one over the rule)
+	}
+	if len(bs) < 2 || w < len(bs)*minW+len(bs)-1 {
+		var out []string
+		for _, b := range bs {
+			out = append(out, strings.Split(draw(w, b, 0), "\n")...)
+		}
+		return out
+	}
+	bw, h := (w-len(bs)+1)/len(bs), 0
+	for _, b := range bs {
+		h = max(h, len(b.lines)+2)
+	}
+	var cols []string
+	for i, b := range bs {
+		cw := bw
+		if i == len(bs)-1 {
+			cw = w - (bw+1)*(len(bs)-1) // the last takes what rounding left
+		}
+		cols = append(cols, draw(cw, b, h))
+		if i < len(bs)-1 {
+			cols = append(cols, strings.TrimSuffix(strings.Repeat(" \n", h), "\n"))
+		}
+	}
+	return strings.Split(lipgloss.JoinHorizontal(lipgloss.Top, cols...), "\n")
+}
+
+// snapLines colours a snapshot file: its "== section ==" titles stand out, the rest is quieter.
+func snapLines(ls []string) []string {
+	out := make([]string, 0, len(ls))
+	for _, ln := range ls {
+		t := strings.TrimSpace(ln)
+		switch {
+		case strings.HasPrefix(t, "== ") && strings.HasSuffix(t, " =="):
+			out = append(out, fg(cCyan).Render(strings.TrimSuffix(strings.TrimPrefix(t, "== "), " ==")))
+		case strings.HasPrefix(t, "Why:") || strings.HasPrefix(t, "State:"):
+			k, v, _ := strings.Cut(t, ":")
+			out = append(out, fg(cMute).Render(k+":")+fg(cText).Render(v))
+		default:
+			out = append(out, fg(cFaint).Render(ln))
+		}
+	}
+	return out
 }
 
 type healthLogsMsg struct {
@@ -649,7 +726,7 @@ func (a *App) healthLogs() tea.Cmd {
 	stamp := func(t time.Time) string { return t.Format("Jan 2 15:04") }
 	title := "Logs · " + stamp(from) + " – " + to.Format("15:04")
 	a.note("Reading the logs for " + stamp(from) + " – " + to.Format("15:04") + "…")
-	feed := a.src.Logs
+	feed, w := a.src.Logs, a.w-12 // the pager's text width
 	return func() tea.Msg {
 		es, complete := logs.Window(feed, from, to, func(e logs.Entry) bool {
 			if e.Src == "error" {
@@ -661,18 +738,21 @@ func (a *App) healthLogs() tea.Cmd {
 			}
 			return e.Status >= 500 || e.HasTimes && e.ReqTime >= sample.SlowSecs
 		})
-		return healthLogsMsg{title, healthLogLines(es, complete, from, to)}
+		return healthLogsMsg{title, healthLogLines(es, complete, from, to, w)}
 	}
 }
 
-func healthLogLines(es []logs.Entry, complete bool, from, to time.Time) []string {
-	l := []string{fmt.Sprintf("Server errors (5xx), nginx errors and slow requests (%.0f s or more), all sites, %s to %s", sample.SlowSecs,
-		from.Format("Jan 2 15:04"), to.Format("Jan 2 15:04")), ""}
+func healthLogLines(es []logs.Entry, complete bool, from, to time.Time, w int) []string {
+	l := []string{
+		fg(cText).Bold(true).Render("Server errors, nginx errors and slow requests") + fg(cMute).Render("  ·  all sites  ·  ") +
+			fg(cAmber).Render(from.Format("Jan 2 15:04")+" → "+to.Format("Jan 2 15:04"))}
+	l[0] = fitW(l[0], w)
 	if !complete {
-		l = append(l, "Some logs were too large to read back this far: older lines may be missing.", "")
+		l = append(l, fg(cAmber).Render("⚠ Some logs were too large to read back this far: older lines may be missing."), "")
 	}
 	if len(es) == 0 {
-		return append(l, "Nothing in the logs for this stretch. (Rotated logs that were deleted can't be read.)")
+		return append(l, fg(cGreen).Render("✔ ")+fg(cText).Render("Nothing in the logs for this stretch.")+
+			fg(cMute).Render(" (Rotated logs that were deleted can't be read.)"))
 	}
 	site := func(e logs.Entry) string {
 		switch {
@@ -683,8 +763,32 @@ func healthLogLines(es []logs.Entry, complete bool, from, to time.Time) []string
 		}
 		return "-"
 	}
-	l = append(l, "Summary")
+	sw := 0 // site column width
+	for _, e := range es {
+		sw = max(sw, len(site(e)))
+	}
+	sw = min(sw, 28)
+	siteCol := func(e logs.Entry) string { return fg(cCyan).Render(pad(site(e), sw)) }
+	// what kind of line: the coloured tag in front (status, ERR, SLOW)
+	tag := func(e logs.Entry) string {
+		switch {
+		case e.Src == "error":
+			return fg(cRed).Bold(true).Render(pad(strings.ToUpper(e.Level), 5))
+		case e.Status >= 500:
+			return statusColor(e.Status).Bold(true).Render(pad(fmt.Sprint(e.Status), 5))
+		}
+		return fg(cAmber).Bold(true).Render(pad("SLOW", 5))
+	}
+	what := func(e logs.Entry) string {
+		if e.Src == "error" {
+			return fg(cText).Render(e.Msg)
+		}
+		return fg(cMute).Render(e.Method+" ") + fg(cText).Render(e.Path)
+	}
+
+	// Summary: one bullet per kind of trouble and site
 	type group struct {
+		e           logs.Entry
 		text        string
 		n           int
 		first, last time.Time
@@ -695,81 +799,79 @@ func healthLogLines(es []logs.Entry, complete bool, from, to time.Time) []string
 		var k, text string
 		switch {
 		case e.Src == "error":
-			k, text = "e "+site(e), "nginx error{s} on "+site(e)
+			k, text = "e "+site(e), "nginx error{s}"
 		case e.Status >= 500:
-			name := ""
-			if st := http.StatusText(e.Status); st != "" {
-				name = " (" + st + ")"
-			}
-			k, text = fmt.Sprintf("%d %s", e.Status, site(e)), fmt.Sprintf("%d%s error{s} on %s", e.Status, name, site(e))
+			k, text = fmt.Sprintf("%d %s", e.Status, site(e)), fmt.Sprintf("× %d %s", e.Status, http.StatusText(e.Status))
 		default:
-			k, text = "s "+site(e), "slow request{s} on "+site(e)
+			k, text = "s "+site(e), "slow request{s}"
 		}
 		g := byKey[k]
 		if g == nil {
-			g = &group{text: text, last: e.Time}
+			g = &group{e: e, text: text, last: e.Time}
 			byKey[k], groups = g, append(groups, g)
 		}
 		g.n++
 		g.first = e.Time
 	}
 	sort.SliceStable(groups, func(i, j int) bool { return groups[i].n > groups[j].n })
+	var sum []string
 	for _, g := range groups {
-		when := g.first.Format("15:04")
-		if g.last.Format("15:04") != when {
-			when += "–" + g.last.Format("15:04")
-		}
 		plural := "s"
 		if g.n == 1 {
 			plural = ""
 		}
-		l = append(l, fmt.Sprintf("  • %d × %s, %s", g.n, strings.ReplaceAll(g.text, "{s}", plural), when))
+		col := cRed // server errors and nginx errors
+		if g.e.Src != "error" && g.e.Status < 500 {
+			col = cAmber // slow
+		}
+		when := g.first.Format("15:04")
+		if g.last.Format("15:04") != when {
+			when += "–" + g.last.Format("15:04")
+		}
+		sum = append(sum, fg(col).Render("● ")+fg(cText).Bold(true).Render(fmt.Sprintf("%d", g.n))+" "+
+			fg(col).Render(strings.ReplaceAll(g.text, "{s}", plural))+fg(cMute).Render(" on ")+fg(cCyan).Render(site(g.e))+
+			fg(cMute).Render("  "+when))
 	}
-	l = append(l, "")
-	tally, keys := map[string]int{}, []string(nil)
+
+	// Most frequent: the same request (or error message) counted
+	tally, keys, first := map[string]int{}, []string(nil), map[string]logs.Entry{}
 	for _, e := range es {
-		k := ""
-		switch {
-		case e.Src == "error":
-			k = "error " + site(e) + "  " + e.Msg
-		case e.Status >= 500:
-			k = fmt.Sprintf("%d   %s  %s %s", e.Status, site(e), e.Method, e.Path)
-		default:
-			k = "slow  " + site(e) + "  " + e.Method + " " + e.Path
-		}
-		if len(k) > 160 {
-			k = k[:160] + "…"
-		}
+		k := fmt.Sprintf("%s|%d|%s|%s %s|%s", e.Src, e.Status, site(e), e.Method, e.Path, e.Msg)
 		if tally[k] == 0 {
-			keys = append(keys, k)
+			keys, first[k] = append(keys, k), e
 		}
 		tally[k]++
 	}
 	sort.SliceStable(keys, func(i, j int) bool { return tally[keys[i]] > tally[keys[j]] })
-	l = append(l, fmt.Sprintf("Most frequent (%d lines in all)", len(es)))
+	var freq []string
 	for i, k := range keys {
 		if i == 15 {
-			l = append(l, fmt.Sprintf("  … and %d more kinds", len(keys)-i))
+			freq = append(freq, fg(cMute).Render(fmt.Sprintf("… and %d more kinds", len(keys)-i)))
 			break
 		}
-		l = append(l, fmt.Sprintf("  %4d×  %s", tally[k], k))
+		e := first[k]
+		freq = append(freq, fg(cText).Bold(true).Render(fmt.Sprintf("%5d×", tally[k]))+"  "+tag(e)+" "+siteCol(e)+"  "+what(e))
 	}
-	l = append(l, "", "Lines, newest first")
+
+	l = append(l, panes(w, 85, box{"Summary", sum}, box{fmt.Sprintf("Most frequent · %d lines in all", len(es)), freq})...)
+	var lines []string
 	for i, e := range es {
 		if i == 500 {
-			l = append(l, fmt.Sprintf("  … and %d older lines", len(es)-i))
+			lines = append(lines, fg(cMute).Render(fmt.Sprintf("… and %d older lines", len(es)-i)))
 			break
 		}
-		switch {
-		case e.Src == "error":
-			l = append(l, fmt.Sprintf("  %s  %-5s %s  %s", e.Time.Format("15:04:05"), e.Level, site(e), e.Msg))
-		default:
-			t := ""
+		ln := fg(cMute).Render(e.Time.Format("15:04:05")) + "  " + tag(e) + " " + siteCol(e) + "  " + what(e)
+		if e.Src != "error" {
+			ln += fg(cFaint).Render("  " + e.Client)
 			if e.HasTimes {
-				t = fmt.Sprintf("  %.2f s", e.ReqTime)
+				tc := cFaint
+				if e.ReqTime >= sample.SlowSecs {
+					tc = cAmber
+				}
+				ln += fg(tc).Render(fmt.Sprintf("  %.2f s", e.ReqTime))
 			}
-			l = append(l, fmt.Sprintf("  %s  %d   %s  %s %s  %s%s", e.Time.Format("15:04:05"), e.Status, site(e), e.Method, e.Path, e.Client, t))
 		}
+		lines = append(lines, ln)
 	}
-	return l
+	return append(l, panes(w, 0, box{"Lines · newest first", lines})...)
 }

@@ -446,7 +446,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case healthLogsMsg:
 		if a.hv != nil {
 			a.toast = ""
-			a.pager = &pager{title: m.title, lines: m.lines}
+			a.pager = &pager{title: m.title, lines: m.lines, raw: true}
 		}
 	case logsMsg:
 		return a, a.onLogs(m)
