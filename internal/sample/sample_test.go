@@ -203,7 +203,7 @@ func stubs() {
 		return sys.Metrics{CPUs: 2, Load: [3]float64{0.2, 0.2, 0.2}, MemTotal: 2 << 30, MemUsed: 512 << 20, SwapTotal: 1 << 30}
 	}
 	cpuWindow = time.Millisecond
-	execRun = func(time.Duration, string, ...string) (string, error) { return "", nil }
+	execRun = func(time.Duration, int, string, ...string) (string, error) { return "", nil }
 }
 
 func TestLevelFor(t *testing.T) {
@@ -420,7 +420,7 @@ func TestSar(t *testing.T) {
 	now := time.Now()
 	w(t, filepath.Join(root, sarDir, fmt.Sprintf("sa%02d", now.Day())), "x", false)
 	calls := 0
-	execRun = func(time.Duration, string, ...string) (string, error) {
+	execRun = func(time.Duration, int, string, ...string) (string, error) {
 		calls++
 		return fmt.Sprintf("# h;i;timestamp;CPU;%%user;%%nice;%%system;%%iowait;%%steal;%%idle\nh;60;%d;-1;1;0;1;7.0;0;90\n", now.Unix()-60), nil
 	}

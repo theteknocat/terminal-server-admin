@@ -204,6 +204,7 @@ type App struct {
 	info        [][2]string
 	loadH, memH []float64
 	hv          *healthView       // the big health view, when open
+	under       *frozenPanes      // the menu and content panes drawn once while the health view covers them
 	sd          *setupDlg         // the setup dialog, when open
 	setup       SetupState        // what the server had when last checked
 	setupSkip   map[string]bool   // setup items the user declined
@@ -414,7 +415,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.tick%240 == 0 { // the sampler writes once a minute
 			cmds = append(cmds, a.loadSamples())
 			if a.hv != nil {
-				a.hv.load(a, false)
+				a.hv.refresh(a)
 			}
 		}
 		if a.lg != nil && a.lg.live && a.section == secLogs && a.tick%logPollEv == 0 {
@@ -442,6 +443,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.services = m
 	case samplesMsg:
 		a.hist, a.histSar, a.histMax = m.rows, m.sar, m.max
+	case healthLogsMsg:
+		if a.hv != nil {
+			a.toast = ""
+			a.pager = &pager{title: m.title, lines: m.lines}
+		}
 	case logsMsg:
 		return a, a.onLogs(m)
 	case nsSettleMsg:

@@ -71,13 +71,13 @@ var (
 	snapGap   = 10 * time.Minute // at most one snapshot in this time
 )
 
-// execRun runs a command with a time limit and returns its output (capped), swapped in tests.
-var execRun = func(timeout time.Duration, name string, args ...string) (string, error) {
+// execRun runs a command with a time limit and returns at most limit bytes of its output, swapped in tests.
+var execRun = func(timeout time.Duration, limit int, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, name, args...).Output()
-	if len(out) > 64<<10 {
-		out = out[:64<<10]
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return string(out), err
 }
@@ -218,7 +218,7 @@ func writeSnapshot(d Dirs, r Row, m sys.Metrics, why []string, st logStats, now 
 	}
 
 	if p.commands && r.DB > 0 {
-		if out, err := execRun(p.timeout, "mariadb", "-e", "SHOW FULL PROCESSLIST"); err == nil {
+		if out, err := execRun(p.timeout, 64<<10, "mariadb", "-e", "SHOW FULL PROCESSLIST"); err == nil {
 			sec("MariaDB processlist")
 			b.WriteString(out)
 		} else {
@@ -241,7 +241,7 @@ func writeSnapshot(d Dirs, r Row, m sys.Metrics, why []string, st logStats, now 
 	}
 
 	if p.commands {
-		if out, err := execRun(p.timeout, "journalctl", "-k", "--since", "-15min", "--no-pager", "-q"); err == nil {
+		if out, err := execRun(p.timeout, 64<<10, "journalctl", "-k", "--since", "-15min", "--no-pager", "-q"); err == nil {
 			var hits []string
 			for _, ln := range strings.Split(out, "\n") {
 				if low := strings.ToLower(ln); strings.Contains(low, "out of memory") || strings.Contains(low, "oom") || strings.Contains(low, "killed process") {

@@ -86,6 +86,9 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 		wheel = -1
 	case m.Button == tea.MouseButtonWheelDown && m.Action == tea.MouseActionPress:
 		wheel = 1
+	case (m.Button == tea.MouseButtonWheelLeft || m.Button == tea.MouseButtonWheelRight) && m.Action == tea.MouseActionPress && a.hv != nil:
+		// horizontal scrolling (trackpads, tilt wheels, and Shift+wheel on macOS) pans the health view
+		return a.healthPan(m.Button == tea.MouseButtonWheelLeft)
 	case m.Button == tea.MouseButtonLeft && m.Action == tea.MouseActionPress:
 	default:
 		return nil
@@ -158,17 +161,24 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 			}
 		}
 		return nil
-	case a.hv != nil: // the wheel zooms; the buttons click; the rest does nothing (and does not reach the screen below)
+	case a.hv != nil: // the wheel zooms, with any modifier it pans; the buttons click; the rest does nothing (and does not reach the screen below)
+		// over the time axis (marker, dates, cursor info rows; ly counts the frame's top border) it pans: works in every
+		// terminal. Elsewhere a modifier pans, when the terminal passes one on (Konsole sends none).
+		if r := ly - 1 - a.hv.axisRow; wheel != 0 && inDlg && r >= 0 && r <= 2 || wheel != 0 && (m.Alt || m.Shift || m.Ctrl) {
+			return a.healthPan(wheel < 0)
+		}
 		if wheel < 0 {
 			return a.healthKey("+")
 		} else if wheel > 0 {
 			return a.healthKey("-")
 		}
 		if inDlg && ly == len(d.lines)-2 {
-			switch labelAt(d.lines[ly], lx, []string{"Text", "Close"}) {
+			switch labelAt(d.lines[ly], lx, hvButtons) {
 			case 0:
-				return a.healthKey("t")
+				return a.healthKey("enter")
 			case 1:
+				return a.healthKey("t")
+			case 2:
 				return a.healthKey("c")
 			}
 		}
@@ -408,6 +418,18 @@ func (a *App) pfMouse(wheel, lx, ly int, inDlg bool) tea.Cmd {
 		if f.fields[i].kind == 2 {
 			return a.pfKey(spaceKey)
 		}
+	}
+	return nil
+}
+
+// healthPan moves the health view's cursor three cells per wheel notch, scrolling the window at its edges (as ←/→ do).
+func (a *App) healthPan(back bool) tea.Cmd {
+	k := "right"
+	if back {
+		k = "left"
+	}
+	for i := 0; i < 3; i++ {
+		a.healthKey(k)
 	}
 	return nil
 }

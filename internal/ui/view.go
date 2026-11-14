@@ -23,10 +23,21 @@ func (a *App) View() string {
 	}
 	bh := a.h - chrome // header + 2 status rows + footer
 	cw := a.w - sidebarW
-	side := pane("Menu", a.sideLines(bh-2), sidebarW, bh, a.focus == focusMenu)
-	clines, zones := harvest(a.contentLines(cw-4, bh-2))
-	a.zones, a.dlg, a.dz = zones, nil, nil
-	content := pane(sections[a.section].name, clines, cw, bh, a.focus == focusContent)
+	var side, content string
+	if f := a.under; a.hv != nil && f != nil && f.w == a.w && f.h == a.h {
+		// the health view hides the panes: keep the copy drawn when it opened (redrawing the Overview made keys lag)
+		side, content, a.zones = f.side, f.content, f.zones
+	} else {
+		side = pane("Menu", a.sideLines(bh-2), sidebarW, bh, a.focus == focusMenu)
+		var clines []string
+		clines, a.zones = harvest(a.contentLines(cw-4, bh-2))
+		content = pane(sections[a.section].name, clines, cw, bh, a.focus == focusContent)
+		a.under = nil
+		if a.hv != nil {
+			a.under = &frozenPanes{a.w, a.h, side, content, a.zones}
+		}
+	}
+	a.dlg, a.dz = nil, nil
 	screen := a.nm(strings.Join([]string{a.header(), a.strip(), lipgloss.JoinHorizontal(lipgloss.Top, side, content), a.footer()}, "\n"))
 	place := func(top string) { // draws a dialog and remembers where it is, for the mouse
 		screen = overlay(screen, top, a.w, a.h)
@@ -335,4 +346,10 @@ func (a *App) logView() string {
 	}
 	lines = append(lines, footerRow(ow-4, a.outputHints(), buttonRow([]string{"Close"}, nil, 0, nil, nil)))
 	return frame("Output · "+j.title+"  "+state, lines, ow, oh, cAccent, cAccent)
+}
+
+type frozenPanes struct {
+	w, h          int
+	side, content string
+	zones         map[int]int
 }

@@ -55,7 +55,7 @@ func TestHealthView(t *testing.T) {
 		if a.hv == nil {
 			t.Fatal("enter on the Overview did not open the health view")
 		}
-		for _, w := range []string{"+", "+", "-", "-", "-", "-"} { // 24 h -> 1 h, then out to 30 d
+		for _, w := range []string{"+", "+", "-", "-", "-", "-"} { // 24 h -> 6 h, then out to 30 d
 			checkFrame(t, a, "health view "+hWins[a.hv.win].label)
 			key(w)
 		}
@@ -372,5 +372,102 @@ func TestHealthOpensOnNewestEvent(t *testing.T) {
 	}
 	if !a.hv.at.Equal(a.hv.ev[0].At) {
 		t.Errorf("cursor at %v, newest event at %v", a.hv.at, a.hv.ev[0].At)
+	}
+}
+
+// Scrolling back past the left edge pauses the window, end goes live again, Enter shows the logs at the cursor,
+// and a narrow screen still shows the key hints.
+func TestHealthViewScroll(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(a.loadSamples()())
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 35})
+	a.section, a.focus = secOverview, focusContent
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	hv := a.hv
+	hv.at = hv.since
+	since := hv.since
+	a.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	if hv.live() || !hv.since.Before(since) {
+		t.Fatalf("left at the edge did not scroll back: live=%v since %v -> %v", hv.live(), since, hv.since)
+	}
+	if !strings.Contains(ansi.Strip(a.View()), "end live") {
+		t.Error("a scrolled-back window does not offer end")
+	}
+	axisLine := func() string { // the date row: the one under the cursor marker
+		ls := strings.Split(ansi.Strip(a.View()), "\n")
+		for i, ln := range ls {
+			if strings.Contains(ln, "▲") {
+				return ls[i+1]
+			}
+		}
+		return ""
+	}
+	if l := axisLine(); !strings.Contains(l, "◀") || !strings.Contains(l, "▶") {
+		t.Errorf("scrolled back with history either side: want both arrows: %q", l)
+	}
+	for i := 0; i < 5000 && hv.since.After(hv.oldest.Add(time.Minute)); i++ {
+		a.Update(tea.KeyMsg{Type: tea.KeyLeft, Alt: true})
+	}
+	if hv.since.Before(hv.oldest.Add(-time.Second)) {
+		t.Errorf("scrolled past the first sample: %v < %v", hv.since, hv.oldest)
+	}
+	a.Update(tea.KeyMsg{Type: tea.KeyEnd})
+	if !hv.live() {
+		t.Error("end did not go live")
+	}
+	if l := axisLine(); strings.Contains(l, "▶") {
+		t.Errorf("live window shows a forward arrow: %q", l)
+	}
+	cmd := a.healthKey("enter")
+	if cmd == nil {
+		t.Fatal("enter gave no log read")
+	}
+	a.Update(cmd())
+	if a.pager == nil || !strings.Contains(strings.Join(a.pager.lines, "\n"), "all sites") {
+		t.Fatal("enter did not show the logs for the cursor")
+	}
+	a.pager = nil
+	a.Update(tea.WindowSizeMsg{Width: 74, Height: 30})
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "zoom") || !strings.Contains(v, "logs here") {
+		t.Errorf("narrow screen lost the key hints:\n%s", v)
+	}
+	checkFrame(t, a, "narrow health view")
+}
+
+// A modified wheel or a horizontal one pans the health view; the plain wheel still zooms.
+func TestHealthViewWheelPan(t *testing.T) {
+	a := loadedApp(t)
+	a.Update(a.loadSamples()())
+	a.Update(tea.WindowSizeMsg{Width: 120, Height: 35})
+	a.section, a.focus = secOverview, focusContent
+	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	hv := a.hv
+	for _, m := range []tea.MouseMsg{
+		{X: 60, Y: 15, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress, Alt: true},
+		{X: 60, Y: 15, Button: tea.MouseButtonWheelLeft, Action: tea.MouseActionPress},
+	} {
+		hv.at = hv.since
+		since := hv.since
+		a.Update(m)
+		if !hv.since.Before(since) || hv.win != 2 {
+			t.Errorf("%+v did not pan back (win %d)", m, hv.win)
+		}
+	}
+	// over the cursor marker row the plain wheel pans (Konsole passes no modifier with the wheel)
+	y := -1
+	for i, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
+		if strings.Contains(ln, "▲") {
+			y = i
+		}
+	}
+	hv.at = hv.since
+	since := hv.since
+	a.Update(tea.MouseMsg{X: 60, Y: y, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	if y < 0 || !hv.since.Before(since) || hv.win != 2 {
+		t.Errorf("the wheel on the time axis (row %d) did not pan", y)
+	}
+	a.Update(tea.MouseMsg{X: 60, Y: 6, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress}) // on a graph
+	if hv.win != 1 {
+		t.Error("the plain wheel on the graphs no longer zooms")
 	}
 }

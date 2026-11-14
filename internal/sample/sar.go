@@ -90,7 +90,8 @@ func readSarFile(path string) []SarPoint {
 	if ok && c.mod.Equal(st.ModTime()) {
 		return c.pts
 	}
-	out, err := execRun(20*time.Second, "sadf", "-d", "-U", path, "--", "-u", "-W")
+	// a full day is ~170 KB; the snapshot cap of 64 KB once cut every past day off mid-morning
+	out, err := execRun(20*time.Second, 8<<20, "sadf", "-d", "-U", path, "--", "-u", "-W")
 	if err != nil && out == "" {
 		return nil
 	}
