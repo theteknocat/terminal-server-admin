@@ -495,3 +495,21 @@ func TestHealthTextPanes(t *testing.T) {
 		a.pager, a.hv = nil, nil
 	}
 }
+
+// A graph's scale comes from the whole history, so a quiet window still shows a spike elsewhere's height as the top.
+func TestHealthScaleWholeHistory(t *testing.T) {
+	now := time.Now().Truncate(time.Minute)
+	var all []sample.Row
+	for i := 0; i < 3*24*60; i++ {
+		r := sample.Row{T: now.Add(-time.Duration(i) * time.Minute).Unix(), Mem: 500}
+		if i == 2*24*60 { // one 5xx burst two days ago
+			r.E5xx = 50
+		}
+		all = append([]sample.Row{r}, all...)
+	}
+	hv := &healthView{win: 0, all: all, to: now, since: now.Add(-hWins[0].d)}
+	s := hSeries{label: "5xx", pick: func(r sample.Row) (float64, bool) { return float64(r.E5xx), true }, agg: func(a, b float64) float64 { return a + b }}
+	if got := hv.scaleTop(s, 100); got != 50 {
+		t.Fatalf("scale %v, want 50 (from outside the window)", got)
+	}
+}

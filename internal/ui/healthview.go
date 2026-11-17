@@ -33,13 +33,16 @@ type healthView struct {
 	since, to time.Time
 	at        time.Time // the cursor
 	snaps     []sample.Snap
-	sar       []sample.SarPoint // sysstat: I/O wait, CPU steal, swap activity
-	sarOK     bool              // sysstat is installed and has data
-	ev        []sample.Event    // notable events of the window, newest first
-	end       time.Time         // where a scrolled-back window ends; zero = live (ends now and follows the clock)
-	oldest    time.Time         // the first recorded sample: scrolling back stops there
-	axisRow   int               // line (inside the frame) of the cursor marker row; it, the axis and the info row pan on the wheel
-	all       []sample.Row      // every recorded row (30 d at most), oldest first; rows is the window's slice of it
+	sar       []sample.SarPoint  // sysstat: I/O wait, CPU steal, swap activity
+	sarOK     bool               // sysstat is installed and has data
+	ev        []sample.Event     // notable events of the window, newest first
+	end       time.Time          // where a scrolled-back window ends; zero = live (ends now and follows the clock)
+	oldest    time.Time          // the first recorded sample: scrolling back stops there
+	axisRow   int                // line (inside the frame) of the cursor marker row; it, the axis and the info row pan on the wheel
+	all       []sample.Row       // every recorded row (30 d at most), oldest first; rows is the window's slice of it
+	sarAll    []sample.SarPoint  // every sysstat point kept, for the graph scales
+	tops      map[string]float64 // graph scales over the whole history, per series label
+	topsKey   string             // what tops was computed for (window size, buckets, data); a change recomputes
 }
 
 type hSeries struct {
@@ -62,6 +65,7 @@ func (a *App) openHealth() tea.Cmd {
 	if len(a.hv.all) > 0 {
 		a.hv.oldest = time.Unix(a.hv.all[0].T, 0)
 	}
+	a.hv.loadSarAll(a)
 	a.hv.load(a, true)
 	if len(a.hv.ev) > 0 { // land on the newest thing that happened, not on an empty "now"
 		a.hv.at = a.hv.ev[0].At
@@ -76,7 +80,64 @@ func (hv *healthView) refresh(a *App) {
 		from = time.Unix(hv.all[n-1].T+1, 0)
 	}
 	hv.all = append(hv.all, a.src.Samples(from)...)
+	hv.loadSarAll(a)
 	hv.load(a, false)
+}
+
+// loadSarAll reads every sysstat point kept (day files are cached by mtime, so a refresh only rereads today's).
+func (hv *healthView) loadSarAll(a *App) {
+	if a.src.Sar != nil {
+		hv.sarAll = a.src.Sar(time.Now().Add(-31*24*time.Hour), time.Now())
+	}
+}
+
+// scaleTop is a series' largest bucket over the whole history, at the window's bucket width, so a graph keeps its scale
+// while scrolling. It changes on zoom (wider buckets hold bigger sums).
+// ponytail: buckets are phased from the window start only when recomputed, so a sum can rarely beat it by a little;
+// the caller takes the window's own max too.
+func (hv *healthView) scaleTop(s hSeries, nb int) float64 {
+	key := fmt.Sprint(hv.win, nb, len(hv.all), len(hv.sarAll))
+	if key != hv.topsKey {
+		hv.tops, hv.topsKey = map[string]float64{}, key
+	}
+	if t, ok := hv.tops[s.label]; ok {
+		return t
+	}
+	width := int64(hWins[hv.win].d/time.Second) / int64(nb)
+	width = max(width, 1)
+	base := hv.since.Unix()
+	top, cur, has := 0.0, 0.0, false
+	var k int64
+	add := func(t int64, v float64) {
+		b := (t - base) / width
+		if t < base {
+			b = (t - base - width + 1) / width // floor for times before the window
+		}
+		if has && b == k {
+			cur = s.agg(cur, v)
+			return
+		}
+		if has {
+			top = math.Max(top, cur)
+		}
+		k, cur, has = b, v, true
+	}
+	if s.sar != nil {
+		for _, p := range hv.sarAll {
+			add(p.T, s.sar(p))
+		}
+	} else {
+		for _, r := range hv.all {
+			if v, ok := s.pick(r); ok {
+				add(r.T, v)
+			}
+		}
+	}
+	if has {
+		top = math.Max(top, cur)
+	}
+	hv.tops[s.label] = top
+	return top
 }
 
 // load cuts the window (ending now when live) out of the history and reads its snapshots and sysstat points.
@@ -351,6 +412,7 @@ func (a *App) healthViewRender() string {
 			vals, has := hv.buckets(s, 2*cells)
 			top := s.top
 			if top <= 0 {
+				top = hv.scaleTop(s, 2*cells)
 				for _, v := range vals {
 					top = math.Max(top, v)
 				}
