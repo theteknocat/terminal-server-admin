@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"tsa/internal/shq"
 )
 
 // NewSpec is what the new-site wizard collects. Everything else comes from the same conventions as
@@ -94,13 +96,13 @@ func BuildNewSite(s NewSpec, vhostsDir string, exists func(path string) bool) (N
 // and exits non-zero. Directories it created are left in place: they are empty and harmless.
 func NewSiteScript(p NewPlan, finalTmp, stageTmp, snippetTmp string) string {
 	var b strings.Builder
-	b.WriteString("set -e\nF=" + sq(p.File) + "\nR=" + sq(p.Docroot) + "\nA=" + sq(p.Acme) + "\nS=" + sq(stageTmp) + "\nN=" + sq(finalTmp) + "\n")
-	b.WriteString("SN=" + sq(p.Snippet) + "\nSNT=" + sq(snippetTmp) + "\nCREATED=\nB=" + sq(BackupDir) + "\nDF=" + sq(DefaultsPath) + "\nDFNEW=\nDFBK=\n")
+	b.WriteString("set -e\nF=" + shq.Quote(p.File) + "\nR=" + shq.Quote(p.Docroot) + "\nA=" + shq.Quote(p.Acme) + "\nS=" + shq.Quote(stageTmp) + "\nN=" + shq.Quote(finalTmp) + "\n")
+	b.WriteString("SN=" + shq.Quote(p.Snippet) + "\nSNT=" + shq.Quote(snippetTmp) + "\nCREATED=\nB=" + shq.Quote(BackupDir) + "\nDF=" + shq.Quote(DefaultsPath) + "\nDFNEW=\nDFBK=\n")
 	d := ""
 	for _, n := range p.Names {
-		d += " -d " + sq(n)
+		d += " -d " + shq.Quote(n)
 	}
-	cb := "certbot certonly --non-interactive --webroot -w " + sq(p.Acme) + " --cert-name " + sq(p.CertName) + d
+	cb := "certbot certonly --non-interactive --webroot -w " + shq.Quote(p.Acme) + " --cert-name " + shq.Quote(p.CertName) + d
 	b.WriteString(`if [ -e "$F" ] || [ -e "$F.disabled" ]; then echo "refusing: $F (or its .disabled twin) already exists"; exit 1; fi
 cleanup() {
   echo "Removing the new vhost"

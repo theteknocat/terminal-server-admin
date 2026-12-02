@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"tsa/internal/shq"
 )
 
 // VhostsRoot is the one place site files live: /var/www/vhosts/<dir>.
@@ -70,7 +72,7 @@ func DeleteScript(s DeleteSpec, backupDir string) string {
 		lets = "/etc/letsencrypt"
 	}
 	var b strings.Builder
-	b.WriteString("set -e\nB=" + sq(backupDir) + "\nF=" + sq(s.File) + "\nBK=\"$B/$(basename \"$F\").deleted-$(date +%Y%m%d-%H%M%S)\"\n")
+	b.WriteString("set -e\nB=" + shq.Quote(backupDir) + "\nF=" + shq.Quote(s.File) + "\nBK=\"$B/$(basename \"$F\").deleted-$(date +%Y%m%d-%H%M%S)\"\n")
 	b.WriteString(`mkdir -p -m 700 "$B"
 echo "▸ Removing the site"
 mv "$F" "$BK"
@@ -89,17 +91,17 @@ RC=0
 `)
 	// the site's own logs, rotated copies included
 	b.WriteString("echo \"▸ Deleting its logs\"\n")
-	b.WriteString("for f in " + sq(logDir) + "/" + s.Domain + ".access.log* " + sq(logDir) + "/" + s.Domain + ".error.log*; do\n")
+	b.WriteString("for f in " + shq.Quote(logDir) + "/" + s.Domain + ".access.log* " + shq.Quote(logDir) + "/" + s.Domain + ".error.log*; do\n")
 	b.WriteString("  [ -e \"$f\" ] || continue\n  rm -- \"$f\" && echo \"Deleted $f\" || RC=1\ndone\n")
 	if s.CertName != "" {
 		b.WriteString("echo \"▸ Deleting its certificate\"\n")
-		b.WriteString("if [ -d " + sq(lets+"/live/"+s.CertName) + " ]; then\n")
-		b.WriteString("  certbot delete --cert-name " + sq(s.CertName) + " --non-interactive && echo \"Certificate " + s.CertName + " deleted\" || { echo \"certbot delete failed: remove the certificate by hand\"; RC=1; }\nelse\n  echo \"No certificate named " + s.CertName + " to delete\"\nfi\n")
+		b.WriteString("if [ -d " + shq.Quote(lets+"/live/"+s.CertName) + " ]; then\n")
+		b.WriteString("  certbot delete --cert-name " + shq.Quote(s.CertName) + " --non-interactive && echo \"Certificate " + s.CertName + " deleted\" || { echo \"certbot delete failed: remove the certificate by hand\"; RC=1; }\nelse\n  echo \"No certificate named " + s.CertName + " to delete\"\nfi\n")
 	}
 	if s.Root != "" {
 		b.WriteString("echo \"▸ Deleting its files\"\n")
-		b.WriteString("R=" + sq(s.Root) + "\n")
-		b.WriteString("case \"$R\" in " + sq(base) + "/?*) ;; *) echo \"refusing to delete $R\"; exit 1 ;; esac\n")
+		b.WriteString("R=" + shq.Quote(s.Root) + "\n")
+		b.WriteString("case \"$R\" in " + shq.Quote(base) + "/?*) ;; *) echo \"refusing to delete $R\"; exit 1 ;; esac\n")
 		b.WriteString("case \"${R#" + base + "/}\" in */*|..|.) echo \"refusing to delete $R\"; exit 1 ;; esac\n")
 		b.WriteString("if [ -d \"$R\" ]; then rm -rf -- \"$R\" && echo \"Deleted $R\" || RC=1; else echo \"$R is already gone\"; fi\n")
 	} else {

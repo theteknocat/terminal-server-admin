@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tsa/internal/shq"
 )
 
 func TestLogsFenceEveryBlock(t *testing.T) {
@@ -311,7 +313,7 @@ func TestExtrasScript(t *testing.T) {
 	df, se := filepath.Join(dir, "tsa-php.conf"), filepath.Join(dir, "drupal.conf")
 	os.WriteFile(se, []byte("location ~ \\.php$ {\n    fastcgi_pass x;\n}\n"), 0o644)
 	body, _ := AddPHPParam("location ~ \\.php$ {\n    fastcgi_pass x;\n}\n")
-	script := "set -e\nB=" + sq(filepath.Join(dir, "bak")) + "\nDF=" + sq(df) + "\nSE=" + sq(se) + "\nDFNEW=\nDFBK=\nSEBK=\n" + extrasScript(DefaultsFile("72"), body)
+	script := "set -e\nB=" + shq.Quote(filepath.Join(dir, "bak")) + "\nDF=" + shq.Quote(df) + "\nSE=" + shq.Quote(se) + "\nDFNEW=\nDFBK=\nSEBK=\n" + extrasScript(DefaultsFile("72"), body)
 	if out, err := exec.Command("bash", "-c", script).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

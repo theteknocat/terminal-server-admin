@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"tsa/internal/shq"
 )
 
 // NotesPath holds the note, date and origin of each tsa ban (firewalld ipsets can't carry comments).
@@ -75,12 +77,10 @@ func Wide(p netip.Prefix) bool {
 	return p.Addr().Is4() && p.Bits() <= 16 || p.Addr().Is6() && p.Bits() <= 48
 }
 
-func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
 // notesWrite is the script fragment that replaces the notes file.
 func notesWrite(notes map[string]Note) string {
 	b, _ := json.MarshalIndent(notes, "", "  ")
-	return "mkdir -p -m 755 /etc/tsa\nprintf %s " + sq(base64.StdEncoding.EncodeToString(b)) + " | base64 -d > " + NotesPath + ".new && mv " + NotesPath + ".new " + NotesPath + "\n"
+	return "mkdir -p -m 755 /etc/tsa\nprintf %s " + shq.Quote(base64.StdEncoding.EncodeToString(b)) + " | base64 -d > " + NotesPath + ".new && mv " + NotesPath + ".new " + NotesPath + "\n"
 }
 
 // BanScript adds p to its ipset (creating the ipset and its drop rule the first time) and records the note.
@@ -102,7 +102,7 @@ fi
 firewall-cmd --permanent --ipset=%[1]s --query-entry=%[3]s >/dev/null || firewall-cmd --permanent --ipset=%[1]s --add-entry=%[3]s
 firewall-cmd --ipset=%[1]s --query-entry=%[3]s >/dev/null || firewall-cmd --ipset=%[1]s --add-entry=%[3]s
 echo "Blocked %[4]s"
-`, set, opt, sq(c), c)
+`, set, opt, shq.Quote(c), c)
 	b.WriteString(notesWrite(notes))
 	return b.String()
 }
@@ -110,7 +110,7 @@ echo "Blocked %[4]s"
 // UnbanScript removes p from its ipset and from the notes. notes is the complete new notes map.
 func UnbanScript(p netip.Prefix, notes map[string]Note) string {
 	set, c := SetName(p), p.String()
-	return fmt.Sprintf("set -e\nfirewall-cmd --permanent --ipset=%[1]s --remove-entry=%[2]s\nfirewall-cmd --ipset=%[1]s --remove-entry=%[2]s || true\necho \"Unblocked %[3]s\"\n", set, sq(c), c) + notesWrite(notes)
+	return fmt.Sprintf("set -e\nfirewall-cmd --permanent --ipset=%[1]s --remove-entry=%[2]s\nfirewall-cmd --ipset=%[1]s --remove-entry=%[2]s || true\necho \"Unblocked %[3]s\"\n", set, shq.Quote(c), c) + notesWrite(notes)
 }
 
 // ParseNotes reads the notes file; a missing or damaged file is an empty map.

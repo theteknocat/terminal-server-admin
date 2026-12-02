@@ -3,6 +3,8 @@ package nginx
 import (
 	"regexp"
 	"strings"
+
+	"tsa/internal/shq"
 )
 
 // PHPIni holds PHP's server-wide values as written in php.ini (raw, e.g. "64M"): the defaults a site falls back to.
@@ -195,7 +197,7 @@ func SetIni(text, key, value string) string {
 // PHPIniScript replaces php.ini with newFile, then checks it before reloading php-fpm: backup -> write -> the file must
 // not produce more PHP startup errors than before -> php-fpm -t -> graceful reload. Any failure restores the backup.
 func PHPIniScript(file, newFile, backupDir string) string {
-	return "set -e\nB=" + sq(backupDir) + "\nF=" + sq(file) + "\nN=" + sq(newFile) + `
+	return "set -e\nB=" + shq.Quote(backupDir) + "\nF=" + shq.Quote(file) + "\nN=" + shq.Quote(newFile) + `
 mkdir -p -m 700 "$B"
 BK="$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
 cp -p "$F" "$BK"

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"tsa/internal/shq"
 )
 
 // The settings form owns only the regions fenced by these markers, plus a few well-known directives
@@ -1209,7 +1211,7 @@ func BuildPlan(orig, file string, s Settings, lookup func(name string) []string,
 func ValidDomain(d string) bool { return reDomain.MatchString(d) }
 
 // Quote single-quotes s for safe use in a shell script.
-func Quote(s string) string { return sq(s) }
+func Quote(s string) string { return shq.Quote(s) }
 
 // NeedDefaults marks the managed defaults file for writing when it is missing or out of date.
 func (p *Plan) NeedDefaults(cur string, exists bool, post string) {

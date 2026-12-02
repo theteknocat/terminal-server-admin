@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"tsa/internal/shq"
 )
 
 // AllowPath is the fail2ban drop-in tsa owns: one `ignoreip` line plus a comment per address with its date and note.
@@ -103,7 +105,7 @@ func AllowRemove(list []Allowed, addr string) []Allowed {
 func AllowScript(base []string, list []Allowed) string {
 	write := "rm -f \"$f\"\n"
 	if len(list) > 0 {
-		write = "printf %s " + sq(base64.StdEncoding.EncodeToString([]byte(AllowFile(base, list)))) + " | base64 -d > \"$f.new\" && mv \"$f.new\" \"$f\"\n"
+		write = "printf %s " + shq.Quote(base64.StdEncoding.EncodeToString([]byte(AllowFile(base, list)))) + " | base64 -d > \"$f.new\" && mv \"$f.new\" \"$f\"\n"
 	}
 	return `set -e
 f=` + AllowPath + `
