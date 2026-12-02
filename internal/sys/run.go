@@ -41,10 +41,16 @@ func (Exec) Start(script string) <-chan Event {
 			return
 		}
 		pw.Close() // child holds its own copy; reader sees EOF when it exits
-		sc := bufio.NewScanner(pr)
-		sc.Buffer(make([]byte, 64*1024), 1024*1024)
-		for sc.Scan() {
-			l := sc.Text()
+		r := bufio.NewReaderSize(pr, 64*1024)
+		for {
+			b, more, err := r.ReadLine()
+			if err != nil {
+				break
+			}
+			l := string(b)
+			for more && err == nil { // keep the first 64 KB of an over-long line, drop the rest, keep the script running
+				_, more, err = r.ReadLine()
+			}
 			if i := strings.LastIndex(l, "\r"); i >= 0 { // progress lines overwrite themselves
 				l = l[i+1:]
 			}
