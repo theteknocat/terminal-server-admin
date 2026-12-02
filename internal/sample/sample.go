@@ -263,7 +263,10 @@ func countLogs(statePath, dir string) (st logStats) {
 		next[p] = pos{ino, off + int64(end)}
 	}
 	if out, err := json.Marshal(next); err == nil {
-		_ = os.WriteFile(statePath, out, 0o644)
+		// write then rename, so a kill mid-write can't leave a half-written state file
+		if os.WriteFile(statePath+".tmp", out, 0o644) == nil {
+			_ = os.Rename(statePath+".tmp", statePath)
+		}
 	}
 	return
 }
@@ -278,9 +281,6 @@ func readAt(path string, off, n int64) []byte {
 	got, _ := f.ReadAt(buf, off)
 	return buf[:got]
 }
-
-func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
-func jsonMarshal(v any) ([]byte, error)   { return json.Marshal(v) }
 
 func prune(dir string, now time.Time) {
 	snaps, _ := filepath.Glob(filepath.Join(dir, "snapshots", "snap-*.txt"))
