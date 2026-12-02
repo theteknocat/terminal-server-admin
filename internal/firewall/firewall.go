@@ -12,7 +12,7 @@ import (
 type Zone struct {
 	Name      string
 	Services  []string
-	Ports     []string // "2232/tcp"
+	Ports     []string // "2222/tcp"
 	RichRules []string
 }
 

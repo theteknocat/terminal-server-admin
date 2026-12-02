@@ -4,7 +4,7 @@ public (active)
   interfaces: eth0
   sources: 
   services: cockpit dhcpv6-client http https ssh
-  ports: 2232/tcp 8891/tcp
+  ports: 2222/tcp 8891/tcp
   protocols: 
   forward: yes
   masquerade: no

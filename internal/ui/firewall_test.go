@@ -424,14 +424,14 @@ func TestWatchingListIsNotCutOff(t *testing.T) {
 	a := fwApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 130, Height: 50})
 	a.fw.Jails = []firewall.Jail{{Name: "tsa-probes", HasCfg: true, MaxRetry: 2, FindTime: 600, BanTime: 86400, Paths: []string{
-		"/var/log/nginx/access.log", "/var/log/nginx/mementopoodles.ca.access.log", "/var/log/nginx/peter-epp.dev.access.log",
+		"/var/log/nginx/access.log", "/var/log/nginx/marina.example.com.access.log", "/var/log/nginx/peter-epp.dev.access.log",
 		"/var/log/nginx/ai-for-dummies.info.access.log", "/var/log/nginx/misc.peter-epp.dev.access.log", "/var/log/nginx/stats.peter-epp.dev.access.log"}}}
-	if strings.Contains(ansi.Strip(a.View()), "mementopoodles.ca") {
+	if strings.Contains(ansi.Strip(a.View()), "marina.example.com") {
 		t.Fatal("the watching box starts collapsed")
 	}
 	a.toggleFold(-1)
 	v := ansi.Strip(a.View())
-	for _, want := range []string{"main log", "mementopoodles.ca", "peter-epp.dev", "ai-for-dummies.info", "misc.peter-epp.dev", "stats.peter-epp.dev"} {
+	for _, want := range []string{"main log", "marina.example.com", "peter-epp.dev", "ai-for-dummies.info", "misc.peter-epp.dev", "stats.peter-epp.dev"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("%q is cut off the watching list:\n%s", want, v)
 		}

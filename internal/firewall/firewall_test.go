@@ -20,7 +20,7 @@ func fx(t *testing.T, n string) string {
 func TestParse(t *testing.T) {
 	z := ParseListAll(fx(t, "fw-list-all.txt"))
 	if z.Name != "public" || !reflect.DeepEqual(z.Services, []string{"cockpit", "dhcpv6-client", "http", "https", "ssh"}) ||
-		!reflect.DeepEqual(z.Ports, []string{"2232/tcp", "8891/tcp"}) || len(z.RichRules) != 0 {
+		!reflect.DeepEqual(z.Ports, []string{"2222/tcp", "8891/tcp"}) || len(z.RichRules) != 0 {
 		t.Errorf("zone: %+v", z)
 	}
 	z = ParseListAll("public (active)\n  services: ssh\n  rich rules: \n\trule family=\"ipv4\" source address=\"1.2.3.4\" drop\n")
@@ -39,7 +39,7 @@ func TestParse(t *testing.T) {
 		t.Errorf("jail banned: %+v", j)
 	}
 	ls := ParseSS(fx(t, "ss-tln.txt"))
-	if len(ls) != 12 || ls[1].Addr != "0.0.0.0" || ls[1].Port != 2232 || ls[8].Public() || !ls[2].Public() {
+	if len(ls) != 12 || ls[1].Addr != "0.0.0.0" || ls[1].Port != 2222 || ls[8].Public() || !ls[2].Public() {
 		t.Errorf("ss: %+v", ls)
 	}
 }
@@ -85,7 +85,7 @@ func TestGatherFixture(t *testing.T) {
 }
 
 func TestSSProcs(t *testing.T) {
-	ls := ParseSS("State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 128 0.0.0.0:2232 0.0.0.0:* users:((\"sshd\",pid=812,fd=3))\nLISTEN 0 128 [::]:2232 [::]:* users:((\"sshd\",pid=812,fd=4),(\"sshd\",pid=9,fd=5))\n")
+	ls := ParseSS("State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 128 0.0.0.0:2222 0.0.0.0:* users:((\"sshd\",pid=812,fd=3))\nLISTEN 0 128 [::]:2222 [::]:* users:((\"sshd\",pid=812,fd=4),(\"sshd\",pid=9,fd=5))\n")
 	if len(ls) != 2 || !reflect.DeepEqual(ls[0].Procs, []string{"sshd"}) || !reflect.DeepEqual(ls[1].Procs, []string{"sshd"}) {
 		t.Errorf("%+v", ls)
 	}
@@ -245,7 +245,7 @@ func TestJailConfigParsing(t *testing.T) {
 }
 
 func TestParseRealLogpathOutput(t *testing.T) { // captured from the server, 2026-11-06
-	out := "Current monitored log file(s):\n|- /var/log/nginx/access.log\n|- /var/log/nginx/mementopoodles.ca.access.log\n|- /var/log/nginx/peter-epp.dev.access.log\n|- /var/log/nginx/ai-for-dummies.info.access.log\n|- /var/log/nginx/misc.peter-epp.dev.access.log\n`- /var/log/nginx/stats.peter-epp.dev.access.log\n"
+	out := "Current monitored log file(s):\n|- /var/log/nginx/access.log\n|- /var/log/nginx/marina.example.com.access.log\n|- /var/log/nginx/peter-epp.dev.access.log\n|- /var/log/nginx/ai-for-dummies.info.access.log\n|- /var/log/nginx/misc.peter-epp.dev.access.log\n`- /var/log/nginx/stats.peter-epp.dev.access.log\n"
 	if got := ParseList(out); len(got) != 6 || got[5] != "/var/log/nginx/stats.peter-epp.dev.access.log" {
 		t.Errorf("%v", got)
 	}

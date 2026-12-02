@@ -123,13 +123,13 @@ func TestToggleFlow(t *testing.T) {
 	}
 
 	// enabling the cert-less site fails validation and leaves it disabled
-	a.siteCur = siteIdx(a, "lechiencollars.ca")
+	a.siteCur = siteIdx(a, "kennel.example.com")
 	a.askToggle()
 	m = a.modal
 	a.modal = nil
 	drive(a, m.pick(0))
-	if a.status["site:lechiencollars.ca"].kind != statNone || a.rows[a.siteCur].Enabled || a.modal == nil {
-		t.Fatalf("expected failed enable + error modal; %+v", a.status["site:lechiencollars.ca"])
+	if a.status["site:kennel.example.com"].kind != statNone || a.rows[a.siteCur].Enabled || a.modal == nil {
+		t.Fatalf("expected failed enable + error modal; %+v", a.status["site:kennel.example.com"])
 	}
 	checkFrame(t, a, "failed toggle")
 }
@@ -455,7 +455,7 @@ func TestSiteTypeSwitch(t *testing.T) {
 
 func TestDrupalIncludeIsRecognised(t *testing.T) {
 	a := loadedApp(t)
-	openFormFor(t, a, "mementopoodles.ca")
+	openFormFor(t, a, "marina.example.com")
 	if nginx.Types[a.form.typ] != "drupal" || a.form.info.HandType != "drupal" {
 		t.Fatalf("hand-written drupal include not recognised: %+v", a.form.info)
 	}
@@ -647,7 +647,7 @@ func TestPHPFormPlaceholdersAndSnippetEdit(t *testing.T) {
 		}
 		return read(p)
 	}
-	openFormFor(t, a, "mementopoodles.ca")
+	openFormFor(t, a, "marina.example.com")
 	f := a.form
 	if f.pUpload.Placeholder != "64" || f.pPost.Placeholder != "72" || f.pMem.Placeholder != "256" || f.pExec.Placeholder != "30" {
 		t.Errorf("placeholders should be the php.ini values: %q %q %q %q", f.pUpload.Placeholder, f.pPost.Placeholder, f.pMem.Placeholder, f.pExec.Placeholder)
@@ -659,8 +659,8 @@ func TestPHPFormPlaceholdersAndSnippetEdit(t *testing.T) {
 	if err != nil || plan.EditPath != nginx.SnippetPath("drupal") || !strings.Contains(plan.EditBody, "PHP_VALUE $site_php_value;") || !plan.Changed {
 		t.Fatalf("the snippet should get the line when every including vhost has the fence: %+v %v", plan, err)
 	}
-	// lechiencollars.ca includes the same snippet: without its fence the snippet must wait
-	r := a.rows[siteIdx(a, "lechiencollars.ca")]
+	// kennel.example.com includes the same snippet: without its fence the snippet must wait
+	r := a.rows[siteIdx(a, "kennel.example.com")]
 	c, _ := a.src.ReadConfig(r.File)
 	i, j := strings.Index(c, "    # tsa:begin php"), strings.Index(c, "    # tsa:end php\n")
 	if i < 0 || j < 0 {
@@ -669,7 +669,7 @@ func TestPHPFormPlaceholdersAndSnippetEdit(t *testing.T) {
 	a.src.WriteConfig(r.File, r.File, c[:i]+c[j+len("    # tsa:end php\n"):])
 	f.planOK = false
 	plan, _ = a.formPlan()
-	if plan.EditPath != "" || !strings.Contains(plan.EditDeferred, "lechiencollars.ca") {
-		t.Fatalf("the snippet edit must wait for lechiencollars.ca: %+v", plan)
+	if plan.EditPath != "" || !strings.Contains(plan.EditDeferred, "kennel.example.com") {
+		t.Fatalf("the snippet edit must wait for kennel.example.com: %+v", plan)
 	}
 }

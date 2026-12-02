@@ -86,7 +86,7 @@ func curFixture(t *testing.T, name string) string {
 }
 
 func TestHandWrittenRedirectBlock(t *testing.T) {
-	for _, f := range []string{"ai-for-dummies.info.conf", "peter-epp.dev.conf", "mementopoodles.ca.conf"} {
+	for _, f := range []string{"ai-for-dummies.info.conf", "peter-epp.dev.conf", "marina.example.com.conf"} {
 		orig := curFixture(t, f)
 		in := ParseSettings(orig)
 		if in.Blocks != 1 || in.Redirects != 1 || in.Canonical != "apex" || !in.CanonHand || in.CanonErr != "" {
@@ -322,7 +322,7 @@ func TestTypeFence(t *testing.T) {
 	}
 
 	// a hand-written include of a known snippet is recognised and can be replaced
-	drupal := fixture(t, "mementopoodles.ca.conf")
+	drupal := fixture(t, "marina.example.com.conf")
 	in = ParseSettings(drupal)
 	if in.HandType != "drupal" || in.Custom || in.Type != "" {
 		t.Fatalf("hand-written drupal include not recognised: %+v", in)

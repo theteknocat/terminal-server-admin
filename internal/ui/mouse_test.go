@@ -121,7 +121,7 @@ func TestMouseClickSelectsTheRowUnderIt(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.section, a.focus = secSites, focusContent
-	for _, want := range []string{"misc.peter-epp.dev", "mementopoodles.ca"} {
+	for _, want := range []string{"misc.peter-epp.dev", "marina.example.com"} {
 		var y int
 		for i, l := range strings.Split(ansiStrip(a.View()), "\n") {
 			if strings.Contains(l, want) && i > 3 {

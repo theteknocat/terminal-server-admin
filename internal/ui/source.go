@@ -165,8 +165,8 @@ func demoSource() Source {
 	}
 	rows := []row{
 		mk("ai-for-dummies.info", "static", "/var/www/vhosts/ai-for-dummies", "ai-for-dummies.info", 87, true),
-		mk("lechiencollars.ca", "php", "/var/www/vhosts/drupal-multisite/docroot", "", 0, false),
-		mk("mementopoodles.ca", "php", "/var/www/vhosts/drupal-multisite/docroot", "mementopoodles.ca", 63, true),
+		mk("kennel.example.com", "php", "/var/www/vhosts/drupal-multisite/docroot", "", 0, false),
+		mk("marina.example.com", "php", "/var/www/vhosts/drupal-multisite/docroot", "marina.example.com", 63, true),
 		mk("misc.peter-epp.dev", "static", "/var/www/vhosts/misc", "misc.peter-epp.dev", 24, true),
 		mk("old-site.example", "static", "/var/www/vhosts/old-site", "old-site.example", 9, true),
 		mk("peter-epp.dev", "php", "/var/www/vhosts/portfolio-site/dist", "peter-epp.dev", 63, true),
@@ -175,7 +175,7 @@ func demoSource() Source {
 	exp := func(d int) string { return time.Now().AddDate(0, 0, d).Format("2006-01-02") }
 	cs := []certs.Cert{
 		{Name: "ai-for-dummies.info", Domains: []string{"ai-for-dummies.info", "www.ai-for-dummies.info"}, KeyType: "ECDSA", Expiry: exp(87), Days: 87, Valid: true},
-		{Name: "mementopoodles.ca", Domains: []string{"mementopoodles.ca", "www.mementopoodles.ca"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
+		{Name: "marina.example.com", Domains: []string{"marina.example.com", "www.marina.example.com"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
 		{Name: "misc.peter-epp.dev", Domains: []string{"misc.peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(24), Days: 24, Valid: true},
 		{Name: "old-site.example", Domains: []string{"old-site.example", "www.old-site.example"}, KeyType: "RSA", Expiry: exp(9), Days: 9, Valid: true},
 		{Name: "peter-epp.dev", Domains: []string{"peter-epp.dev", "www.peter-epp.dev"}, KeyType: "ECDSA", Expiry: exp(63), Days: 63, Valid: true},
@@ -250,7 +250,7 @@ func demoSource() Source {
 			return firewall.Snapshot{Notes: map[string]firewall.Note{},
 				Zone: firewall.Zone{Name: "public"},
 				Ports: []firewall.PortRow{{Port: 22, Via: "ssh"}, {Port: 80, Via: "http", Listen: "all addresses", Procs: []string{"nginx"}}, {Port: 443, Via: "https", Listen: "all addresses", Procs: []string{"nginx"}},
-					{Port: 2232, Via: "port", Listen: "all addresses", Procs: []string{"sshd"}}, {Port: 3306, Listen: "all addresses", Procs: []string{"mariadbd"}},
+					{Port: 2222, Via: "port", Listen: "all addresses", Procs: []string{"sshd"}}, {Port: 3306, Listen: "all addresses", Procs: []string{"mariadbd"}},
 					{Port: 8891, Via: "port", Listen: "loopback only", Procs: []string{"opendkim"}}, {Port: 9090, Via: "cockpit"}},
 				Findings: []firewall.Finding{{Warn: true, Text: "port 22 is open in the firewall but nothing listens on it"},
 					{Warn: true, Text: "port 9090 is open in the firewall but nothing listens on it"},
@@ -311,10 +311,10 @@ func cpuNote(c int) string {
 }
 
 // demoIncludes: which demo sites are snippet-based (the rest keep hand-written routing, shown as "Custom").
-var demoIncludes = map[string]string{"ai-for-dummies.info": "static", "old-site.example": "static", "mementopoodles.ca": "drupal", "lechiencollars.ca": "drupal"}
+var demoIncludes = map[string]string{"ai-for-dummies.info": "static", "old-site.example": "static", "marina.example.com": "drupal", "kennel.example.com": "drupal"}
 
 // demoRedirects: demo sites laid out like the real server (separate hand-written www -> bare redirect block).
-var demoRedirects = map[string]bool{"peter-epp.dev": true, "mementopoodles.ca": true, "ai-for-dummies.info": true}
+var demoRedirects = map[string]bool{"peter-epp.dev": true, "marina.example.com": true, "ai-for-dummies.info": true}
 
 // demoNoLogs: demo sites that still log to the shared nginx logs (the form offers them their own log files on save).
 var demoNoLogs = map[string]bool{"misc.peter-epp.dev": true}

@@ -108,7 +108,7 @@ func TestSiteStatusList(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	txt := ansi.Strip(strings.Join(a.sitesCard(50), "\n"))
 	t.Log("\n" + txt)
-	for _, want := range []string{"SITE", "CERT", "✖ old-site.example", "certificate about to expire", "webroot missing", "⚠ misc.peter-epp.dev", "certificate renewal is due", "✔ peter-epp.dev", "○ lechiencollars.ca"} {
+	for _, want := range []string{"SITE", "CERT", "✖ old-site.example", "certificate about to expire", "webroot missing", "⚠ misc.peter-epp.dev", "certificate renewal is due", "✔ peter-epp.dev", "○ kennel.example.com"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("missing %q", want)
 		}

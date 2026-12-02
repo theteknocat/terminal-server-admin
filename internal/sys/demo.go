@@ -98,11 +98,11 @@ func demoSteps(script string) []step {
 			"  /etc/letsencrypt/live/"+name+"/fullchain.pem (success)",
 			"nginx: the configuration file /etc/nginx/nginx.conf syntax is ok",
 			"nginx: configuration file /etc/nginx/nginx.conf test is successful")
-	case strings.Contains(script, "nginx -t") && strings.Contains(script, "lechiencollars.ca"):
+	case strings.Contains(script, "nginx -t") && strings.Contains(script, "kennel.example.com"):
 		// demo: enabling this site fails validation (no certificate), exercising the restore path
-		add("Backed up /etc/nginx/vhosts.d/lechiencollars.ca.conf.disabled to /var/backups/tsa",
-			"Renamed lechiencollars.ca.conf.disabled -> lechiencollars.ca.conf",
-			`nginx: [emerg] cannot load certificate "/etc/letsencrypt/live/lechiencollars.ca/fullchain.pem": No such file or directory`,
+		add("Backed up /etc/nginx/vhosts.d/kennel.example.com.conf.disabled to /var/backups/tsa",
+			"Renamed kennel.example.com.conf.disabled -> kennel.example.com.conf",
+			`nginx: [emerg] cannot load certificate "/etc/letsencrypt/live/kennel.example.com/fullchain.pem": No such file or directory`,
 			"nginx: configuration file /etc/nginx/nginx.conf test failed",
 			"nginx -t failed, restoring previous state", "Restored")
 		out = append(out, step{fail: "exit status 1"})
@@ -113,7 +113,7 @@ func demoSteps(script string) []step {
 			"nginx: configuration file /etc/nginx/nginx.conf test is successful", "nginx reloaded")
 	case strings.Contains(script, "--dry-run"):
 		add("Saving debug log to /var/log/letsencrypt/letsencrypt.log", "")
-		for _, n := range []string{"ai-for-dummies.info", "mementopoodles.ca", "misc.peter-epp.dev", "peter-epp.dev"} {
+		for _, n := range []string{"ai-for-dummies.info", "marina.example.com", "misc.peter-epp.dev", "peter-epp.dev"} {
 			add("Processing /etc/letsencrypt/renewal/"+n+".conf", "Simulating renewal of an existing certificate for "+n)
 		}
 		add("", "Congratulations, all simulated renewals succeeded:")

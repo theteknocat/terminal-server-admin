@@ -28,7 +28,7 @@ Not a Webmin replacement.
   nginx `include vhosts.d/*.conf` could pick up stray `.conf` copies) -> show diff -> confirm ->
   write -> `sudo nginx -t` -> restore on failure -> `sudo systemctl reload nginx`.
 - Include globs: confirm what `nginx.conf` includes (`vhosts.d/*.conf` assumed). Disabled = rename to
-  `.conf.disabled` (existing convention for lechiencollars.ca).
+  `.conf.disabled` (existing convention for kennel.example.com).
 
 ## MVP screens
 
@@ -135,7 +135,7 @@ To verify first (read-only, then on a throwaway vhost with the user present):
 Facts, read-only on the server (2026-11-04): ONE shared pool `www` as `webuser` (deliberate; never split), `pm.max_children = 6`.
 The pool sets no memory/upload ini values, so PHP-FPM uses `/etc/php.ini`: `upload_max_filesize=64M`, `post_max_size=72M`,
 `memory_limit=256M`, `max_execution_time=30` (the CLI shows 0), `max_input_vars` default 1000. `/etc/php.d/` only holds module
-inis. nginx has `client_max_body_size 64M` in the mementopoodles.ca and peter-epp.dev vhosts and nothing else (default 1 MB).
+inis. nginx has `client_max_body_size 64M` in the marina.example.com and peter-epp.dev vhosts and nothing else (default 1 MB).
 `conf.d/*.conf` and `vhosts.d/*.conf` are both included.
 
 Mechanism (verify on a throwaway PHP vhost before relying on it): per-vhost overrides via the FastCGI param `PHP_VALUE`, no
@@ -155,7 +155,7 @@ pool changes. nginx expands `\n` in a quoted string to a newline, which PHP_VALU
 - The line `fastcgi_param PHP_VALUE $site_php_value;` goes in the generated snippets' PHP locations (templates, from now on),
   and BY HAND, once, in the two places the app never writes: the user's own `snippets/drupal.conf` and the hand-written
   `location @api` in peter-epp.dev. Order matters: re-save every PHP vhost first (so each defines the variable), then add the line.
-- Works for mementopoodles.ca vs lechiencollars.ca although they share a docroot and the Drupal snippet (separate vhosts).
+- Works for marina.example.com vs kennel.example.com although they share a docroot and the Drupal snippet (separate vhosts).
 - `PHP_VALUE` can be overridden by `ini_set()` in code (`PHP_ADMIN_VALUE` can't); default `PHP_VALUE`. Only settings that
   are PHP_INI_PERDIR or looser work: not `opcache.*`, not pool settings. Showing or editing pool settings (`pm.max_children` etc.) in the PHP Settings screen: decided against (2026-11-05).
 - Fallback if it misbehaves: `.user.ini` in the docroot (awkward for the shared Drupal docroot).
@@ -236,7 +236,7 @@ repo's own patterns), not a full grammar. Unknown constructs are shown raw, neve
 Scope chosen with the user after comparing Cockpit, Webmin's firewalld module, CSF/LFD and Juggernaut: a small screen, not a
 firewall manager. NOT in scope: editing ports/services (rarely changes), zones, country blocking, port redirects, rich-rule editor.
 Facts (read-only, 2026-11-05): firewalld running, zone `public` on eth0, services `cockpit dhcpv6-client http https ssh`, ports
-`2232/tcp 8891/tcp`, no rich rules/ipsets; fail2ban active, `/etc/fail2ban/jail.d/` holds only `00-firewalld.conf`; `fail2ban.log`
+`<ssh-port>/tcp 8891/tcp`, no rich rules/ipsets; fail2ban active, `/etc/fail2ban/jail.d/` holds only `00-firewalld.conf`; `fail2ban.log`
 is root-only. Not yet checked (needs root): `fail2ban-client status`, jail names, `jail.local`, fail2ban version
 (`fail2ban-client banned <IP>` needs >= 0.11), what `8891/tcp` is, whether cockpit is listening. The app runs as root, so it calls
 `firewall-cmd`, `fail2ban-client` and `ss -tlnp` directly.
@@ -245,7 +245,7 @@ Sidebar entry `Firewall`, one scrolling screen, three blocks:
 
 1. Overview (read-only): firewalld state and default zone; open services/ports, each flagged by whether something LISTENS on it
    (`ss -tlnp` against `firewall-cmd --list-services/--list-ports`, services expanded with `--info-service`): "open, nothing
-   listening" (e.g. `ssh` = 22 while sshd is on 2232, maybe `cockpit`) and "listening, not open" are the findings. Note Docker
+   listening" (e.g. `ssh` = 22 while sshd is on a non-standard port, maybe `cockpit`) and "listening, not open" are the findings. Note Docker
    publishes ports through its own iptables chains, outside firewalld, so loopback-only Umami (127.0.0.1:3000) is fine and not
    reported. Jails with currently-banned / total-banned counts.
 2. Bans: one list = fail2ban bans (jail, IP, time left) + manual bans (firewalld permanent rich rules written by the app, marked
@@ -352,8 +352,8 @@ domain, with a HOST column (`-`, `www`, `api`, ...) that is amber when no vhost 
 no vhost covers merge into `(other hosts)`; `_` shows as `(malformed requests)`, `0.0.0.0:443` as `(no vhost)`, bare IPs
 as `(by IP)`. Status markers on the site list fade after a few seconds; failed cert renewals persist.
 
-Findings: `peter-epp.dev`, `mementopoodles.ca` and `princessfarms.com` all have wildcard DNS A records pointing at the
-server, so scanners reach any made-up subdomain (those hit the default server and get a 444). `princessfarms.com` is no
+Findings: `peter-epp.dev`, `marina.example.com` and `prairie.example.com` all have wildcard DNS A records pointing at the
+server, so scanners reach any made-up subdomain (those hit the default server and get a 444). `prairie.example.com` is no
 longer hosted but its DNS still points here: remove its records at name.com (user's call).
 
 Canonical redirect (www to apex, peter-epp.dev) verified 2026-11-11. Still UNVERIFIED on the server: the wizard's failure/cleanup paths, the Firewall overlap swaps, and the
@@ -375,7 +375,7 @@ repeated there (the spa-api template does; peter-epp.dev's vhost was fixed by ha
   goes straight back and nothing else is touched; only after that are the site's own `<domain>.access.log*` / `.error.log*`
   (rotated copies too) deleted, then its certificate (`certbot delete`, always; skipped with a note when another vhost uses the
   same cert name), then, only if ticked, the site's directory. The files option is off by default, offered only for a directory
-  directly under `/var/www/vhosts` that no other vhost uses (mementopoodles.ca and lechiencollars.ca share one, so neither can
+  directly under `/var/www/vhosts` that no other vhost uses (marina.example.com and kennel.example.com share one, so neither can
   delete it), and when ticked you must type the folder name instead of the domain. Otherwise you type the domain. Refuses vhost
   files not named `<domain>.conf[.disabled]` and the catch-all. A failure in a late step (certificate, files) reports failure
   but the vhost stays removed and the list refreshes. Snippets are never deleted. Disabled vhosts can be deleted too.
@@ -417,7 +417,7 @@ Features, none started:
   the large view is BUILT (`healthview.go`; Enter or `z` on the Overview: windows 1 h/6 h/24 h/7 d/30 d with `+`/`-` or the wheel, a cursor reading every graph, `e`/`E` jump between events, `t` plain text for handing to Claude; the card shows MariaDB too only through it). Trigger snapshots BUILT 2026-11-11 (`internal/sample/snapshot.go`): triggers (php-fpm at its limit 3 min, free memory under 100 MB 2 min, load at 2x CPUs 3 min, 5xx burst, MariaDB silent or lock waits 3 min, nginx/php-fpm master missing) write one text file per episode, at most one per 10 min, kept 30 days, mode 0600. Content: processes by memory and by CPU (read from /proc, no `ps`), the 5xx status/site/request tally, MariaDB processlist, recent nginx and php-fpm error logs, kernel OOM lines. The work adapts to the server: `levelFor` (relaxed / careful / minimal from free memory, load and swap) picks timeouts, line counts, nice level and what to skip, and the file says what was skipped. `tsa --snapshot` forces one. In the health view `◆` marks them and `s` opens the one at the cursor. UNVERIFIED on the server. Still to do: a window picker / drill-down on the card, sar data, the sysstat-missing note, setup steps for journald and
   request timings.
 - Databases screen (planned 2026-11-12, decisions made, nothing built). Existing backup = AutoMariaDBBackup root cron 03:00 into `/var/backups/db` (daily/weekly/monthly/fullschema, 0600; `umami/` there is Postgres, ignore). Phases:
-  1. BUILT 2026-11-12, user-checked on real data. Two lists (databases, backups) each scroll in their own window; Tab/Enter go into the backups, Esc/← come back, a second Esc reaches the menu. Read-only list: size, tables, charset, users, last-backup age; `internal/db` + real/fixture/demo sources. Server layout VERIFIED 2026-11-12 (read-only): `/var/backups/db/{daily,weekly,monthly}/<db>/` hold `<period>_<db>_<YYYY-MM-DD>_<HH>h<MM>m_<Weekday|weekno|Month>.sql.gz` (parse the date from the name, not mtime); also `fullschema/`, `status/` (not per-DB), `latest/` + `tmp/` (empty), `umami/` (Postgres, skip). Dirs 0750 root with ACLs; files 0600 or 0640. Orphans exist: `daily|weekly/{peter-portfolio,princessfarms}` have only July dumps and no live DB (show as "no database"), and `mysql` is dumped too. Live DBs now: lechiencollars (62 MB), mementopoodles (69 MB) plus system ones (hide information_schema, performance_schema, sys). Existing app users are `@127.0.0.1` with `GRANT ALL PRIVILEGES ON db.*` (so they DO hold GRANT-less ALL; no global grants).
+  1. BUILT 2026-11-12, user-checked on real data. Two lists (databases, backups) each scroll in their own window; Tab/Enter go into the backups, Esc/← come back, a second Esc reaches the menu. Read-only list: size, tables, charset, users, last-backup age; `internal/db` + real/fixture/demo sources. Server layout VERIFIED 2026-11-12 (read-only): `/var/backups/db/{daily,weekly,monthly}/<db>/` hold `<period>_<db>_<YYYY-MM-DD>_<HH>h<MM>m_<Weekday|weekno|Month>.sql.gz` (parse the date from the name, not mtime); also `fullschema/`, `status/` (not per-DB), `latest/` + `tmp/` (empty), `umami/` (Postgres, skip). Dirs 0750 root with ACLs; files 0600 or 0640. Orphans exist: `daily|weekly/{peter-portfolio,prairie}` have only July dumps and no live DB (show as "no database"), and `mysql` is dumped too. Live DBs now: kennel (62 MB), marina (69 MB) plus system ones (hide information_schema, performance_schema, sys). Existing app users are `@127.0.0.1` with `GRANT ALL PRIVILEGES ON db.*` (so they DO hold GRANT-less ALL; no global grants).
   2. BUILT 2026-11-12, saving user-verified on the server: `s` on the Databases list opens a site picker (✔ = linked; enter toggles), saved by a job script; Sites detail has a "Databases" line with backup age. Site association in `/etc/tsa/databases.json` (manual; never parse settings.php/.env); site view shows its DBs + last backup + "backup now".
   3. BUILT 2026-11-12, user-verified on the server (created testing_db; OSC 52 copy works in Konsole): `n` on the Databases list. Grant is `ALL PRIVILEGES ON db.*` (never includes GRANT OPTION; same as the existing users) instead of an explicit list. SQL with the password goes to a 0600 temp file in /run (`mariadb < file`, removed by the script and by the job cleanup) so it is never in argv or the job output; the script refuses if the DB or the user@127.0.0.1 exists. After it: password dialog (Copy / Link to site / Done). Create DB + user: utf8mb4, user defaults to DB name, host `127.0.0.1` (decided 2026-11-12: matches every existing app user), explicit grant list on `db.*` = all except GRANT OPTION; SQL shown for review; names validated `^[A-Za-z0-9_]+$`; SQL on stdin never argv. Password: tsa GENERATES it and shows it ONCE in the dialog only (never in job output/logs), then forgets it. `c` in that dialog copies it via OSC 52 (no way to detect support or success, so the dialog says "Sent to clipboard" and one help line: c copies (if your terminal allows), or select it yourself (no modifier key named: it differs per terminal); Shift+drag verified in Konsole 2026-11-12).
   4. BUILT 2026-11-13, user-verified on the server (b, staging, scp). CHANGED 2026-11-13 (user): the separate "back up now" `b` is gone; tsa only dumps to export (`e`, on Databases and Sites) or as a safety copy before delete/import. Enter on a backup = download. Staging went to the SUDO_USER's HOME (`~/tsa-transfer`, 700, files 600, via `install -o`) instead of a temp dir: /tmp names can be pre-planted by other users; refuses a symlinked folder. Staging folders are listed in /var/lib/tsa/download-dirs and swept (os.Root, *.sql.gz only, >24 h) by `tsa --sample`. After staging: scp command with Copy (OSC 52). Backup now = tsa's own `mariadb-dump --single-transaction | gzip` (niced, one at a time, free-disk check) into `/var/backups/db/tsa/<db>/` 0600, separate from AutoMariaDBBackup rotation. tsa's dumps are SHORT-LIVED: anything in `/var/backups/db/tsa/` and the download staging dir older than 24 h is deleted (the existing sampler timer does the sweep, only touching files matching tsa's own name pattern); the backup dialog warns of this up front, and the browse list shows time left. Browse lists both trees. "Download" = stage a 0600 copy owned by peter in a temp dir, show the `scp` line (no HTTP).
@@ -440,5 +440,5 @@ Built 2026-11-14 (unverified on the server):
 Verification and housekeeping (not features):
 - Unverified on the server: wizard failure/cleanup paths, Firewall overlap swaps, spa-api and laravel templates on nginx 1.20.1.
 - Test leftovers on the server: `foobaz` site + cert, `foobar` cert + webroot (`phpcheck.php`); delete via `D` when the user says.
-- `princessfarms.com` wildcard DNS still points at the server (name.com, user's call).
+- `prairie.example.com` wildcard DNS still points at the server (name.com, user's call).
 - Open questions above (php.ini path, 1 MB body limit reliance) are old; confirm they are answered or drop them.

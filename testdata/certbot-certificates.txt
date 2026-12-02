@@ -8,13 +8,13 @@ Found the following certs:
     Expiry Date: 2027-01-10 02:53:13+00:00 (VALID: 87 days)
     Certificate Path: /etc/letsencrypt/live/ai-for-dummies.info/fullchain.pem
     Private Key Path: /etc/letsencrypt/live/ai-for-dummies.info/privkey.pem
-  Certificate Name: mementopoodles.ca
+  Certificate Name: marina.example.com
     Serial Number: 5c4120d1e2ff8242631184e74df7b51e8d6
     Key Type: ECDSA
-    Domains: mementopoodles.ca
+    Domains: marina.example.com
     Expiry Date: 2026-12-18 00:44:42+00:00 (VALID: 63 days)
-    Certificate Path: /etc/letsencrypt/live/mementopoodles.ca/fullchain.pem
-    Private Key Path: /etc/letsencrypt/live/mementopoodles.ca/privkey.pem
+    Certificate Path: /etc/letsencrypt/live/marina.example.com/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/marina.example.com/privkey.pem
   Certificate Name: misc.peter-epp.dev
     Serial Number: 5e9a32d817bb47232d1cd6ccded77f08857
     Key Type: ECDSA

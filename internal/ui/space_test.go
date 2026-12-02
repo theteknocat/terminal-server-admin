@@ -21,7 +21,7 @@ func TestSpaceKey(t *testing.T) {
 
 func TestFormSaveDisabledWithoutChanges(t *testing.T) {
 	a := loadedApp(t)
-	for _, d := range []string{"misc.peter-epp.dev", "ai-for-dummies.info", "peter-epp.dev", "mementopoodles.ca"} {
+	for _, d := range []string{"misc.peter-epp.dev", "ai-for-dummies.info", "peter-epp.dev", "marina.example.com"} {
 		openFormFor(t, a, d)
 		if !a.nothingToSave() {
 			a.form, a.pager, a.modal = nil, nil, nil

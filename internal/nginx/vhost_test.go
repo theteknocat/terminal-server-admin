@@ -13,8 +13,8 @@ func TestListFixtures(t *testing.T) {
 	want := map[string][3]any{ // domain -> enabled, type, certName
 		"peter-epp.dev":      {true, "php", "peter-epp.dev"},
 		"misc.peter-epp.dev": {true, "static", "misc.peter-epp.dev"},
-		"mementopoodles.ca":  {true, "php", "mementopoodles.ca"},
-		"lechiencollars.ca":  {false, "php", "lechiencollars.ca"},
+		"marina.example.com": {true, "php", "marina.example.com"},
+		"kennel.example.com": {false, "php", "kennel.example.com"},
 	}
 	got := map[string]Vhost{}
 	for _, v := range vs {

@@ -13,7 +13,7 @@ type Demo struct {
 }
 
 var (
-	demoSites = []string{"peter-epp.dev", "mementopoodles.ca", "ai-for-dummies.info", "misc.peter-epp.dev", "stats.peter-epp.dev"}
+	demoSites = []string{"peter-epp.dev", "marina.example.com", "ai-for-dummies.info", "misc.peter-epp.dev", "stats.peter-epp.dev"}
 	demoPaths = []string{"/", "/", "/favicon.ico", "/assets/index-4f2a9c.js", "/assets/app-91b0de.css", "/api/projects", "/api/contact", "/robots.txt",
 		"/sitemap.xml", "/blog/poodle-grooming-tips-for-the-winter-months-and-everything-in-between", "/wp-login.php", "/.env", "/admin/config.php", "/index.php?id=1%27%20OR%20%271%27=%271"}
 	demoAgents = []string{

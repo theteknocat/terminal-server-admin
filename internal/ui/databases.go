@@ -408,16 +408,16 @@ func demoDatabases() db.Snapshot {
 		t := now.Add(-back)
 		return db.Backup{File: period + "_x.sql.gz", Period: period, Time: t, Size: size}
 	}
-	links := db.Links{"mementopoodles": {"mementopoodles.ca"}, "lechiencollars": {"lechiencollars.ca"}, "portfolio": {"peter-epp.dev"}}
+	links := db.Links{"marina": {"marina.example.com"}, "kennel": {"kennel.example.com"}, "portfolio": {"peter-epp.dev"}}
 	s := db.Snapshot{Links: links, DBs: []db.DB{
-		{Name: "mementopoodles", Charset: "utf8mb4", Tables: 329, Bytes: 72 << 20, Users: []string{"mementopoodles@127.0.0.1"},
+		{Name: "marina", Charset: "utf8mb4", Tables: 329, Bytes: 72 << 20, Users: []string{"marina@127.0.0.1"},
 			Backups: manyBackups(mk)},
-		{Name: "lechiencollars", Charset: "utf8mb4", Tables: 341, Bytes: 65 << 20, Users: []string{"lechien@127.0.0.1"},
+		{Name: "kennel", Charset: "utf8mb4", Tables: 341, Bytes: 65 << 20, Users: []string{"lechien@127.0.0.1"},
 			Backups: []db.Backup{mk("daily", 4*time.Hour, 2700000)}},
 		{Name: "portfolio", Charset: "utf8mb4", Tables: 12, Bytes: 1 << 20, Users: []string{"peter-portfolio@127.0.0.1"},
 			Backups: []db.Backup{mk("daily", 5*24*time.Hour, 40000)}},
 		{Name: "scratch", Charset: "utf8mb4", Tables: 3, Bytes: 64 << 10},
-		{Name: "princessfarms", Orphan: true, Backups: []db.Backup{mk("daily", 118*24*time.Hour, 1200000)}},
+		{Name: "prairie", Orphan: true, Backups: []db.Backup{mk("daily", 118*24*time.Hour, 1200000)}},
 	}}
 	for i := range s.DBs {
 		s.DBs[i].Sites = links[s.DBs[i].Name]

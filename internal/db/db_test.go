@@ -9,7 +9,7 @@ import (
 )
 
 func TestParseBackup(t *testing.T) {
-	b, ok := ParseBackup(Entry{"daily_mementopoodles_2026-11-12_03h00m_Thursday.sql.gz", 5})
+	b, ok := ParseBackup(Entry{"daily_marina_2026-11-12_03h00m_Thursday.sql.gz", 5})
 	if !ok || b.Period != "daily" || b.Time.Hour() != 3 || b.Time.Day() != 12 {
 		t.Fatalf("daily: %+v %v", b, ok)
 	}
@@ -24,14 +24,14 @@ func TestParseBackup(t *testing.T) {
 func TestGather(t *testing.T) {
 	run := func(name string, args ...string) (string, error) {
 		if args[len(args)-1] == qSchemas {
-			return "information_schema\tutf8\t80\t1\nmementopoodles\tutf8mb4\t329\t72000000\nmysql\tlatin1\t31\t9\n", nil
+			return "information_schema\tutf8\t80\t1\nmarina\tutf8mb4\t329\t72000000\nmysql\tlatin1\t31\t9\n", nil
 		}
-		return "mementopoodles\tmementopoodles\t127.0.0.1\n", nil
+		return "marina\tmarina\t127.0.0.1\n", nil
 	}
 	tree := map[string][]Entry{
-		"/b/daily":                {{"mementopoodles", 0}, {"gone", 0}, {"mysql", 0}},
-		"/b/daily/mementopoodles": {{"daily_mementopoodles_2026-11-11_03h00m_Wednesday.sql.gz", 2}, {"daily_mementopoodles_2026-11-12_03h00m_Thursday.sql.gz", 3}},
-		"/b/daily/gone":           {{"daily_gone_2026-07-17_03h00m_Friday.sql.gz", 1}},
+		"/b/daily":        {{"marina", 0}, {"gone", 0}, {"mysql", 0}},
+		"/b/daily/marina": {{"daily_marina_2026-11-11_03h00m_Wednesday.sql.gz", 2}, {"daily_marina_2026-11-12_03h00m_Thursday.sql.gz", 3}},
+		"/b/daily/gone":   {{"daily_gone_2026-07-17_03h00m_Friday.sql.gz", 1}},
 	}
 	list := func(d string) ([]Entry, error) {
 		if e, ok := tree[d]; ok {
@@ -39,12 +39,12 @@ func TestGather(t *testing.T) {
 		}
 		return nil, errors.New("none")
 	}
-	s := Gather(run, list, func(string) (string, error) { return `{"mementopoodles":["mementopoodles.ca"]}`, nil }, "/b")
-	if len(s.DBs) != 2 || s.DBs[0].Name != "mementopoodles" || !s.DBs[1].Orphan {
+	s := Gather(run, list, func(string) (string, error) { return `{"marina":["marina.example.com"]}`, nil }, "/b")
+	if len(s.DBs) != 2 || s.DBs[0].Name != "marina" || !s.DBs[1].Orphan {
 		t.Fatalf("%+v", s.DBs)
 	}
 	d := s.DBs[0]
-	if d.Tables != 329 || len(d.Backups) != 2 || d.Last().Day() != 12 || d.Users[0] != "mementopoodles@127.0.0.1" || d.Sites[0] != "mementopoodles.ca" {
+	if d.Tables != 329 || len(d.Backups) != 2 || d.Last().Day() != 12 || d.Users[0] != "marina@127.0.0.1" || d.Sites[0] != "marina.example.com" {
 		t.Fatalf("%+v", d)
 	}
 }

@@ -52,7 +52,7 @@ tsa --dry-run            # never write anything
 tsa --version
 ```
 
-In `--demo`, renewing `misc.peter-epp.dev` always fails, enabling `lechiencollars.ca` fails `nginx -t`, and
+In `--demo`, renewing `misc.peter-epp.dev` always fails, enabling `kennel.example.com` fails `nginx -t`, and
 changing a domain to one containing `bad` fails DNS/certbot, so you can see each error flow.
 
 ### Keys

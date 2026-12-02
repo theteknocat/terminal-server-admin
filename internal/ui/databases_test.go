@@ -23,7 +23,7 @@ func TestDatabasesScreen(t *testing.T) {
 		a.Update(cmd())
 		checkFrame(t, a, "databases")
 		v := ansi.Strip(a.View())
-		if !strings.Contains(v, "mementopoodles") || strings.Contains(v, "Reading databases") {
+		if !strings.Contains(v, "marina") || strings.Contains(v, "Reading databases") {
 			t.Fatalf("demo databases not shown:\n%s", v)
 		}
 		if strings.Contains(v, "monthly") && !strings.Contains(v, "shown") {
@@ -134,11 +134,11 @@ func TestCreateDatabase(t *testing.T) {
 	if a.modal == nil || len(a.modal.inputs) != 2 {
 		t.Fatal("n should open the new database dialog")
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("mementopoodles")})
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("marina")})
 	if r := a.modal.live(); r.ready {
 		t.Fatal("an existing database name must be refused")
 	}
-	for range "mementopoodles" {
+	for range "marina" {
 		a.Update(tea.KeyMsg{Type: tea.KeyBackspace})
 	}
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("shop")})
@@ -195,14 +195,14 @@ func TestDeleteDatabase(t *testing.T) {
 		_, cmd := a.Update(m)
 		return cmd
 	}
-	pick("lechiencollars")
+	pick("kennel")
 	key("D")
 	if a.dbd == nil {
 		t.Fatal("D should open the delete dialog")
 	}
 	checkFrame(t, a, "delete database")
 	v := ansi.Strip(a.View())
-	for _, want := range []string{"341 tables", "lechiencollars.ca (the link is removed)", "lechien@127.0.0.1", "Also delete its backups", "Backup and delete", "Delete only"} {
+	for _, want := range []string{"341 tables", "kennel.example.com (the link is removed)", "lechien@127.0.0.1", "Also delete its backups", "Backup and delete", "Delete only"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
 		}
@@ -230,9 +230,9 @@ func TestDeleteDatabase(t *testing.T) {
 			t.Fatal("scratch should be gone")
 		}
 	}
-	pick("princessfarms") // an orphan set: only its backups go
+	pick("prairie") // an orphan set: only its backups go
 	key("D")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Delete the backups of princessfarms") || strings.Contains(v, "Backup and delete") {
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "Delete the backups of prairie") || strings.Contains(v, "Backup and delete") {
 		t.Fatalf("orphan dialog:\n%s", v)
 	}
 }
@@ -256,11 +256,11 @@ func TestDownloadAndSiteExport(t *testing.T) {
 	}
 	a.modal = nil
 	a.section = secSites
-	for a.rows[a.siteCur].Domain != "mementopoodles.ca" {
+	for a.rows[a.siteCur].Domain != "marina.example.com" {
 		a.siteCur++
 	}
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
-	if a.modal == nil || a.modal.title != "Export mementopoodles?" {
+	if a.modal == nil || a.modal.title != "Export marina?" {
 		t.Fatalf("Sites e: %+v", a.modal)
 	}
 }
@@ -274,7 +274,7 @@ func TestExportImport(t *testing.T) {
 	runes := func(s string) tea.Cmd { _, c := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}); return c }
 	enter := func() tea.Cmd { _, c := a.Update(tea.KeyMsg{Type: tea.KeyEnter}); return c }
 	runes("e")
-	if a.modal == nil || a.modal.title != "Export mementopoodles?" {
+	if a.modal == nil || a.modal.title != "Export marina?" {
 		t.Fatalf("e: %+v", a.modal)
 	}
 	drive(a, enter())
@@ -287,11 +287,11 @@ func TestExportImport(t *testing.T) {
 		t.Fatal("i should list the uploads first")
 	}
 	enter()
-	if a.modal == nil || a.modal.title != "Import into mementopoodles" {
+	if a.modal == nil || a.modal.title != "Import into marina" {
 		t.Fatalf("import dialog: %+v", a.modal)
 	}
 	checkFrame(t, a, "import")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Replaces everything in mementopoodles") {
+	if v := ansi.Strip(a.View()); !strings.Contains(v, "Replaces everything in marina") {
 		t.Fatalf("must say what it replaces:\n%s", v)
 	}
 	if cmd := enter(); cmd != nil || a.job != nil && strings.HasPrefix(a.job.title, "Import") {
@@ -301,9 +301,9 @@ func TestExportImport(t *testing.T) {
 		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("i")})
 		enter()
 	}
-	runes("mementopoodles")
+	runes("marina")
 	drive(a, enter())
-	if a.job == nil || a.job.title != "Import into mementopoodles" || a.job.running {
+	if a.job == nil || a.job.title != "Import into marina" || a.job.running {
 		t.Fatalf("import did not run: %+v", a.job)
 	}
 	// i on a selected backup restores it (first close the finished job's progress dialog)

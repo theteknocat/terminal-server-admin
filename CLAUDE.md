@@ -10,7 +10,7 @@ Read those instead of re-deriving. If server state changes, update them there.
 
 ## Access model (shapes the whole design)
 
-- `ssh peter` works from this workstation (key auth; sshd listens on 2232). User `peter`
+- `ssh peter` works from this workstation (key auth; sshd listens on a non-standard port). User `peter`
   is in `wheel` + `webuser`. Nothing needs the SSH tool's non-interactive root.
 - Root `sudo` needs an INTERACTIVE PASSWORD. Passwordless only: `sudo -u webuser <cmd>` and a read-only
   root allowlist (`tail/cat/grep/zgrep /var/log/nginx/*`, `firewall-cmd --state|--list-all`,
@@ -51,13 +51,13 @@ Read those instead of re-deriving. If server state changes, update them there.
 | Domain | Webroot | Notes |
 |---|---|---|
 | peter-epp.dev | `/var/www/vhosts/portfolio-site/` | static `dist/` + Slim 4 API (`api/public/index.php`), PHP |
-| mementopoodles.ca | `/var/www/vhosts/drupal-multisite/docroot` | Drupal 11 multisite, uses `snippets/drupal.conf` |
-| lechiencollars.ca | same multisite docroot | DISABLED (`.conf.disabled`) on purpose — not cleanup debt |
+| marina.example.com | `/var/www/vhosts/drupal-multisite/docroot` | Drupal 11 multisite, uses `snippets/drupal.conf` |
+| kennel.example.com | same multisite docroot | DISABLED (`.conf.disabled`) on purpose — not cleanup debt |
 | ai-for-dummies.info | `/var/www/vhosts/ai-for-dummies/` | static; owned by a SEPARATE project session — don't edit its vhost unless asked |
 | misc.peter-epp.dev | `/var/www/vhosts/misc/` | static file host |
 | stats.peter-epp.dev | proxy to 127.0.0.1:3000 | Umami (Docker); vhost unreadable to peter |
 
-mementopoodles.ca and lechiencollars.ca share one docroot AND `snippets/drupal.conf` but have separate
+marina.example.com and kennel.example.com share one docroot AND `snippets/drupal.conf` but have separate
 vhost files — relevant to per-site PHP settings (see PLAN.md).
 
 ## Rules for this project

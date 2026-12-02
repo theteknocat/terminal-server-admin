@@ -62,7 +62,7 @@ func TestDeleteSiteGuards(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 44})
 	a.section, a.focus = secSites, focusContent
 	// two vhosts share one docroot: its files can't be deleted from either
-	a.siteCur = siteIdx(a, "mementopoodles.ca")
+	a.siteCur = siteIdx(a, "marina.example.com")
 	press(a, "D")
 	if a.dd == nil {
 		t.Fatal("dialog should open")

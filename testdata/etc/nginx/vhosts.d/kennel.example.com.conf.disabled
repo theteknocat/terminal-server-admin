@@ -1,6 +1,6 @@
 server {
     listen 80;
-    server_name lechiencollars.ca www.lechiencollars.ca;
+    server_name kennel.example.com www.kennel.example.com;
     root /var/www/vhosts/drupal-multisite/docroot;
 
     location ^~ /.well-known/ {
@@ -14,12 +14,12 @@ server {
 
 server {
     listen 443 ssl http2;
-    server_name lechiencollars.ca www.lechiencollars.ca;
+    server_name kennel.example.com www.kennel.example.com;
     root /var/www/vhosts/drupal-multisite/docroot;
 
-    ssl_certificate         /etc/letsencrypt/live/lechiencollars.ca/fullchain.pem;
-    ssl_certificate_key     /etc/letsencrypt/live/lechiencollars.ca/privkey.pem;
-    ssl_trusted_certificate /etc/letsencrypt/live/lechiencollars.ca/chain.pem;
+    ssl_certificate         /etc/letsencrypt/live/kennel.example.com/fullchain.pem;
+    ssl_certificate_key     /etc/letsencrypt/live/kennel.example.com/privkey.pem;
+    ssl_trusted_certificate /etc/letsencrypt/live/kennel.example.com/chain.pem;
 
     include /etc/nginx/snippets/ssl.conf;
 
