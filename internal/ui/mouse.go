@@ -149,6 +149,23 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 			}
 		}
 		return nil
+	case a.showLog:
+		if inDlg && wheel == 0 && ly == len(d.lines)-2 && labelAt(d.lines[ly], lx, []string{"Close"}) == 0 {
+			a.logKey("esc")
+			return nil
+		}
+		if wheel != 0 {
+			for i := 0; i < wheelStep; i++ {
+				if wheel < 0 {
+					a.logKey("up")
+				} else {
+					a.logKey("down")
+				}
+			}
+		}
+		return nil
+	case a.progressUp(): // keys only; a click must not reach what is underneath
+		return nil
 	case a.sd != nil:
 		if wheel == 0 && inDlg && ly == len(d.lines)-2 {
 			switch labelAt(d.lines[ly], lx, []string{"Apply", "Later", "Skip all"}) {
@@ -197,21 +214,6 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 		return a.pfMouse(wheel, lx, ly, inDlg)
 	case a.form != nil:
 		return a.formMouse(wheel, lx, ly, inDlg)
-	case a.showLog:
-		if inDlg && wheel == 0 && ly == len(d.lines)-2 && labelAt(d.lines[ly], lx, []string{"Close"}) == 0 {
-			a.logKey("esc")
-			return nil
-		}
-		if wheel != 0 {
-			for i := 0; i < wheelStep; i++ {
-				if wheel < 0 {
-					a.logKey("up")
-				} else {
-					a.logKey("down")
-				}
-			}
-		}
-		return nil
 	}
 	return a.mainMouse(m, wheel, key)
 }

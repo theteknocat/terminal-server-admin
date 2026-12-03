@@ -505,7 +505,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
-		if a.modal == nil && a.pager == nil && m.String() != "ctrl+c" {
+		// the output and progress overlays sit above every dialog (a manual edit keeps its editor open while saving)
+		if a.modal == nil && a.pager == nil && !a.showLog && !a.progressUp() && m.String() != "ctrl+c" {
 			if a.ns != nil {
 				return a, a.newSiteKey(m)
 			}
@@ -1073,7 +1074,7 @@ func (a *App) logKey(k string) {
 		cur = max0
 	}
 	switch k {
-	case "esc", "o", "q", "c": // c: the Close button's letter
+	case "enter", "esc", "o", "q", "c": // enter: Close is drawn focused; c: its letter
 		a.showLog = false
 		return
 	case "up", "k":

@@ -49,11 +49,6 @@ func (a *App) View() string {
 		a.dlg = &dlg{x: max(0, (a.w-tw)/2), y: max(0, (a.h-len(lines))/2), lines: lines, zones: a.dz}
 		a.dz = nil
 	}
-	if a.showLog {
-		place(a.logView())
-	} else if a.progressUp() {
-		place(a.progressView())
-	}
 	if a.form != nil {
 		place(a.nm(a.formView()))
 	}
@@ -80,6 +75,11 @@ func (a *App) View() string {
 	}
 	if a.sd != nil {
 		place(a.setupView())
+	}
+	if a.showLog {
+		place(a.logView())
+	} else if a.progressUp() {
+		place(a.progressView())
 	}
 	if a.pager != nil {
 		place(a.pagerView())
