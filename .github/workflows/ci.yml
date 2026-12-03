@@ -1,0 +1,21 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # the server's distro: the tests run tsa's shell scripts through sh, which has to be bash as it is there
+    container: almalinux:9
+    steps:
+      - name: Tools the tests need
+        run: dnf install -y -q diffutils gzip tar git findutils
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Format
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: CGO_ENABLED=0 go build -trimpath ./cmd/tsa

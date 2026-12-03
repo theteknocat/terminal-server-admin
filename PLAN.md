@@ -322,7 +322,7 @@ own keys, shared actions, tab, `r reload`, esc, q, `?`. A toast wraps over both 
   missing keys fall back to Tokyo Night, bad files are skipped with a note; `examples/themes/example.json`.
 - Overview: segmented `■` usage bars of equal width, grey unfilled certificate-age segments, braille dot history graphs.
 - The new-site dialog has no upload field: a PHP site inherits the php.ini defaults (nginx follows via `tsa-php.conf`), limits are set on the PHP tab.
-- Releases: push a `v*` tag (it must equal `var version`); `.github/workflows/release.yml` builds the linux/amd64 binary and publishes it. v0.5.0 was the first.
+- Releases (until 2026-12-02): a workflow built and published a binary for each `v*` tag. Dropped before going public: tsa is built locally (`deploy.sh`), and there are no downloadable builds.
 
 ## Testing
 
