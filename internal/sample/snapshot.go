@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"tsa/internal/clean"
 	"tsa/internal/sys"
 )
 
@@ -143,11 +145,18 @@ func maybeSnapshot(d Dirs, r Row, m sys.Metrics, st logStats, now time.Time) {
 	}
 }
 
+// lowerPriority renices the calling goroutine's work and the commands it starts. Linux keeps niceness per thread, so
+// the goroutine is pinned to the one that was reniced, for good: only root could raise it again.
+func lowerPriority(nice int) {
+	runtime.LockOSThread()
+	_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, nice)
+}
+
 func writeSnapshot(d Dirs, r Row, m sys.Metrics, why []string, st logStats, now time.Time) error {
 	lvl := levelFor(m)
 	p := profileFor(lvl)
 	if p.nice > 0 {
-		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, p.nice) // this process and the commands it starts
+		lowerPriority(p.nice)
 	}
 	start := time.Now()
 	var skipped []string
@@ -263,7 +272,7 @@ func writeSnapshot(d Dirs, r Row, m sys.Metrics, why []string, st logStats, now 
 	if len(skipped) > 0 {
 		head += " Skipped to go easy on the server: " + strings.Join(skipped, ", ") + "."
 	}
-	text := strings.Replace(b.String(), "\nState:", "\n"+head+"\nState:", 1)
+	text := clean.Text(strings.Replace(b.String(), "\nState:", "\n"+head+"\nState:", 1)) // it quotes logs, queries and command lines
 
 	dir := filepath.Join(d.p(d.Data), "snapshots")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -406,7 +415,7 @@ func Snapshots(d Dirs, since time.Time) []Snap {
 		if b, err := os.ReadFile(p); err == nil {
 			for _, ln := range strings.Split(string(b), "\n") {
 				if w, ok := strings.CutPrefix(ln, "Why: "); ok {
-					s.Why = w
+					s.Why = clean.Text(w)
 					break
 				}
 			}
@@ -422,5 +431,5 @@ func ReadSnapshot(path string) []string {
 	if err != nil {
 		return []string{"(cannot read " + path + ": " + err.Error() + ")"}
 	}
-	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	return strings.Split(strings.TrimRight(clean.Text(string(b)), "\n"), "\n") // cleaned again: older snapshots were written raw
 }

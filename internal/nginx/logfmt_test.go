@@ -15,23 +15,23 @@ const mainConf = `http {
 `
 
 func TestAddHostToLogFormat(t *testing.T) {
-	if LogFormatHasHost(mainConf) {
+	if ParseLogFormat(mainConf).Host {
 		t.Fatal("stock format has no host")
 	}
-	out, ok := AddHostToLogFormat(mainConf)
+	out, ok := AddToLogFormat(mainConf, true, false)
 	if !ok || !strings.Contains(out, `"$http_x_forwarded_for" "$host"';`) {
 		t.Fatalf("host not appended:\n%s", out)
 	}
-	if !LogFormatHasHost(out) {
+	if !ParseLogFormat(out).Host {
 		t.Error("should now report the host")
 	}
-	if _, ok := AddHostToLogFormat(out); ok {
+	if _, ok := AddToLogFormat(out, true, false); ok {
 		t.Error("must be idempotent")
 	}
 	if strings.Replace(out, ` "$host"`, "", 1) != mainConf {
 		t.Error("nothing but the host field may change")
 	}
-	if _, ok := AddHostToLogFormat("http { }"); ok {
+	if _, ok := AddToLogFormat("http { }", true, false); ok {
 		t.Error("no main format -> nothing to change")
 	}
 }
@@ -51,7 +51,7 @@ func TestAddTimingsToLogFormat(t *testing.T) {
 		t.Error("changed a complete format")
 	}
 	// the host already there (the `H` change of before): only the timings are appended, after it
-	withHost, _ := AddHostToLogFormat(mainConf)
+	withHost, _ := AddToLogFormat(mainConf, true, false)
 	out, ok := AddToLogFormat(withHost, true, true)
 	if !ok || strings.Count(out, "$host") != 1 || !strings.Contains(out, `"$host" $request_time`) {
 		t.Fatalf("timings after host: %v\n%s", ok, out)

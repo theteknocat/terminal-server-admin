@@ -21,6 +21,7 @@ func loadedApp(t *testing.T) *App {
 	a.Update(vhostsMsg{rows: a.rowsOrFail(t)})
 	a.Update(a.loadCerts()())
 	a.Update(a.loadServices()())
+	a.loadPHP()
 	return a
 }
 

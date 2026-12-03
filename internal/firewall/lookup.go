@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"tsa/internal/clean"
 )
 
 // Info is what the lookups found out about an address. A zero Prefix means unknown.
@@ -44,6 +46,8 @@ func Lookup(ctx context.Context, ip netip.Addr) Info {
 	if e1 != nil && e2 != nil {
 		in.Err = "lookup failed: " + e1.Error()
 	}
+	// registry records are written by whoever holds the address block
+	in.Owner, in.Country, in.ASName, in.Err = clean.Text(in.Owner), clean.Text(in.Country), clean.Text(in.ASName), clean.Text(in.Err)
 	return in
 }
 

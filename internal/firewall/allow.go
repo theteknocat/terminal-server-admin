@@ -105,13 +105,13 @@ func AllowRemove(list []Allowed, addr string) []Allowed {
 func AllowScript(base []string, list []Allowed) string {
 	write := "rm -f \"$f\"\n"
 	if len(list) > 0 {
-		write = "printf %s " + shq.Quote(base64.StdEncoding.EncodeToString([]byte(AllowFile(base, list)))) + " | base64 -d > \"$f.new\" && mv \"$f.new\" \"$f\"\n"
+		write = "printf %s " + shq.Quote(base64.StdEncoding.EncodeToString([]byte(AllowFile(base, list)))) + " | base64 -d > \"$f.new\"\nmv \"$f.new\" \"$f\"\n"
 	}
 	return `set -e
 f=` + AllowPath + `
 bak=$(mktemp)
 had=0
-[ -f "$f" ] && cp -p "$f" "$bak" && had=1
+if [ -f "$f" ]; then cp -p "$f" "$bak"; had=1; fi
 ` + write + `if ! fail2ban-client -t; then
   echo "fail2ban rejected the configuration; putting the old file back"
   if [ "$had" = 1 ]; then cp -p "$bak" "$f"; else rm -f "$f"; fi

@@ -80,13 +80,13 @@ func demoSteps(script string) []step {
 		name := ""
 		for i, w := range f {
 			if w == "--cert-name" && i+1 < len(f) {
-				name = f[i+1]
+				name = strings.Trim(f[i+1], "'")
 			}
 		}
 		add("Saving debug log to /var/log/letsencrypt/letsencrypt.log",
 			"Processing /etc/letsencrypt/renewal/"+name+".conf",
 			"Renewing an existing certificate for "+name)
-		if name == "misc.peter-epp.dev" {
+		if name == "misc.peter-epp.dev" && strings.Contains(script, "certbot renew") { // renewing it fails; deleting works
 			add("Failed to renew certificate "+name+" with error: Some challenges have failed.",
 				"Challenge failed for domain "+name,
 				"http-01 challenge for "+name,

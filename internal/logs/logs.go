@@ -2,9 +2,6 @@
 package logs
 
 import (
-	"bufio"
-	"compress/gzip"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tsa/internal/clean"
 )
 
 // Entry is one parsed log line. Access lines set Status/Method/Path/...; error lines set Level/Msg/...
@@ -59,6 +58,7 @@ func dash(s string) string {
 
 // ParseAccess parses a line in nginx's default "combined"-style format, optionally followed by "$host".
 func ParseAccess(line string) (Entry, bool) {
+	line = clean.Text(line) // a client chooses much of what is in a log: nothing in it may reach the terminal as a control byte
 	m := accessRe.FindStringSubmatch(line)
 	if m == nil {
 		return Entry{}, false
@@ -85,6 +85,7 @@ func ParseAccess(line string) (Entry, bool) {
 
 // ParseError parses an nginx error log line, splitting off the trailing ", client: …, server: …" fields.
 func ParseError(line string) (Entry, bool) {
+	line = clean.Text(line)
 	m := errorRe.FindStringSubmatch(line)
 	if m == nil {
 		return Entry{}, false
@@ -194,14 +195,6 @@ func (s source) startOf() func(string) bool {
 	return func(string) bool { return true }
 }
 
-// tag marks entries with the site of the per-site file they came from.
-func tag(es []Entry, site string) []Entry {
-	for i := range es {
-		es[i].Log = site
-	}
-	return es
-}
-
 // parseLines turns lines into entries. A line that doesn't start an entry continues the previous one:
 // nginx logs a PHP exception relayed from FastCGI as several lines under one timestamp.
 func parseLines(lines []string, parse func(string) (Entry, bool)) []Entry {
@@ -228,45 +221,9 @@ func (f *Files) files(dir, name string) []string {
 	return append([]string{cur}, rot...)
 }
 
-// readLines returns the last lines of a (possibly gzipped) log and the byte offset it read up to.
-func readLines(path string) ([]string, int64, error) {
-	fh, err := os.Open(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer fh.Close()
-	var r io.Reader = fh
-	var end int64
-	if strings.HasSuffix(path, ".gz") {
-		z, err := gzip.NewReader(fh)
-		if err != nil {
-			return nil, 0, err
-		}
-		r = io.LimitReader(z, maxTail*4)
-	} else {
-		end, _ = fh.Seek(0, io.SeekEnd)
-		start := max(0, end-maxTail)
-		fh.Seek(start, io.SeekStart)
-		r = io.LimitReader(fh, end-start)
-	}
-	var lines []string
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		lines = append(lines, sc.Text())
-	}
-	if end > maxTail && len(lines) > 0 {
-		lines = lines[1:] // the first line of a mid-file read is cut
-	}
-	return lines, end, nil
-}
-
 func sortByTime(es []Entry) {
 	sort.SliceStable(es, func(i, j int) bool { return es[i].Time.Before(es[j].Time) })
 }
-
-// maxTail caps how much of one file readLines reads.
-const maxTail = 8 << 20
 
 var (
 	fpmRe     = regexp.MustCompile(`(?s)^\[(\d\d-\w{3}-\d{4} \d\d:\d\d:\d\d)\] (\w+): (.*)$`)
@@ -275,6 +232,7 @@ var (
 
 // ParseFPM parses a php-fpm master log line: "[01-Nov-2026 00:00:00] WARNING: [pool www] ...".
 func ParseFPM(line string) (Entry, bool) {
+	line = clean.Text(line)
 	m := fpmRe.FindStringSubmatch(line)
 	if m == nil {
 		return Entry{}, false
@@ -289,6 +247,7 @@ func ParseFPM(line string) (Entry, bool) {
 // ParseCertbot parses a certbot log line: "2026-11-01 04:16:52,541:DEBUG:certbot._internal.main:message". Python
 // tracebacks continue over several lines.
 func ParseCertbot(line string) (Entry, bool) {
+	line = clean.Text(line)
 	m := certbotRe.FindStringSubmatch(line)
 	if m == nil {
 		return Entry{}, false

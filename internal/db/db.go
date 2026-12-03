@@ -3,6 +3,7 @@ package db
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,9 +40,11 @@ func (d DB) Last() time.Time {
 
 // Snapshot is everything the Databases screen shows. Err is set when MariaDB could not be read.
 type Snapshot struct {
-	Err   string
-	DBs   []DB
-	Links Links // the links file as read
+	Err      string
+	DBs      []DB
+	Links    Links               // the links file as read
+	Grants   map[string][]string // "user@host" -> every database it has some right in, "*" = server-wide
+	NoGrants bool                // that couldn't be read: no user can be called unused
 }
 
 // Entry is a file in a backup directory.
@@ -102,6 +105,12 @@ const (
 		"from information_schema.schemata s left join information_schema.tables t on t.table_schema=s.schema_name " +
 		"group by s.schema_name, s.default_character_set_name order by s.schema_name"
 	qUsers = "select Db, User, Host from mysql.db order by Db, User"
+	// every right that DROP USER would take with it; "*" is server-wide (global privileges or a granted role)
+	qGrants = "select Db, User, Host from mysql.db union select Db, User, Host from mysql.tables_priv " +
+		"union select Db, User, Host from mysql.columns_priv union select Db, User, Host from mysql.procs_priv " +
+		"union select '*', User, Host from mysql.roles_mapping " +
+		"union select '*', User, Host from mysql.user where concat(char(39), User, char(39, 64, 39), Host, char(39)) in " + // 'user'@'host'
+		"(select grantee from information_schema.user_privileges where privilege_type <> 'USAGE' or is_grantable = 'YES')"
 )
 
 // Gather asks MariaDB and the backup tree (backupRoot/{daily,weekly,monthly}/<db>/). list returns a directory's files.
@@ -114,6 +123,16 @@ func Gather(run func(name string, args ...string) (string, error), list func(dir
 	var users map[string][]string
 	if uo, err := run("mariadb", "-N", "-B", "-e", qUsers); err == nil {
 		users = ParseUsers(uo)
+	}
+	var grants map[string][]string
+	gout, gerr := run("mariadb", "-N", "-B", "-e", qGrants)
+	if gerr == nil {
+		grants = map[string][]string{}
+		for scope, us := range ParseUsers(gout) {
+			for _, u := range us {
+				grants[u] = append(grants[u], scope)
+			}
+		}
 	}
 	byName := map[string]*DB{}
 	for i := range dbs {
@@ -160,5 +179,11 @@ func Gather(run func(name string, args ...string) (string, error), list func(dir
 		sort.Slice(dbs[i].Backups, func(a, b int) bool { return dbs[i].Backups[a].Time.After(dbs[i].Backups[b].Time) })
 	}
 	sort.SliceStable(dbs, func(a, b int) bool { return !dbs[a].Orphan && dbs[b].Orphan })
-	return Snapshot{DBs: dbs, Links: links}
+	return Snapshot{DBs: dbs, Links: links, Grants: grants, NoGrants: gerr != nil}
+}
+
+// UsedElsewhere reports whether dropping user ("user@host") along with database name would take away other rights too.
+// Not knowing counts as yes.
+func (s Snapshot) UsedElsewhere(user, name string) bool {
+	return s.NoGrants || slices.ContainsFunc(s.Grants[user], func(scope string) bool { return scope != name })
 }

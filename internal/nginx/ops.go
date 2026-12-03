@@ -11,20 +11,32 @@ import (
 // `include vhosts.d/*.conf` would pick up stray .conf copies.
 const BackupDir = "/var/backups/tsa"
 
-// reloadTail validates the config and reloads nginx; on failure it runs undo and exits non-zero.
-// Reload only, never restart, and only after `nginx -t` passes.
-func reloadTail(undo string) string {
-	return `echo "▸ Testing and reloading nginx"
-if nginx -t; then
-  systemctl reload nginx && echo "nginx reloaded"
-else
-  echo "nginx -t failed, restoring previous state"
+// guard arms undo for every way out of the script: an explicit `restore`, a command failing under set -e, the SSH
+// connection dropping, or tsa quitting (the next output hits a closed pipe). Clearing ARMED means the change stands.
+func guard(undo string) string {
+	return `restore() {
+  ARMED=
+  set +e
+  trap '' HUP INT TERM PIPE
 ` + undo + `
-  echo "Restored"
-  exit 1
-fi
+}
+ARMED=1
+trap 'if [ -n "$ARMED" ]; then restore; fi' EXIT
+trap 'exit 1' HUP INT TERM PIPE
 `
 }
+
+// putBack copies the backup $BK over $F again, and says so if even that fails.
+const putBack = `  if cat "$BK" > "$F"; then echo "Restored"; else echo "Restore FAILED: copy $BK over $F by hand"; fi`
+
+// reloadTail validates the config and reloads nginx; failing either leaves the guard to undo the change.
+// Reload only, never restart, and only after `nginx -t` passes.
+const reloadTail = `echo "▸ Testing and reloading nginx"
+if ! nginx -t; then echo "nginx -t failed, restoring previous state"; exit 1; fi
+systemctl reload nginx
+ARMED=
+echo "nginx reloaded"
+`
 
 // ToggleTarget is the path a vhost file is renamed to when enabled/disabled
 // (disabled convention: <domain>.conf.disabled).
@@ -45,9 +57,9 @@ if [ -e "$T" ]; then echo "refusing: $T already exists"; exit 1; fi
 echo "▸ Renaming the site"
 cp -p "$F" "$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
 echo "Backed up $F to $B"
-mv "$F" "$T"
+` + guard(`  if [ -e "$T" ] && [ ! -e "$F" ]; then mv "$T" "$F" && echo "Restored"; fi`) + `mv "$F" "$T"
 echo "Renamed $F -> $T"
-` + reloadTail(`  mv "$T" "$F"`)
+` + reloadTail
 }
 
 // ApplyScript replaces file's content with newFile (written in place, so owner/mode/SELinux label
@@ -59,9 +71,9 @@ echo "▸ Saving the site"
 BK="$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
 cp -p "$F" "$BK"
 echo "Backed up $F to $BK"
-cat "$N" > "$F"
+` + guard(putBack) + `cat "$N" > "$F"
 echo "Wrote $F"
-` + reloadTail(`  cat "$BK" > "$F"`)
+` + reloadTail
 }
 
 // Base is the file name without directory, for display.
@@ -81,14 +93,15 @@ func extrasScript(defaultsBody, editBody string) string {
 	var b strings.Builder
 	if defaultsBody != "" {
 		b.WriteString(`mkdir -p -m 700 "$B"
-if [ -e "$DF" ]; then DFBK="$B/$(basename "$DF").bak-$(date +%Y%m%d-%H%M%S)"; cp -p "$DF" "$DFBK"; else DFNEW=1; fi
+if [ -e "$DF" ]; then X="$B/$(basename "$DF").bak-$(date +%Y%m%d-%H%M%S)"; cp -p "$DF" "$X"; DFBK="$X"; else DFNEW=1; fi
 cat > "$DF" ` + heredoc("TSA_DEFAULTS_EOF", defaultsBody) + `chmod 644 "$DF"
 echo "Wrote $DF (nginx's default request body limit follows php.ini)"
 `)
 	}
 	if editBody != "" {
-		b.WriteString(`SEBK="$B/$(basename "$SE").bak-$(date +%Y%m%d-%H%M%S)"
-cp -p "$SE" "$SEBK"
+		b.WriteString(`X="$B/$(basename "$SE").bak-$(date +%Y%m%d-%H%M%S)"
+cp -p "$SE" "$X"
+SEBK="$X"
 cat > "$SE" ` + heredoc("TSA_SNIPPET_EOF", editBody) + `echo "Added the PHP_VALUE line to $SE (backup $SEBK)"
 `)
 	}
@@ -133,18 +146,14 @@ echo "▸ Backing up the current site"
 BK="$B/$(basename "$F").bak-$(date +%Y%m%d-%H%M%S)"
 cp -p "$F" "$BK"
 echo "Backed up $F to $BK"
-restore() {
-  echo "Restoring the previous configuration"
+` + guard(`  echo "Restoring the previous configuration"
   unmove
   if [ "$T" != "$F" ]; then rm -f "$T"; fi
   if [ -n "$CREATED" ]; then rm -f "$SN"; fi
   if [ -n "$DFNEW" ]; then rm -f "$DF"; elif [ -n "$DFBK" ]; then cp -p "$DFBK" "$DF"; fi
   if [ -n "$SEBK" ]; then cp -p "$SEBK" "$SE"; fi
-  cp -p "$BK" "$F"
-  if nginx -t; then systemctl reload nginx; fi
-  echo "Restored"
-}
-`)
+  if cp -p "$BK" "$F"; then echo "Restored"; else echo "Restore FAILED: copy $BK over $F by hand"; fi
+  if nginx -t; then systemctl reload nginx; fi`))
 	if p.NeedCert {
 		d := ""
 		for _, n := range p.Names { // one name for a subdomain, two with www
@@ -169,7 +178,7 @@ if ! ` + cb + `; then echo "Certificate issuance failed"; restore; exit 1; fi
 	}
 	b.WriteString("echo \"▸ Saving the site\"\n")
 	b.WriteString(extrasScript(p.DefaultsBody, p.EditBody))
-	b.WriteString(`if [ -n "$SN" ] && [ ! -e "$SN" ]; then cat "$SNT" > "$SN"; chmod 644 "$SN"; CREATED=1; echo "Created snippet $SN"; fi
+	b.WriteString(`if [ -n "$SN" ] && [ ! -e "$SN" ]; then CREATED=1; cat "$SNT" > "$SN"; chmod 644 "$SN"; echo "Created snippet $SN"; fi
 if [ "$T" != "$F" ]; then mv "$F" "$T"; echo "Renamed $F -> $T"; fi
 cat "$N" > "$T"
 echo "Wrote $T"
@@ -179,7 +188,9 @@ if nginx -t; then
 	for _, m := range p.LogMoves { // nginx keeps writing to the renamed file until the reload reopens it by the new path
 		b.WriteString("  mvlogs " + shq.Quote(m.From) + " " + shq.Quote(m.To) + ` || { restore; exit 1; }` + "\n")
 	}
-	b.WriteString(`  systemctl reload nginx && echo "nginx reloaded"
+	b.WriteString(`  systemctl reload nginx
+  ARMED=
+  echo "nginx reloaded"
 else echo "nginx -t failed"; restore; exit 1; fi
 `)
 	return b.String()

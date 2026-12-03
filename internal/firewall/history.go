@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/netip"
 	"time"
+
+	"tsa/internal/clean"
 )
 
 // Record is one past ban of an address, from fail2ban's database.
@@ -51,6 +53,9 @@ func ParseHistory(s string) []Record {
 	}
 	var r []Record
 	for _, x := range raw {
+		for i, m := range x.Matches { // log lines as fail2ban stored them
+			x.Matches[i] = clean.Text(m)
+		}
 		r = append(r, Record{x.Jail, time.Unix(x.Time, 0), time.Duration(x.Bantime) * time.Second, x.Count, x.Matches})
 	}
 	return r

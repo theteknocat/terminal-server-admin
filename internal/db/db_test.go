@@ -190,3 +190,24 @@ func TestImportScript(t *testing.T) {
 		t.Error("the backup must come before the drop")
 	}
 }
+
+func TestUsedElsewhere(t *testing.T) {
+	run := func(grants string, err error) Snapshot {
+		return Gather(func(_ string, args ...string) (string, error) {
+			switch args[len(args)-1] {
+			case qSchemas:
+				return "shop\tutf8mb4\t1\t10\n", nil
+			case qGrants:
+				return grants, err
+			}
+			return "", nil
+		}, func(string) ([]Entry, error) { return nil, nil }, func(string) (string, error) { return "", nil }, "/b")
+	}
+	s := run("shop\tonly\tlocalhost\nshop\tbackup\tlocalhost\n*\tbackup\tlocalhost\nshop\ttbl\tlocalhost\nblog\ttbl\tlocalhost\n", nil)
+	if s.UsedElsewhere("only@localhost", "shop") || !s.UsedElsewhere("backup@localhost", "shop") || !s.UsedElsewhere("tbl@localhost", "shop") {
+		t.Errorf("grants: %v", s.Grants)
+	}
+	if !run("", errors.New("denied")).UsedElsewhere("only@localhost", "shop") {
+		t.Error("unreadable grants must keep every user")
+	}
+}

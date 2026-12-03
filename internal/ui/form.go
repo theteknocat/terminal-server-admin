@@ -14,6 +14,8 @@ import (
 
 	"tsa/internal/certs"
 	"tsa/internal/nginx"
+
+	"tsa/internal/shq"
 )
 
 type stop int
@@ -84,6 +86,7 @@ type form struct {
 	order                []stop
 	focus, btn           int
 	init0                formState
+	waiting              bool // a save is waiting for the certificate list
 }
 
 func (f *form) initType() int { return f.init0.typ }
@@ -399,32 +402,49 @@ func (f *form) syncFocus() {
 }
 
 func (a *App) closeForm(confirm bool) {
-	f := a.form
-	if confirm && f.dirty() {
-		a.modal = &modal{title: "Discard changes?", danger: true, buttons: []string{"Keep editing", "Discard"},
-			body: []string{f.row.Domain, "", "You have unsaved changes."},
-			pick: func(i int) tea.Cmd {
-				if i == 1 {
-					a.form = nil
-				}
-				return nil
-			}}
+	if confirm && a.form.dirty() {
+		a.askDiscardForm(func() tea.Cmd { return nil })
 		return
 	}
 	a.form = nil
 }
 
+// editManually swaps the form for the editor, asking first if that would lose changes.
+func (a *App) editManually() tea.Cmd {
+	open := func() tea.Cmd {
+		a.form = nil
+		return a.startEditor()
+	}
+	if a.form.dirty() {
+		a.askDiscardForm(open)
+		return nil
+	}
+	return open()
+}
+
+// askDiscardForm drops the form's unsaved changes only on "Discard", then runs next.
+func (a *App) askDiscardForm(next func() tea.Cmd) {
+	a.modal = &modal{title: "Discard changes?", danger: true, buttons: []string{"Keep editing", "Discard"},
+		body: []string{a.form.row.Domain, "", "You have unsaved changes."},
+		pick: func(i int) tea.Cmd {
+			if i != 1 {
+				return nil
+			}
+			a.form = nil
+			return next()
+		}}
+}
+
 func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 	f := a.form
 	k := msg.String()
-	f.msg = ""
+	f.msg, f.waiting = "", false                                                                                                 // any key calls off a save that is waiting for the certificate list
 	if i := accessKey(k, formButtons, f.cur() == stopButtons, func(i int) bool { return i == 0 && a.nothingToSave() }); i >= 0 { // a button's letter
 		switch i {
 		case 0:
 			return a.formSave()
 		case 1:
-			a.form = nil
-			return a.startEditor()
+			return a.editManually()
 		}
 		a.closeForm(true)
 		return nil
@@ -504,8 +524,7 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 			case 0:
 				return a.formSave()
 			case 1:
-				a.form = nil
-				return a.startEditor()
+				return a.editManually()
 			default:
 				a.closeForm(true)
 			}
@@ -543,6 +562,8 @@ func (a *App) formPlan() (nginx.Plan, error) {
 	return f.plan, f.planErr
 }
 
+// formSave saves the form, first waiting for the certificate list if it is still loading (or retrying a failed load):
+// without it every certificate looks missing.
 func (a *App) formSave() tea.Cmd {
 	f := a.form
 	f.msg = ""
@@ -550,6 +571,37 @@ func (a *App) formSave() tea.Cmd {
 		f.msg = "Writes are disabled in --dry-run / fixture mode"
 		return nil
 	}
+	if a.certsReady && a.certsErr == nil {
+		return a.saveForm()
+	}
+	f.waiting, f.msg = true, "Waiting for the certificate list… (any key cancels)"
+	if !a.certsReady {
+		return nil // already loading
+	}
+	a.certsReady = false
+	return a.loadCerts()
+}
+
+// onFormCerts picks up a new certificate list in the open form, and carries on with a save that was waiting for it.
+func (a *App) onFormCerts() tea.Cmd {
+	f := a.form
+	if f == nil {
+		return nil
+	}
+	f.planOK = false
+	if !f.waiting || a.modal != nil || a.pager != nil {
+		return nil
+	}
+	f.waiting, f.msg = false, ""
+	if a.nothingToSave() {
+		f.msg = "Nothing to save" // it only looked like a change while the certificates were unknown
+		return nil
+	}
+	return a.saveForm()
+}
+
+func (a *App) saveForm() tea.Cmd {
+	f := a.form
 	plan, err := a.formPlan()
 	if err != nil {
 		f.msg = err.Error()
@@ -581,6 +633,9 @@ func (a *App) formSave() tea.Cmd {
 	// pre-flight warnings that deserve an explicit "continue anyway"
 	var warn []string
 	if plan.NeedCert {
+		if a.certsErr != nil {
+			warn = append(warn, "Couldn't read the certificate list, so this save runs certbot even if the current certificate would do.")
+		}
 		warn = append(warn, a.src.DNS(plan.Names)...)
 	}
 	if len(plan.Leftovers) > 0 {
@@ -606,14 +661,22 @@ func (a *App) formSave() tea.Cmd {
 	return nil
 }
 
+// writeTemp writes content to a new temp file. These files get copied over real config, so a short write is an error
+// and leaves no file behind.
 func writeTemp(content string) (string, error) {
 	f, err := os.CreateTemp("", "tsa-*.conf")
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
 	_, err = f.WriteString(content)
-	return f.Name(), err
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // openReview shows what will happen and the config diff; Apply runs the staged save as a job.
@@ -721,7 +784,7 @@ func (a *App) openReview(p nginx.Plan, renew string) tea.Cmd {
 
 	script := nginx.SaveScript(p, finTmp, stgTmp, snpTmp, nginx.BackupDir)
 	if renew != "" {
-		script += "certbot renew --no-random-sleep-on-renew --cert-name " + nginx.Quote(renew) + " && nginx -t && systemctl reload nginx\n"
+		script += "certbot renew --no-random-sleep-on-renew --cert-name " + shq.Quote(renew) + " && nginx -t && systemctl reload nginx\n"
 	}
 	oldKey, newDomain := "site:"+r.Domain, f.settings().Domain
 	if newDomain == "" {

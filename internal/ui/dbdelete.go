@@ -17,8 +17,8 @@ import (
 // set whose database is already gone, just those backups. It follows the delete-site dialog: tick, type the name, button.
 type dbDelDlg struct {
 	d        db.DB
-	drop     []string // users dropped with it (privileges on this database only)
-	keep     []string // users with other databases too: they only lose this one
+	drop     []string // users dropped with it (no rights anywhere else)
+	keep     []string // users with rights elsewhere too: they only lose this database
 	backups  bool
 	in       textinput.Model
 	order    []int // focus stops: delFiles (the backups tick, if offered), delConfirm, delButtons
@@ -57,7 +57,7 @@ func (a *App) openDBDelete() {
 		g.btnNames, g.backups = []string{"Delete backups", "Cancel"}, true
 	}
 	for _, u := range d.Users {
-		elsewhere := false
+		elsewhere := a.dbs.UsedElsewhere(u, d.Name)
 		for _, o := range a.dbs.DBs {
 			if o.Name != d.Name && slices.Contains(o.Users, u) {
 				elsewhere = true
@@ -228,7 +228,11 @@ func (a *App) dbdView() string {
 			l = append(l, wrap1("• ", "Users dropped: none", fg(cText))...)
 		}
 		if len(g.keep) > 0 {
-			l = append(l, wrap1("• ", strings.Join(g.keep, ", ")+" also use other databases: kept, losing access to this one only", fg(cMute))...)
+			why := " also have rights elsewhere"
+			if a.dbs.NoGrants {
+				why = " (couldn't check their other rights)"
+			}
+			l = append(l, wrap1("• ", strings.Join(g.keep, ", ")+why+": kept, losing access to this one only", fg(cMute))...)
 		}
 	}
 	nb := fmt.Sprintf("%d backups, newest %s", len(d.Backups), ago(d.Last()))

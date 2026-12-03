@@ -204,16 +204,16 @@ cp -p "$F" "$BK"
 echo "Backed up $F to $BK"
 chk() { php -c "$F" -d display_startup_errors=1 -d display_errors=1 -r 'echo "ok";' 2>&1 || true; }
 BEFORE=$(chk)
-cat "$N" > "$F"
+` + guard(putBack) + `cat "$N" > "$F"
 echo "Wrote $F"
 AFTER=$(chk)
 if [ "$BEFORE" = "$AFTER" ] && php-fpm -t; then
-  systemctl reload php-fpm && echo "php-fpm reloaded"
+  systemctl reload php-fpm
+  ARMED=
+  echo "php-fpm reloaded"
 else
   echo "php.ini check failed, restoring previous file"
   [ "$BEFORE" = "$AFTER" ] || echo "$AFTER"
-  cat "$BK" > "$F"
-  echo "Restored"
   exit 1
 fi
 `

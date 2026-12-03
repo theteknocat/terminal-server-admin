@@ -104,31 +104,31 @@ func NewSiteScript(p NewPlan, finalTmp, stageTmp, snippetTmp string) string {
 	}
 	cb := "certbot certonly --non-interactive --webroot -w " + shq.Quote(p.Acme) + " --cert-name " + shq.Quote(p.CertName) + d
 	b.WriteString(`if [ -e "$F" ] || [ -e "$F.disabled" ]; then echo "refusing: $F (or its .disabled twin) already exists"; exit 1; fi
-cleanup() {
-  echo "Removing the new vhost"
-  rm -f "$F"
-  if [ -n "$CREATED" ]; then rm -f "$SN"; fi
-  if [ -n "$DFNEW" ]; then rm -f "$DF"; elif [ -n "$DFBK" ]; then cp -p "$DFBK" "$DF"; fi
-  if nginx -t; then systemctl reload nginx; fi
-  echo "Cleaned up (webroot directories, if any were created, are left in place)"
-}
 echo "▸ Creating the site folders"
 if [ ! -d "$R" ]; then install -d -m 755 -o webuser -g webuser "$R"; echo "Created $R"; fi
 if [ ! -d "$A" ]; then install -d -m 755 -o webuser -g webuser "$A"; echo "Created $A"; fi
 echo "▸ Setting up the HTTP site"
-install -m 644 "$S" "$F"
+` + guard(`  echo "Removing the new vhost"
+  rm -f "$F"
+  if [ -n "$CREATED" ]; then rm -f "$SN"; fi
+  if [ -n "$DFNEW" ]; then rm -f "$DF"; elif [ -n "$DFBK" ]; then cp -p "$DFBK" "$DF"; fi
+  if nginx -t; then systemctl reload nginx; fi
+  echo "Cleaned up (webroot directories, if any were created, are left in place)"`) + `install -m 644 "$S" "$F"
 echo "Wrote the HTTP-only vhost $F"
-if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; cleanup; exit 1; fi
+if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; restore; exit 1; fi
 echo "▸ Checking the certificate (dry run)"
-if ! ` + cb + ` --dry-run; then echo "Dry run failed: no certificate was issued"; cleanup; exit 1; fi
+if ! ` + cb + ` --dry-run; then echo "Dry run failed: no certificate was issued"; restore; exit 1; fi
 echo "▸ Issuing the certificate"
-if ! ` + cb + `; then echo "Certificate issuance failed"; cleanup; exit 1; fi
-if [ -n "$SN" ] && [ ! -e "$SN" ]; then cat "$SNT" > "$SN"; chmod 644 "$SN"; CREATED=1; echo "Created snippet $SN"; fi
+if ! ` + cb + `; then echo "Certificate issuance failed"; restore; exit 1; fi
+if [ -n "$SN" ] && [ ! -e "$SN" ]; then CREATED=1; cat "$SNT" > "$SN"; chmod 644 "$SN"; echo "Created snippet $SN"; fi
 echo "▸ Writing the HTTPS site"
 ` + extrasScript(p.DefaultsBody, "") + `cat "$N" > "$F"
 echo "Wrote the full vhost $F"
 echo "▸ Testing and reloading nginx"
-if nginx -t; then systemctl reload nginx && echo "nginx reloaded"; else echo "nginx -t failed"; cleanup; exit 1; fi
+if ! nginx -t; then echo "nginx -t failed"; restore; exit 1; fi
+systemctl reload nginx
+ARMED=
+echo "nginx reloaded"
 `)
 	return b.String()
 }

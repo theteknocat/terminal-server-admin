@@ -434,3 +434,21 @@ func TestSar(t *testing.T) {
 		t.Errorf("sadf ran %d times for an unchanged file", calls)
 	}
 }
+
+func TestSarNotableAnyInterval(t *testing.T) {
+	for _, step := range []int64{60, 120, 600} {
+		var pts []SarPoint
+		for i := int64(0); i < 30; i++ {
+			p := SarPoint{T: 100000 + i*step}
+			if i >= 10 && i < 13 {
+				p.IOWait = 40
+			}
+			pts = append(pts, p)
+		}
+		ev := SarNotable(pts)
+		if len(ev) != 1 || ev[0].Dur != time.Duration(3*step)*time.Second || ev[0].At.Unix() != 100000+9*step ||
+			!strings.Contains(ev[0].Text, fmt.Sprintf("for %d min", 3*step/60)) {
+			t.Errorf("every %d s: %+v", step, ev)
+		}
+	}
+}

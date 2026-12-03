@@ -201,13 +201,8 @@ func (a *App) pagerView() string {
 // unifiedDiff shells out to diff -u (diffutils); falls back to showing the new content.
 func unifiedDiff(orig, next, name string) []string {
 	write := func(s string) string {
-		f, err := os.CreateTemp("", "tsa-diff-*")
-		if err != nil {
-			return ""
-		}
-		f.WriteString(s)
-		f.Close()
-		return f.Name()
+		f, _ := writeTemp(s) // "" on failure: diff then prints nothing and the new content is shown instead
+		return f
 	}
 	pa, pb := write(orig), write(next)
 	defer os.Remove(pa)

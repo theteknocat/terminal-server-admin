@@ -56,5 +56,5 @@ func (l Links) SitesOf(site string) []string {
 // LinksScript writes the complete links file atomically (base64 needs no quoting).
 func LinksScript(l Links) string {
 	b, _ := json.MarshalIndent(l, "", "  ")
-	return "set -e\nmkdir -p -m 755 /etc/tsa\nprintf %s " + base64.StdEncoding.EncodeToString(b) + " | base64 -d > " + LinksPath + ".new && mv " + LinksPath + ".new " + LinksPath + "\necho \"Saved " + LinksPath + "\"\n"
+	return "set -e\nmkdir -p -m 755 /etc/tsa\nprintf %s " + base64.StdEncoding.EncodeToString(b) + " | base64 -d > " + LinksPath + ".new\nmv " + LinksPath + ".new " + LinksPath + "\necho \"Saved " + LinksPath + "\"\n"
 }

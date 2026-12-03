@@ -37,6 +37,12 @@ echo "Saved $dump ($(du -h "$dump" | cut -f1))"
 `, root, TsaDir, name, needKB, DumpPath(root, name, at))
 }
 
+// seeItThrough goes in front of a DROP: no trap can undo one, so the script carries on to the end even if the SSH
+// connection drops or tsa quits (output then goes nowhere).
+const seeItThrough = `trap '' HUP INT TERM PIPE
+echo() { command echo "$@" 2>/dev/null || :; }
+`
+
 var hostRe = regexp.MustCompile(`^[A-Za-z0-9.%_:-]{1,255}$`)
 
 // DeleteSpec is what a deletion removes. With DropDB false only the backups go (a set whose database is already gone).
@@ -71,6 +77,7 @@ func DeleteScript(root string, s DeleteSpec) string {
 	fmt.Fprintf(&b, "n=$(mariadb -N -B -e \"select count(*) from information_schema.schemata where schema_name='%s'\")\n", s.Name)
 	if s.DropDB {
 		fmt.Fprintf(&b, "[ \"$n\" = %s ] || { echo \"Database %s not found: nothing deleted\"; exit 1; }\n", want, s.Name)
+		b.WriteString(seeItThrough)
 		fmt.Fprintf(&b, "echo \"▸ Dropping database %[1]s\"\nmariadb -e 'DROP DATABASE `%[1]s`'\n", s.Name)
 	} else {
 		fmt.Fprintf(&b, "[ \"$n\" = %s ] || { echo \"Database %s exists: its backups are not deleted\"; exit 1; }\n", want, s.Name)
@@ -80,6 +87,9 @@ func DeleteScript(root string, s DeleteSpec) string {
 		fmt.Fprintf(&b, "mariadb -e \"DROP USER '%s'@'%s'\"\necho \"Dropped user %s\"\n", u[:i], u[i+1:], u)
 	}
 	if s.Backups {
+		if !s.DropDB {
+			b.WriteString(seeItThrough)
+		}
 		dirs := []string{"daily", "weekly", "monthly"}
 		if !s.KeepTsa {
 			dirs = append(dirs, TsaDir)
@@ -116,12 +126,12 @@ func ImportScript(root, name, charset, src string, bytes int64, at time.Time) (s
 f=%[1]s
 [ -f "$f" ] && [ ! -L "$f" ] || { echo "$f is not a regular file: nothing changed"; exit 1; }
 %[2]sbefore="$dump"
-echo "▸ Replacing %[3]s"
+%[6]secho "▸ Replacing %[3]s"
 mariadb -e 'DROP DATABASE `+"`%[3]s`"+`; CREATE DATABASE `+"`%[3]s`"+` CHARACTER SET %[4]s'
 if ! %[5]s "$f" | sed -E '/^(CREATE DATABASE|USE )/d' | nice -n 10 mariadb %[3]s; then
   echo "The import failed part way: %[3]s may be incomplete. Its previous contents are in $before"
   exit 1
 fi
 echo "Imported $(basename "$f") into %[3]s (previous contents saved in $before)"
-`, src, DumpScript(root, name, bytes, at), name, charset, cat), nil
+`, src, DumpScript(root, name, bytes, at), name, charset, cat, seeItThrough), nil
 }

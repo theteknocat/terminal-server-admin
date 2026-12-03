@@ -41,6 +41,11 @@ func main() {
 		fmt.Println("tsa", version)
 		return
 	}
+	// these commands exist to write, so there is no honest dry or fake run of them
+	if (*dry || *demo) && (*smp || *snap || *setupJ || *instSmp || *rmSmp) {
+		fmt.Fprintln(os.Stderr, "tsa: --sample, --snapshot, --setup-journal, --install-sample and --remove-sample write to the system; they can't be combined with --dry-run or --demo")
+		os.Exit(2)
+	}
 	if *smp {
 		db.Sweep(filepath.Join(*root, "/var/backups/db"), time.Now())         // tsa's own dumps live 24 h
 		nginx.PruneBackups(filepath.Join(*root, nginx.BackupDir), time.Now()) // config backups 30 d (newest kept), deleted vhosts 90 d

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -150,14 +149,12 @@ func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 		if e.save != nil {
 			return e.save(e.value())
 		}
-		f, err := os.CreateTemp("", "tsa-*.conf")
+		tmp, err := writeTemp(e.value())
 		if err != nil {
 			a.alert("Error", err.Error())
 			return nil
 		}
-		f.WriteString(e.value())
-		f.Close()
-		return a.onEdited(editDone{row: e.row, orig: e.orig, tmp: f.Name()})
+		return a.onEdited(editDone{row: e.row, orig: e.orig, tmp: tmp})
 	case "esc":
 		if !e.dirty() {
 			a.editor = nil

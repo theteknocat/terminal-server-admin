@@ -12,6 +12,8 @@ import (
 
 	"tsa/internal/nginx"
 	"tsa/internal/sample"
+
+	"tsa/internal/shq"
 )
 
 // Setup: things tsa uses that the server may not have yet (the health recorder, a persistent journal, request timings and
@@ -248,7 +250,7 @@ func (a *App) setupApply(d *setupDlg) tea.Cmd {
 	}
 	var steps []string
 	self, _ := os.Executable()
-	q := "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
+	q := shq.Quote(self)
 	for _, it := range d.items {
 		if !it.act {
 			continue

@@ -75,18 +75,15 @@ func DeleteScript(s DeleteSpec, backupDir string) string {
 	b.WriteString("set -e\nB=" + shq.Quote(backupDir) + "\nF=" + shq.Quote(s.File) + "\nBK=\"$B/$(basename \"$F\").deleted-$(date +%Y%m%d-%H%M%S)\"\n")
 	b.WriteString(`mkdir -p -m 700 "$B"
 echo "▸ Removing the site"
-mv "$F" "$BK"
+` + guard(`  if [ ! -e "$F" ] && [ -e "$BK" ]; then mv "$BK" "$F" && echo "Restored"; fi`) + `mv "$F" "$BK"
 echo "Moved $F to $BK (that is the backup)"
 echo "▸ Testing and reloading nginx"
-if nginx -t; then
-  systemctl reload nginx && echo "nginx reloaded"
-else
-  echo "nginx -t failed, putting the vhost back"
-  mv "$BK" "$F"
-  echo "Restored"
-  exit 1
-fi
+if ! nginx -t; then echo "nginx -t failed, putting the vhost back"; exit 1; fi
+systemctl reload nginx
+ARMED=
+trap '' HUP INT TERM PIPE # the vhost is gone for good now: finish the rest even if nobody is watching
 set +e
+echo "nginx reloaded"
 RC=0
 `)
 	// the site's own logs, rotated copies included

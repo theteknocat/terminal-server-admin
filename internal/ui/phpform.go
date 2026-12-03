@@ -284,14 +284,11 @@ func (a *App) pfEdit() tea.Cmd {
 
 // phpIniReview shows the diff, then applies it: backup, write, check, graceful php-fpm reload.
 func (a *App) phpIniReview(orig, next string) tea.Cmd {
-	f, err := os.CreateTemp("", "tsa-*.ini")
+	tmp, err := writeTemp(next)
 	if err != nil {
 		a.alert("Error", err.Error())
 		return nil
 	}
-	f.WriteString(next)
-	f.Close()
-	tmp := f.Name()
 	cleanup := func() { os.Remove(tmp) }
 	a.pager = &pager{title: "Review changes · php.ini", lines: unifiedDiff(orig, next, "php.ini"), diff: true,
 		buttons: []string{"Apply", "Discard"}, cancel: cleanup,

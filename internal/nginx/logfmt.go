@@ -29,9 +29,6 @@ func ParseLogFormat(conf string) LogFormat {
 		Times: strings.Contains(m, "$request_time")}
 }
 
-// LogFormatHasHost reports whether nginx.conf's `main` log format already records the host.
-func LogFormatHasHost(conf string) bool { return ParseLogFormat(conf).Host }
-
 // AddToLogFormat appends the missing fields to the end of the `main` log format: `"$host"` (quoted, so older lines stay
 // parseable) and then `$request_time $upstream_response_time`. ok is false when there is nothing to add or the format
 // cannot be changed safely (no single-quoted main format; timings already there without the host).
@@ -56,6 +53,3 @@ func AddToLogFormat(conf string, host, times bool) (string, bool) {
 	def = def[:end] + add + def[end:]
 	return conf[:loc[0]] + def + conf[loc[1]:], true
 }
-
-// AddHostToLogFormat is AddToLogFormat for the host alone.
-func AddHostToLogFormat(conf string) (string, bool) { return AddToLogFormat(conf, true, false) }

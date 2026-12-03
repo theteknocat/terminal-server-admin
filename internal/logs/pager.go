@@ -433,13 +433,11 @@ func (m *mem) Count(q Query, cancelled func() bool) (Tally, error) {
 	if err := m.load(); err != nil {
 		return t, err
 	}
-	old := m.q
-	m.q = q
+	view := &mem{q: q} // a copy: Count runs alongside the other calls
 	for _, e := range m.cache {
-		if m.in(e) {
+		if view.in(e) {
 			t.Add(e)
 		}
 	}
-	m.q = old
 	return t, nil
 }

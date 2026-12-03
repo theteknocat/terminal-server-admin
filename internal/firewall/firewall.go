@@ -162,13 +162,26 @@ func ParseList(out string) []string {
 	return r
 }
 
-// IniValue returns the first "key = value" in text (comments and section names skipped); "" if absent.
+// IniValue returns the first "key = value" in text (comments and section names skipped), with any continuation lines
+// (indented further than the key's line) joined on with spaces; "" if absent.
 func IniValue(text, key string) string {
-	for _, ln := range strings.Split(text, "\n") {
-		ln = strings.TrimSpace(ln)
-		if k, v, ok := strings.Cut(ln, "="); ok && !strings.HasPrefix(ln, "#") && strings.TrimSpace(k) == key {
-			return strings.TrimSpace(v)
+	indent := func(l string) int { return len(l) - len(strings.TrimLeft(l, " \t")) }
+	var val []string
+	at := -1 // the key line's indent, once found
+	for _, raw := range strings.Split(text, "\n") {
+		ln := strings.TrimSpace(raw)
+		skip := ln == "" || strings.HasPrefix(ln, "#") || strings.HasPrefix(ln, ";")
+		switch {
+		case at < 0:
+			if k, v, ok := strings.Cut(ln, "="); ok && !skip && strings.TrimSpace(k) == key {
+				at, val = indent(raw), strings.Fields(v)
+			}
+		case skip: // blank and comment lines don't end a value
+		case indent(raw) > at:
+			val = append(val, strings.Fields(ln)...)
+		default:
+			return strings.Join(val, " ")
 		}
 	}
-	return ""
+	return strings.Join(val, " ")
 }

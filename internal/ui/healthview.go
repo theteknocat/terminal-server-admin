@@ -28,6 +28,8 @@ type hWin struct {
 var hWins = []hWin{{"6 h", 6 * time.Hour}, {"12 h", 12 * time.Hour}, {"24 h", 24 * time.Hour}, {"7 d", 7 * 24 * time.Hour}, {"30 d", 30 * 24 * time.Hour}}
 
 type healthView struct {
+	loading   bool // the history is still being read for the first time
+	fetching  bool // a read is under way (first or refresh)
 	win       int
 	rows      []sample.Row
 	since, to time.Time
@@ -59,35 +61,57 @@ func (a *App) openHealth() tea.Cmd {
 	if a.src.Samples == nil {
 		return nil
 	}
-	// ponytail: the whole history (~43k small rows, a few MB) is read once, so zooming and scrolling never touch the
-	// files; read per window if memory ever matters more than key-repeat speed
-	a.hv = &healthView{win: 2, oldest: time.Now(), all: a.src.Samples(time.Now().Add(-31 * 24 * time.Hour))}
-	if len(a.hv.all) > 0 {
-		a.hv.oldest = time.Unix(a.hv.all[0].T, 0)
-	}
-	a.hv.loadSarAll(a)
-	a.hv.load(a, true)
-	if len(a.hv.ev) > 0 { // land on the newest thing that happened, not on an empty "now"
-		a.hv.at = a.hv.ev[0].At
-	}
-	return nil
+	a.hv = &healthView{win: 2, oldest: time.Now(), loading: true}
+	return a.hv.fetch(a.src)
 }
 
-// refresh adds the rows recorded since the last read (the sampler writes once a minute), then reloads the window.
-func (hv *healthView) refresh(a *App) {
-	from := time.Now().Add(-31 * 24 * time.Hour)
+// healthData is one read of the history, made off the UI thread: sadf alone takes seconds over a month of files.
+type healthData struct {
+	hv    *healthView // the view that asked: a closed or reopened one ignores it
+	rows  []sample.Row
+	sar   []sample.SarPoint // every sysstat point kept
+	sarOK bool
+}
+
+// fetch reads the rows recorded since the last read and the sysstat history (day files are cached by mtime, so a refresh
+// only rereads today's).
+// ponytail: the whole history (~43k small rows, a few MB) is held, so zooming and scrolling never touch the files; read
+// per window if memory ever matters more than key-repeat speed
+func (hv *healthView) fetch(src Source) tea.Cmd {
+	if hv.fetching {
+		return nil
+	}
+	hv.fetching = true
+	month := time.Now().Add(-31 * 24 * time.Hour)
+	from := month
 	if n := len(hv.all); n > 0 {
 		from = time.Unix(hv.all[n-1].T+1, 0)
 	}
-	hv.all = append(hv.all, a.src.Samples(from)...)
-	hv.loadSarAll(a)
-	hv.load(a, false)
+	return func() tea.Msg {
+		d := healthData{hv: hv, rows: src.Samples(from)}
+		if src.Sar != nil {
+			d.sarOK, d.sar = src.SarOK(), src.Sar(month, time.Now())
+		}
+		return d
+	}
 }
 
-// loadSarAll reads every sysstat point kept (day files are cached by mtime, so a refresh only rereads today's).
-func (hv *healthView) loadSarAll(a *App) {
-	if a.src.Sar != nil {
-		hv.sarAll = a.src.Sar(time.Now().Add(-31*24*time.Hour), time.Now())
+// onHealthData takes a read into the open view and recuts its window.
+func (a *App) onHealthData(d healthData) {
+	hv := a.hv
+	if hv == nil || hv != d.hv {
+		return
+	}
+	first := hv.loading
+	hv.loading, hv.fetching = false, false
+	hv.all = append(hv.all, d.rows...)
+	hv.sarAll, hv.sarOK = d.sar, d.sarOK
+	if first && len(hv.all) > 0 {
+		hv.oldest = time.Unix(hv.all[0].T, 0)
+	}
+	hv.load(a, first)
+	if first && len(hv.ev) > 0 { // land on the newest thing that happened, not on an empty "now"
+		hv.at = hv.ev[0].At
 	}
 }
 
@@ -140,7 +164,7 @@ func (hv *healthView) scaleTop(s hSeries, nb int) float64 {
 	return top
 }
 
-// load cuts the window (ending now when live) out of the history and reads its snapshots and sysstat points.
+// load cuts the window (ending now when live) out of the history and reads its snapshots.
 func (hv *healthView) load(a *App, toEnd bool) {
 	hv.to = time.Now()
 	if !hv.end.IsZero() {
@@ -154,11 +178,9 @@ func (hv *healthView) load(a *App, toEnd bool) {
 	if a.src.Snapshots != nil {
 		hv.snaps = a.src.Snapshots(hv.since)
 	}
-	hv.sar, hv.sarOK = nil, false
-	if a.src.Sar != nil {
-		hv.sarOK = a.src.SarOK()
-		hv.sar = a.src.Sar(hv.since, hv.to)
-	}
+	k := sort.Search(len(hv.sarAll), func(k int) bool { return hv.sarAll[k].T >= hv.since.Unix() })
+	l := sort.Search(len(hv.sarAll), func(l int) bool { return hv.sarAll[l].T > hv.to.Unix() })
+	hv.sar = hv.sarAll[k:max(k, l)]
 	hv.ev = append(sample.Notable(hv.rows, a.histMax, a.metrics.CPUs), sample.SarNotable(hv.sar)...)
 	sort.Slice(hv.ev, func(i, j int) bool { return hv.ev[i].At.After(hv.ev[j].At) })
 	if toEnd || hv.at.Before(hv.since) || hv.at.After(hv.to) {
@@ -368,7 +390,17 @@ func (a *App) healthViewRender() string {
 	hv.axisRow = -10 // no axis drawn (no samples)
 	ow, oh := a.w-8, a.h-chrome
 	iw := ow - 4
-	lw := 11            // label column; the value column (13) is what hCells leaves over
+	lw := 11 // label column; the value column (13) is what hCells leaves over
+	if hv.loading {
+		lines := make([]string, oh-2)
+		msg := fg(cAccent).Render(a.spinner()) + fg(cText).Render("  Loading the health history…")
+		lines[len(lines)/2] = strings.Repeat(" ", max(0, (iw-lipgloss.Width(msg))/2)) + msg
+		lines[len(lines)-1] = footerRow(iw, hs("1:esc close"), "")
+		for i, l := range lines {
+			lines[i] = fitW(l, iw)
+		}
+		return frame("Health · "+a.host, lines, ow, oh, cAccent, cAccent)
+	}
 	cells := a.hCells() // = iw-lw-vw-1
 	inner := oh - 2
 	cur := hv.cell(hv.at, cells)
@@ -571,6 +603,12 @@ var hvButtons = []string{"Logs", "Text", "Close"}
 
 func (a *App) healthKey(k string) tea.Cmd {
 	hv := a.hv
+	if hv.loading { // nothing to move over yet: only closing works
+		if k == "esc" || k == "q" || k == "c" {
+			a.hv = nil
+		}
+		return nil
+	}
 	step := hv.to.Sub(hv.since) / time.Duration(a.hCells()) // one cell, as drawn
 	// move steps the cursor; past either edge of the window it scrolls the window instead (back to the first sample,
 	// forward to now, where the window turns live again)

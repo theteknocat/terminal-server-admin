@@ -11,11 +11,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/certs"
+	"tsa/internal/clean"
 	"tsa/internal/db"
 	"tsa/internal/firewall"
 	"tsa/internal/nginx"
 	"tsa/internal/sample"
 	"tsa/internal/sys"
+
+	"tsa/internal/shq"
 )
 
 type Opts struct {
@@ -219,6 +222,7 @@ type App struct {
 	rowsReady    bool
 	siteCur      int
 	php          *phpData
+	phpLoading   bool
 	pf           *phpForm
 	dd           *delDlg     // the delete-site dialog
 	dbd          *dbDelDlg   // the delete-database dialog
@@ -406,7 +410,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				delete(a.status, k)
 			}
 		}
-		cmds := []tea.Cmd{tickCmd()}
+		cmds := []tea.Cmd{tickCmd(), a.ensurePHP()} // also reloads after a php.ini save
 		if a.tick%8 == 0 {
 			a.samples++
 			a.sample(a.samples)
@@ -420,7 +424,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.tick%240 == 0 { // the sampler writes once a minute
 			cmds = append(cmds, a.loadSamples())
 			if a.hv != nil {
-				a.hv.refresh(a)
+				cmds = append(cmds, a.hv.fetch(a.src))
 			}
 		}
 		if a.lg != nil && a.lg.live && a.section == secLogs && a.tick%logPollEv == 0 {
@@ -442,10 +446,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case certsMsg:
 		a.certs, a.certsErr, a.certsReady = m.list, m.err, true
 		a.certCur = min(a.certCur, max(0, len(a.certs)-1))
+		return a, a.onFormCerts()
 	case setupCheckMsg:
 		a.checkSetup(false)
 	case servicesMsg:
 		a.services = m
+	case healthData:
+		a.onHealthData(m)
+	case phpMsg:
+		a.php, a.phpLoading = m.d, false
 	case samplesMsg:
 		a.hist, a.histSar, a.histMax, a.histFirst = m.rows, m.sar, m.max, m.first
 	case healthLogsMsg:
@@ -480,7 +489,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case editDone:
 		return a, a.onEdited(m)
 	case tea.MouseMsg:
-		return a, tea.Batch(a.onMouse(m), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases())
+		return a, tea.Batch(a.onMouse(m), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases(), a.ensurePHP())
 	case tea.KeyMsg:
 		if m.String() == "f1" && a.modal == nil && a.pager == nil {
 			a.openHelp()
@@ -531,7 +540,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, a.logsSearchKey(m)
 			}
 		}
-		return a, tea.Batch(a.onKey(m.String()), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases())
+		return a, tea.Batch(a.onKey(m.String()), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases(), a.ensurePHP())
 	}
 	return a, nil
 }
@@ -541,9 +550,30 @@ func (a *App) busy() bool { return a.job != nil && a.job.running }
 func (a *App) canRun() bool   { return a.opts.Demo || a.opts.Root == "" }
 func (a *App) canWrite() bool { return a.opts.Demo || (!a.opts.DryRun && a.opts.Root == "") }
 
+// askQuit guards ctrl+c while a job runs; keeping it running is the default.
+func (a *App) askQuit() {
+	a.modal = &modal{title: "Quit while a job is running?", danger: true, sel: 1, buttons: []string{"Quit anyway", "Keep running"},
+		body: []string{
+			a.job.title + " hasn't finished.",
+			"A config change in progress is rolled back; a database",
+			"delete or import carries on unseen. Anything else, such",
+			"as certbot, may be left part way.",
+		},
+		pick: func(i int) tea.Cmd {
+			if i == 0 {
+				return tea.Quit
+			}
+			return nil
+		}}
+}
+
 func (a *App) onKey(k string) tea.Cmd {
 	if k == "ctrl+c" {
-		return tea.Quit
+		if !a.busy() {
+			return tea.Quit
+		}
+		a.askQuit()
+		return nil
 	}
 	if a.modal != nil {
 		return a.modalKey(k)
@@ -734,7 +764,7 @@ func (a *App) askForce() {
 
 // startRenew chains renew -> nginx -t -> reload; && stops at the first failure so a bad config is never reloaded.
 func (a *App) startRenew(name string, force bool) tea.Cmd {
-	s := "certbot renew --no-random-sleep-on-renew --cert-name " + name
+	s := "certbot renew --no-random-sleep-on-renew --cert-name " + shq.Quote(name)
 	if force {
 		s += " --force-renewal"
 	}
@@ -795,7 +825,7 @@ func pump(ch <-chan sys.Event) tea.Cmd {
 func (a *App) onJob(ev sys.Event) tea.Cmd {
 	j := a.job
 	if !ev.Done {
-		line := ansi.Strip(ev.Line)
+		line := clean.Text(ansi.Strip(ev.Line)) // Strip leaves lone control bytes
 		j.lines = append(j.lines, line)
 		if st, ok := strings.CutPrefix(line, stepMark); ok {
 			if j.step != "" {
@@ -941,7 +971,7 @@ func (a *App) onEdited(m editDone) tea.Cmd {
 			script := nginx.ApplyScript(r.File, m.tmp, nginx.BackupDir)
 			show := "write " + r.File + " && nginx -t && systemctl reload nginx   (backup: " + nginx.BackupDir + ")"
 			if m.renew != "" {
-				script += "certbot renew --no-random-sleep-on-renew --cert-name " + nginx.Quote(m.renew) + " && nginx -t && systemctl reload nginx\n"
+				script += "certbot renew --no-random-sleep-on-renew --cert-name " + shq.Quote(m.renew) + " && nginx -t && systemctl reload nginx\n"
 				show += "\n$ certbot renew --no-random-sleep-on-renew --cert-name " + m.renew + " && nginx -t && systemctl reload nginx"
 			}
 			return a.run(jobSpec{title: "Save " + name, target: "site:" + r.Domain, progress: true, okMsg: "Saved", cleanup: cleanup, script: script, show: show,

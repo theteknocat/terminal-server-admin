@@ -80,7 +80,7 @@ func Wide(p netip.Prefix) bool {
 // notesWrite is the script fragment that replaces the notes file.
 func notesWrite(notes map[string]Note) string {
 	b, _ := json.MarshalIndent(notes, "", "  ")
-	return "mkdir -p -m 755 /etc/tsa\nprintf %s " + shq.Quote(base64.StdEncoding.EncodeToString(b)) + " | base64 -d > " + NotesPath + ".new && mv " + NotesPath + ".new " + NotesPath + "\n"
+	return "mkdir -p -m 755 /etc/tsa\nprintf %s " + shq.Quote(base64.StdEncoding.EncodeToString(b)) + " | base64 -d > " + NotesPath + ".new\nmv " + NotesPath + ".new " + NotesPath + "\n"
 }
 
 // BanScript adds p to its ipset (creating the ipset and its drop rule the first time) and records the note.

@@ -35,24 +35,41 @@ var phpGroups = []struct {
 	{"OPcache", []phpKey{{"opcache.enable", "1"}, {"opcache.memory_consumption", "128"}, {"opcache.validate_timestamps", "1"}, {"opcache.revalidate_freq", "2"}}},
 }
 
-func (a *App) loadPHP() {
-	d := &phpData{}
-	if a.src.PHPInfo != nil {
-		d.version, d.exts = a.src.PHPInfo()
+func (a *App) loadPHP() { a.php = readPHP(a.src) }
+
+type phpMsg struct{ d *phpData }
+
+// ensurePHP starts reading PHP's settings off the UI thread (it runs php twice) when the screen needs them.
+func (a *App) ensurePHP() tea.Cmd {
+	if a.section != secPHP || a.php != nil || a.phpLoading {
+		return nil
 	}
-	if a.src.PHPFiles != nil {
-		texts := a.src.PHPFiles()
+	a.phpLoading = true
+	src := a.src
+	return func() tea.Msg { return phpMsg{readPHP(src)} }
+}
+
+func readPHP(src Source) *phpData {
+	d := &phpData{}
+	if src.PHPInfo != nil {
+		d.version, d.exts = src.PHPInfo()
+	}
+	if src.PHPFiles != nil {
+		texts := src.PHPFiles()
 		d.vals = nginx.ParseIniValues(texts...)
 		d.files = max(0, len(texts)-1)
 	}
-	a.php = d
+	return d
 }
 
 func (a *App) phpLines(w, h int) []string {
-	if a.php == nil {
-		a.loadPHP()
-	}
 	d := a.php
+	if d == nil {
+		l := make([]string, max(1, h))
+		msg := fg(cAccent).Render(a.spinner()) + fg(cText).Render("  Reading PHP settings…")
+		l[len(l)/2] = strings.Repeat(" ", max(0, (w-lipgloss.Width(msg))/2)) + msg
+		return l
+	}
 	ver := "PHP not found"
 	if d.version != "" {
 		ver = "PHP " + d.version

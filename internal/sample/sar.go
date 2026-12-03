@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,10 +60,12 @@ func LoadSar(root string, since, to time.Time) []SarPoint {
 	}
 	results := make([][]SarPoint, len(paths))
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, 2) // a month of sadf at once swamps a one-core server
 	for i, p := range paths {
 		wg.Add(1)
+		slots <- struct{}{}
 		go func(i int, p string) {
-			defer wg.Done()
+			defer func() { <-slots; wg.Done() }()
 			results[i] = readSarFile(p)
 		}(i, p)
 	}
@@ -144,20 +147,41 @@ func parseSadf(out string) []SarPoint {
 	return out2
 }
 
-// SarNotable finds sustained disk wait, CPU steal and heavy swapping. Newest first.
+// sarStep is sysstat's sampling interval in seconds, read off the data (the median gap, so reboots and holes don't
+// count): every 10 minutes on a stock AlmaLinux, every minute on some servers. 60 when there is nothing to go on.
+func sarStep(pts []SarPoint) int64 {
+	var gaps []int64
+	for i := 1; i < len(pts); i++ {
+		if g := pts[i].T - pts[i-1].T; g > 0 {
+			gaps = append(gaps, g)
+		}
+	}
+	if len(gaps) == 0 {
+		return 60
+	}
+	slices.Sort(gaps)
+	return gaps[len(gaps)/2]
+}
+
+// SarNotable finds sustained (3 minutes or more) disk wait, CPU steal and heavy swapping. Newest first. A sysstat
+// point is the average of the interval that ends at its time, so a run starts one interval before its first point.
 func SarNotable(pts []SarPoint) []Event {
 	var ev []Event
+	step := sarStep(pts)
+	gap := max(180, step*3/2) // how far apart two points of one run may be
 	run := func(hit func(SarPoint) bool, val func(SarPoint) float64, text func(peak float64, mins int) string) {
 		start := -1
 		peak := 0.0
 		flush := func(end int) {
-			if start >= 0 && end-start >= 3 {
-				ev = append(ev, Event{At: time.Unix(pts[start].T, 0), Dur: time.Duration(end-start) * time.Minute, Text: text(peak, end-start), Warn: true})
+			if start >= 0 {
+				if secs := pts[end-1].T - pts[start].T + step; secs >= 180 {
+					ev = append(ev, Event{At: time.Unix(pts[start].T-step, 0), Dur: time.Duration(secs) * time.Second, Text: text(peak, int((secs+30)/60)), Warn: true})
+				}
 			}
 			start, peak = -1, 0
 		}
 		for i, p := range pts {
-			if hit(p) && (start < 0 || p.T-pts[i-1].T <= 180) {
+			if hit(p) && (start < 0 || p.T-pts[i-1].T <= gap) {
 				if start < 0 {
 					start = i
 				}

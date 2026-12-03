@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -59,7 +60,8 @@ type logState struct {
 	more        bool         // older entries are still on disk
 	paging      bool         // a page of older entries is being fetched
 	tally       *logs.Tally  // all of the site\'s entries by kind, once counted
-	genA        atomic.Int64 // gen, readable from the counting goroutine
+	genA        atomic.Int64 // gen, readable from other goroutines
+	feedMu      sync.Mutex   // one request at a time reads the feed: see read
 	keepAt      *logs.Entry  // the entry to return to after a reload
 	stall       bool         // the last page added nothing visible: don't keep fetching until the reader moves again
 	low         int          // ids for entries added at the old end count down from here
@@ -148,6 +150,17 @@ func (lg *logState) openQuery() logs.Query {
 	return q
 }
 
+// read runs fn, a request made for load gen, with the feed to itself (a feed isn't safe for concurrent use). A request
+// whose load has been replaced meanwhile does nothing, so it can't take lines from the new one.
+func (lg *logState) read(gen int, kind string, fn func() logsMsg) tea.Msg {
+	lg.feedMu.Lock()
+	defer lg.feedMu.Unlock()
+	if lg.genA.Load() != int64(gen) {
+		return logsMsg{kind: kind, gen: gen}
+	}
+	return fn()
+}
+
 // openSite loads the first page of the selected site.
 func (a *App) openSite() tea.Cmd {
 	lg := a.lg
@@ -160,11 +173,13 @@ func (a *App) openSite() tea.Cmd {
 	lg.busy, lg.paging, lg.stall = true, false, false
 	gen, q, feed := lg.gen, lg.openQuery(), a.src.Logs
 	return func() tea.Msg {
-		if err := feed.Open(q); err != nil {
-			return logsMsg{kind: "open", err: err, gen: gen}
-		}
-		es, more, err := feed.Next(logPage)
-		return logsMsg{kind: "open", es: es, more: more, err: err, gen: gen}
+		return lg.read(gen, "open", func() logsMsg {
+			if err := feed.Open(q); err != nil {
+				return logsMsg{kind: "open", err: err, gen: gen}
+			}
+			es, more, err := feed.Next(logPage)
+			return logsMsg{kind: "open", es: es, more: more, err: err, gen: gen}
+		})
 	}
 }
 
@@ -177,8 +192,10 @@ func (a *App) loadMore() tea.Cmd {
 	lg.busy, lg.paging = true, true
 	gen, feed := lg.gen, a.src.Logs
 	return func() tea.Msg {
-		es, more, err := feed.Next(logPage)
-		return logsMsg{kind: "more", es: es, more: more, err: err, gen: gen}
+		return lg.read(gen, "more", func() logsMsg {
+			es, more, err := feed.Next(logPage)
+			return logsMsg{kind: "more", es: es, more: more, err: err, gen: gen}
+		})
 	}
 }
 
@@ -190,8 +207,10 @@ func (a *App) pollLogs() tea.Cmd {
 	lg.busy = true
 	gen, feed := lg.gen, a.src.Logs
 	return func() tea.Msg {
-		es, err := feed.Poll()
-		return logsMsg{kind: "poll", es: es, err: err, gen: gen}
+		return lg.read(gen, "poll", func() logsMsg {
+			es, err := feed.Poll()
+			return logsMsg{kind: "poll", es: es, err: err, gen: gen}
+		})
 	}
 }
 
@@ -219,10 +238,7 @@ func (a *App) onLogs(m logsMsg) tea.Cmd {
 		return nil
 	}
 	if m.kind != "hosts" && m.gen != lg.gen {
-		if m.kind == "poll" || m.kind == "more" {
-			lg.busy, lg.paging = false, false
-		}
-		return nil // an answer for a site that is no longer open
+		return nil // an answer for a load that has been replaced; busy belongs to the new one
 	}
 	lg.busy = false
 	if m.err != nil {
@@ -1125,14 +1141,11 @@ func (a *App) askLogFormat() tea.Cmd {
 		a.alert("Can't change the log format", "No single-quoted `log_format main` in nginx.conf that can be extended: edit it by hand.")
 		return nil
 	}
-	f, err := os.CreateTemp("", "tsa-*.conf")
+	tmp, err := writeTemp(next)
 	if err != nil {
 		a.alert("Error", err.Error())
 		return nil
 	}
-	f.WriteString(next)
-	f.Close()
-	tmp := f.Name()
 	cleanup := func() { os.Remove(tmp) }
 	a.pager = &pager{title: "Review changes · nginx.conf (log_format)", lines: unifiedDiff(conf, next, "nginx.conf"), diff: true,
 		buttons: []string{"Apply", "Discard"}, cancel: cleanup,
