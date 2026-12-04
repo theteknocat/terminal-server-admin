@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -50,15 +50,15 @@ func TestModalButtonShortcuts(t *testing.T) {
 		pick: func(i int) tea.Cmd { got = i; return nil }}
 	m.focusInput(0)
 	a.modal = m
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	a.Update(typed("c"))
 	if got != -1 || m.inputs[0].Value() != "c" {
 		t.Fatalf("a bare letter must type while a field has the keyboard: got %d value %q", got, m.inputs[0].Value())
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyTab}) // out of the only field onto the buttons
+	a.Update(tea.KeyPressMsg{Code: tea.KeyTab}) // out of the only field onto the buttons
 	if !m.onBtn {
 		t.Fatal("tab should reach the buttons")
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	a.Update(typed("c"))
 	if got != 1 || a.modal != nil || m.inputs[0].Value() != "c" {
 		t.Fatalf("on the buttons a bare c should press Cancel without typing: got %d value %q", got, m.inputs[0].Value())
 	}
@@ -68,7 +68,7 @@ func TestModalButtonShortcuts(t *testing.T) {
 		pick: func(i int) tea.Cmd { got = i; return nil }}
 	m2.focusInput(0)
 	a.modal = m2
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c"), Alt: true})
+	a.Update(altKey("c"))
 	if got != 1 || m2.inputs[0].Value() != "" {
 		t.Fatalf("alt+c presses Cancel from a field without typing: got %d value %q", got, m2.inputs[0].Value())
 	}
@@ -83,7 +83,7 @@ func TestDialogButtonLettersNeedTheButtonRow(t *testing.T) {
 	}
 	a.ns.focus = len(a.ns.order) - 1 // the buttons
 	a.ns.syncFocus()
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	a.Update(typed("c"))
 	if a.ns != nil && a.modal == nil {
 		t.Fatal("c on the buttons should cancel (asking first, since something was typed)")
 	}
@@ -91,17 +91,17 @@ func TestDialogButtonLettersNeedTheButtonRow(t *testing.T) {
 	// block dialog: the same rule, and Block stays off until the check passes
 	b := fwApp(t)
 	b.openBan("", "", "manual")
-	b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	b.Update(typed("c"))
 	if b.bd == nil || b.bd.target.Value() != "c" {
 		t.Fatal("a letter types in the address field")
 	}
 	b.bd.at = b.bd.stops() - 1
 	b.bd.focus()
-	b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")}) // Block is disabled for "c": nothing happens
+	b.Update(typed("b")) // Block is disabled for "c": nothing happens
 	if b.bd == nil || b.job != nil {
 		t.Fatal("a disabled button must ignore its letter")
 	}
-	b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	b.Update(typed("c"))
 	if b.bd != nil {
 		t.Fatal("c on the buttons cancels the Block dialog")
 	}

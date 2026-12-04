@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 func typeInto(a *App, s string) {
 	for _, r := range s {
-		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		a.Update(typed(string(r)))
 	}
 }
 
@@ -33,7 +33,7 @@ func TestNewSiteFlow(t *testing.T) {
 		t.Fatalf("default docroot / www wrong: %q www=%v", a.ns.root(), a.ns.www())
 	}
 	checkFrame(t, a, "new site typed")
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.pager == nil || !a.pager.diff {
 		t.Fatalf("expected the review (msg %q, modal %+v)", a.ns.msg, a.modal)
 	}
@@ -64,12 +64,12 @@ func TestNewSiteFlow(t *testing.T) {
 
 func TestNewSiteChecks(t *testing.T) {
 	a := openNew(t)
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.pager != nil || a.ns.msg == "" {
 		t.Fatal("an empty domain must be refused with a message")
 	}
 	typeInto(a, "peter-epp.dev") // already exists
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.pager != nil || !strings.Contains(a.ns.msg, "already") {
 		t.Fatalf("an existing site must be refused: %q", a.ns.msg)
 	}
@@ -79,14 +79,14 @@ func TestNewSiteChecks(t *testing.T) {
 		t.Fatal("a subdomain has no www")
 	}
 	for i := 0; i < 40 && a2.ns.cur() != stopButtons; i++ {
-		a2.Update(tea.KeyMsg{Type: tea.KeyDown})
+		a2.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		if c := a2.ns.cur(); c == stopCanon0 || c == stopCanon1 || c == stopCanon2 {
 			t.Fatal("focus must skip the canonical radios for a subdomain")
 		}
 	}
 	a3 := openNew(t)
 	typeInto(a3, "bad-dns.dev") // demo: names containing "bad" fail DNS -> warning first
-	a3.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a3.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a3.modal == nil || a3.pager != nil {
 		t.Fatalf("a DNS warning should come before the review (msg %q)", a3.ns.msg)
 	}
@@ -97,7 +97,7 @@ func TestNewSiteChecks(t *testing.T) {
 	if a4.ns.root() != "/var/www/vhosts/mysite" {
 		t.Fatalf("relative docroot not anchored: %q", a4.ns.root())
 	}
-	a4.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a4.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if a4.ns == nil || a4.modal == nil {
 		t.Fatal("esc with input must ask first")
 	}
@@ -108,7 +108,7 @@ func TestRenameSubdomain(t *testing.T) {
 	a := loadedApp(t)
 	openFormFor(t, a, "misc.peter-epp.dev")
 	a.form.domain.SetValue("renamed.peter-epp.dev")
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.modal != nil { // DNS/leftover warnings: continue
 		a.modalKey("enter")
 		a.modal.pick(0)
@@ -132,7 +132,7 @@ func TestNewSiteDomainDebounce(t *testing.T) {
 	if !a.ns.pending {
 		t.Fatal("typing in the domain should open a settle window")
 	}
-	if v := ansi.Strip(a.View()); strings.Contains(v, "Canonical host") {
+	if v := ansi.Strip(a.render()); strings.Contains(v, "Canonical host") {
 		t.Fatalf("the dialog must not react while typing:\n%s", v)
 	}
 	if !a.ns.www() { // the real text still counts for actions
@@ -143,12 +143,12 @@ func TestNewSiteDomainDebounce(t *testing.T) {
 		t.Fatal("a stale settle message must not end the window")
 	}
 	a.Update(nsSettleMsg{gen: a.ns.gen})
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Canonical host") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "Canonical host") {
 		t.Fatalf("after the pause the dialog should react:\n%s", v)
 	}
-	typeInto(a, ".dev")                    // three labels now
-	a.Update(tea.KeyMsg{Type: tea.KeyTab}) // leaving the field settles at once
-	if a.ns.pending || strings.Contains(ansi.Strip(a.View()), "Canonical host") {
+	typeInto(a, ".dev")                         // three labels now
+	a.Update(tea.KeyPressMsg{Code: tea.KeyTab}) // leaving the field settles at once
+	if a.ns.pending || strings.Contains(ansi.Strip(a.render()), "Canonical host") {
 		t.Fatal("tab should settle immediately, and a subdomain has no canonical options")
 	}
 }

@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/nginx"
 )
@@ -120,7 +120,7 @@ func (a *App) phpKey(k string) tea.Cmd {
 		a.phpScroll = 0
 	case "end", "G", "alt+right":
 		a.phpScroll = 100000
-	case "enter", " ":
+	case "enter", "space":
 		a.toggleFold(-2)
 	case "r":
 		a.php = nil

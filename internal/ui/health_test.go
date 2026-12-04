@@ -1,7 +1,7 @@
 package ui
 
 import (
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"strings"
 	"testing"
 	"time"
@@ -47,9 +47,9 @@ func TestHealthView(t *testing.T) {
 				enterHealth(a)
 				return
 			}
-			a.Update(tea.KeyMsg{Type: map[string]tea.KeyType{"enter": tea.KeyEnter, "left": tea.KeyLeft, "right": tea.KeyRight, "esc": tea.KeyEsc}[s]})
+			a.Update(tea.KeyPressMsg{Code: map[string]rune{"enter": tea.KeyEnter, "left": tea.KeyLeft, "right": tea.KeyRight, "esc": tea.KeyEsc}[s]})
 		default:
-			a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+			a.Update(typed(s))
 		}
 	}
 	for _, sz := range [][2]int{{72, 20}, {100, 30}, {140, 40}, {200, 55}} {
@@ -81,27 +81,27 @@ func TestHealthView(t *testing.T) {
 	}
 	a.Update(tea.WindowSizeMsg{Width: 150, Height: 45})
 	key("enter")
-	t.Log("\n" + ansi.Strip(a.View()))
+	t.Log("\n" + ansi.Strip(a.render()))
 }
 
 func TestOverviewScrolls(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	a.section, a.focus = secOverview, focusContent
-	seen := func(want string) bool { return strings.Contains(ansi.Strip(a.View()), want) }
+	seen := func(want string) bool { return strings.Contains(ansi.Strip(a.render()), want) }
 	if seen("stats.peter-epp.dev") {
 		t.Fatal("the last certificate should be below the fold at 24 rows")
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyDown})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if a.ovScroll != 1 {
 		t.Fatal("down did not scroll a line")
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")})
+	a.Update(typed("G"))
 	if !seen("stats.peter-epp.dev") {
 		t.Fatal("scrolling down never reached the last certificate")
 	}
 	checkFrame(t, a, "scrolled overview")
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	a.Update(typed("g"))
 	if seen("stats.peter-epp.dev") || a.ovScroll != 0 {
 		t.Fatal("g did not return to the top")
 	}
@@ -135,22 +135,22 @@ func TestHealthSnapshots(t *testing.T) {
 	if len(a.hv.snaps) != 2 {
 		t.Fatalf("demo snapshots in the 24 h window: %d", len(a.hv.snaps))
 	}
-	view := ansi.Strip(a.View())
+	view := ansi.Strip(a.render())
 	if !strings.Contains(view, "◆") || !strings.Contains(view, "s snapshot") {
 		t.Error("no snapshot marker or hint")
 	}
 	a.hv.at = a.hv.to
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")}) // the cursor is at "now": nothing near
+	a.Update(typed("s")) // the cursor is at "now": nothing near
 	if a.pager != nil {
 		t.Fatal("s opened a snapshot far from any")
 	}
 	a.hv.at = a.hv.snaps[0].T
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	a.Update(typed("s"))
 	if a.pager == nil || !strings.Contains(strings.Join(a.pager.lines, "\n"), "Processes by memory") {
 		t.Fatal("s did not open the snapshot at the cursor")
 	}
 	checkFrame(t, a, "snapshot pager over the health view")
-	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if a.pager != nil || a.hv == nil {
 		t.Fatal("esc should close only the pager")
 	}
@@ -206,14 +206,14 @@ func TestSetupDialogDemo(t *testing.T) {
 		t.Fatal("the demo server needs setup: the dialog should open")
 	}
 	checkFrame(t, a, "setup dialog")
-	view := ansi.Strip(a.View())
+	view := ansi.Strip(a.render())
 	for _, want := range []string{"Set up tsa", "Keep the system log across reboots", "Record server health every minute", "Record more in the nginx access log", "[x]"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("dialog lacks %q", want)
 		}
 	}
 	// untick the journal (first item), apply: it is remembered as declined; the others run, then the diff appears
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" ")})
+	a.Update(typed(" "))
 	if a.sd.on["journal"] {
 		t.Fatal("space should untick")
 	}
@@ -232,16 +232,16 @@ func TestSetupDialogDemo(t *testing.T) {
 	if a.pager == nil || !strings.Contains(strings.Join(a.pager.lines, "\n"), `+`) || !strings.Contains(strings.Join(a.pager.lines, "\n"), "$request_time") {
 		t.Fatalf("no log format diff after the job: %+v", a.pager)
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	// menu key S lists everything, the declined one marked
 	a.pager, a.modal = nil, nil
 	a.focus = focusMenu
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("S")})
+	a.Update(typed("S"))
 	if a.sd == nil || !a.sd.items[0].declined || a.sd.on["journal"] {
 		t.Fatal("S should list the declined item, unticked")
 	}
 	checkFrame(t, a, "setup review")
-	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if a.sd != nil {
 		t.Fatal("esc should close")
 	}
@@ -260,7 +260,7 @@ func TestSetupDialogButtonsFocus(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	a.Update(setupCheckMsg{})
-	key := func(k tea.KeyType) { a.Update(tea.KeyMsg{Type: k}) }
+	key := func(k rune) { a.Update(tea.KeyPressMsg{Code: k}) }
 	key(tea.KeyTab)
 	if !a.sd.onBtn || a.sd.btn != 0 {
 		t.Fatal("tab should move to the buttons")
@@ -294,7 +294,7 @@ func TestHealthViewSar(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 150, Height: 50})
 	a.section, a.focus = secOverview, focusContent
 	enterHealth(a)
-	view := ansi.Strip(a.View())
+	view := ansi.Strip(a.render())
 	for _, want := range []string{"I/O wait", "CPU steal", "Swap I/O"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("health view lacks %q", want)
@@ -320,7 +320,7 @@ func TestHealthViewSar(t *testing.T) {
 	a.src.Sar = func(time.Time, time.Time) []sample.SarPoint { return nil }
 	a.hv.sarOK, a.hv.sarAll = false, nil
 	a.hv.load(a, false)
-	view = ansi.Strip(a.View())
+	view = ansi.Strip(a.render())
 	if !strings.Contains(view, "sysstat isn't installed") || strings.Contains(view, "I/O wait  ") || !strings.Contains(view, "Workers") {
 		t.Errorf("view without sysstat:\n%s", view)
 	}
@@ -391,15 +391,15 @@ func TestHealthViewScroll(t *testing.T) {
 	hv := a.hv
 	hv.at = hv.since
 	since := hv.since
-	a.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	if hv.live() || !hv.since.Before(since) {
 		t.Fatalf("left at the edge did not scroll back: live=%v since %v -> %v", hv.live(), since, hv.since)
 	}
-	if !strings.Contains(ansi.Strip(a.View()), "end live") {
+	if !strings.Contains(ansi.Strip(a.render()), "end live") {
 		t.Error("a scrolled-back window does not offer end")
 	}
 	axisLine := func() string { // the date row: the one under the cursor marker
-		ls := strings.Split(ansi.Strip(a.View()), "\n")
+		ls := strings.Split(ansi.Strip(a.render()), "\n")
 		for i, ln := range ls {
 			if strings.Contains(ln, "▲") {
 				return ls[i+1]
@@ -411,12 +411,12 @@ func TestHealthViewScroll(t *testing.T) {
 		t.Errorf("scrolled back with history either side: want both arrows: %q", l)
 	}
 	for i := 0; i < 5000 && hv.since.After(hv.oldest.Add(time.Minute)); i++ {
-		a.Update(tea.KeyMsg{Type: tea.KeyLeft, Alt: true})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt})
 	}
 	if hv.since.Before(hv.oldest.Add(-time.Second)) {
 		t.Errorf("scrolled past the first sample: %v < %v", hv.since, hv.oldest)
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyEnd})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
 	if !hv.live() {
 		t.Error("end did not go live")
 	}
@@ -433,7 +433,7 @@ func TestHealthViewScroll(t *testing.T) {
 	}
 	a.pager = nil
 	a.Update(tea.WindowSizeMsg{Width: 74, Height: 30})
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "zoom") || !strings.Contains(v, "logs here") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "zoom") || !strings.Contains(v, "logs here") {
 		t.Errorf("narrow screen lost the key hints:\n%s", v)
 	}
 	checkFrame(t, a, "narrow health view")
@@ -448,8 +448,8 @@ func TestHealthViewWheelPan(t *testing.T) {
 	enterHealth(a)
 	hv := a.hv
 	for _, m := range []tea.MouseMsg{
-		{X: 60, Y: 15, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress, Alt: true},
-		{X: 60, Y: 15, Button: tea.MouseButtonWheelLeft, Action: tea.MouseActionPress},
+		tea.MouseWheelMsg{X: 60, Y: 15, Button: tea.MouseWheelUp, Mod: tea.ModAlt},
+		tea.MouseWheelMsg{X: 60, Y: 15, Button: tea.MouseWheelLeft},
 	} {
 		hv.at = hv.since
 		since := hv.since
@@ -460,18 +460,18 @@ func TestHealthViewWheelPan(t *testing.T) {
 	}
 	// over the cursor marker row the plain wheel pans (Konsole passes no modifier with the wheel)
 	y := -1
-	for i, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
+	for i, ln := range strings.Split(ansi.Strip(a.render()), "\n") {
 		if strings.Contains(ln, "▲") {
 			y = i
 		}
 	}
 	hv.at = hv.since
 	since := hv.since
-	a.Update(tea.MouseMsg{X: 60, Y: y, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	a.Update(tea.MouseWheelMsg{X: 60, Y: y, Button: tea.MouseWheelUp})
 	if y < 0 || !hv.since.Before(since) || hv.win != 2 {
 		t.Errorf("the wheel on the time axis (row %d) did not pan", y)
 	}
-	a.Update(tea.MouseMsg{X: 60, Y: 6, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress}) // on a graph
+	a.Update(tea.MouseWheelMsg{X: 60, Y: 6, Button: tea.MouseWheelUp}) // on a graph
 	if hv.win != 1 {
 		t.Error("the plain wheel on the graphs no longer zooms")
 	}
@@ -521,7 +521,7 @@ func TestHealthScaleWholeHistory(t *testing.T) {
 
 // enterHealth presses enter on the Overview and delivers the background read.
 func enterHealth(a *App) {
-	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drain(a, cmd)
 }
 
@@ -529,8 +529,8 @@ func TestHealthAndPHPLoadInTheBackground(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 35})
 	a.section, a.focus = secOverview, focusContent
-	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if a.hv == nil || !a.hv.loading || !strings.Contains(ansi.Strip(a.View()), "Loading the health history") {
+	_, cmd := a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if a.hv == nil || !a.hv.loading || !strings.Contains(ansi.Strip(a.render()), "Loading the health history") {
 		t.Fatal("the view opens at once with a loading indicator")
 	}
 	checkFrame(t, a, "health loading")
@@ -549,12 +549,12 @@ func TestHealthAndPHPLoadInTheBackground(t *testing.T) {
 
 	a.section, a.php = secPHP, nil
 	load := a.ensurePHP()
-	if load == nil || a.ensurePHP() != nil || !strings.Contains(ansi.Strip(a.View()), "Reading PHP settings") {
+	if load == nil || a.ensurePHP() != nil || !strings.Contains(ansi.Strip(a.render()), "Reading PHP settings") {
 		t.Fatal("the PHP screen loads once, in the background")
 	}
 	checkFrame(t, a, "php loading")
 	drain(a, load)
-	if a.php == nil || !strings.Contains(ansi.Strip(a.View()), "memory_limit") {
+	if a.php == nil || !strings.Contains(ansi.Strip(a.render()), "memory_limit") {
 		t.Fatal("PHP settings should show once read")
 	}
 }

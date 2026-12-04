@@ -1,9 +1,10 @@
 package ui
 
 import (
+	"image/color"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // card is one titled box of a screen. body builds its lines for the inner width it is given.
@@ -104,7 +105,7 @@ const wideAt = 96 // content width from which cards pair up in two columns (as o
 // box is open a box with a "▾" title, closed a one-line "▸" header whose title sits where the box's title would.
 func layoutCards(w int, cs []card, f foldState) []string {
 	var out []string
-	boxed := func(c card, bc, tc lipgloss.Color, title string) []string {
+	boxed := func(c card, bc, tc color.Color, title string) []string {
 		l := c.body(w - 4)
 		return strings.Split(frame(title, l, w, len(l)+2, bc, tc), "\n")
 	}
@@ -258,7 +259,7 @@ func stopByID(id int) (stopDef, bool) {
 // row background and the brighter bar at its left end) with the border around it. left and right are the line's end
 // characters ("╭" "╮" when open, "─" "─" when closed), so the title text sits in the same column as in the unfocused
 // box.
-func foldTop(w int, title, left, right string, bc lipgloss.Color) string {
+func foldTop(w int, title, left, right string, bc color.Color) string {
 	bar := lipgloss.NewStyle().Foreground(cAccent).Background(cSelBg).Render("▌")
 	t := " " + title + " "
 	return fg(bc).Render(left) + bar + lipgloss.NewStyle().Background(cSelBg).Foreground(cAccent).Bold(true).Render(t) +

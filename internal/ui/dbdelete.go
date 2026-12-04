@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/db"
 )
@@ -77,9 +77,9 @@ func (a *App) openDBDelete() {
 	a.dbd = g
 }
 
-func (a *App) dbdKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) dbdKey(msg tea.KeyPressMsg) tea.Cmd {
 	g := a.dbd
-	k := msg.String()
+	k := keyName(msg)
 	g.msg = ""
 	disabled := func(i int) bool { return i < g.cancel() && !g.confirmed() }
 	if i := accessKey(k, g.btnNames, g.cur() == delButtons, disabled); i >= 0 {
@@ -100,7 +100,7 @@ func (a *App) dbdKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	switch g.cur() {
 	case delFiles:
-		if k == " " || k == "enter" {
+		if k == "space" || k == "enter" {
 			g.backups = !g.backups
 		}
 	case delConfirm:
@@ -110,7 +110,7 @@ func (a *App) dbdKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		var cmd tea.Cmd
-		g.in, cmd = g.in.Update(msg)
+		g.in, cmd = g.in.Update(forInput(msg))
 		return cmd
 	case delButtons:
 		switch k {
@@ -118,7 +118,7 @@ func (a *App) dbdKey(msg tea.KeyMsg) tea.Cmd {
 			g.btn = (g.btn + len(g.btnNames) - 1) % len(g.btnNames)
 		case "right", "l":
 			g.btn = (g.btn + 1) % len(g.btnNames)
-		case "enter", " ":
+		case "enter", "space":
 			return a.dbdPress(g.btn)
 		}
 	}
@@ -260,7 +260,7 @@ func (a *App) dbdView() string {
 	if !d.Orphan {
 		l = append(l, wrap1("", "Backup and delete first saves a dump in "+dbBackupRoot+"/"+db.TsaDir+"/"+d.Name+", which is deleted after 24 h: download it to keep it.", fg(cMute))...)
 	}
-	l = append(l, "", rowAt(delConfirm, fg(cFaint).Render("Type ")+fg(cAmber).Bold(true).Render(trunc(d.Name, iw-40))+fg(cFaint).Render(" to confirm  ")+"["+pad(g.in.View(), g.in.Width)+"]"))
+	l = append(l, "", rowAt(delConfirm, fg(cFaint).Render("Type ")+fg(cAmber).Bold(true).Render(trunc(d.Name, iw-40))+fg(cFaint).Render(" to confirm  ")+"["+pad(g.in.View(), g.in.Width())+"]"))
 	sel := -1
 	if g.cur() == delButtons {
 		sel = g.btn

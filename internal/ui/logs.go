@@ -11,10 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/bubbles/cursor"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/logs"
 	"tsa/internal/nginx"
@@ -93,9 +92,9 @@ type logsMsg struct {
 
 func newLogState() *logState {
 	in := textinput.New()
-	in.Prompt, in.Placeholder, in.CharLimit, in.Width = "", "type to filter", 80, 28
-	in.Cursor.SetMode(cursor.CursorStatic)
-	in.TextStyle, in.PlaceholderStyle = fg(cText), fg(cMute)
+	in.Prompt, in.Placeholder, in.CharLimit = "", "type to filter", 80
+	in.SetWidth(28)
+	styleInput(&in)
 	return &logState{showAcc: true, showErr: true, cls: [4]bool{true, true, true, true}, in: in, vis: 8, show444: true, seen: map[[2]string]bool{}}
 }
 
@@ -624,7 +623,7 @@ func (a *App) logsKey(k string) tea.Cmd {
 		lg.move(lg.cur + 1)
 	case "pgup", "alt+up":
 		lg.move(lg.cur - vis)
-	case "pgdown", " ", "alt+down":
+	case "pgdown", "space", "alt+down":
 		lg.move(lg.cur + vis)
 	case "g", "home", "alt+left":
 		lg.move(0)
@@ -678,9 +677,9 @@ func (a *App) logsKey(k string) tea.Cmd {
 }
 
 // logsSearchKey handles typing in the search box: enter keeps the filter, esc clears it.
-func (a *App) logsSearchKey(m tea.KeyMsg) tea.Cmd {
+func (a *App) logsSearchKey(m tea.KeyPressMsg) tea.Cmd {
 	lg := a.lg
-	switch m.String() {
+	switch keyName(m) {
 	case "enter":
 		lg.searching = false
 		lg.in.Blur()
@@ -692,7 +691,7 @@ func (a *App) logsSearchKey(m tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	var cmd tea.Cmd
-	lg.in, cmd = lg.in.Update(m)
+	lg.in, cmd = lg.in.Update(forInput(m))
 	if v := lg.in.Value(); v != lg.search {
 		lg.search = v
 		lg.rebuild()

@@ -4,9 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/muesli/termenv"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"tsa/internal/db"
 )
@@ -137,8 +136,8 @@ func (a *App) showPassword(name, user, pw string, sent bool) {
 		pick: func(i int) tea.Cmd {
 			switch i {
 			case 0:
-				termenv.Copy(pw)
 				a.showPassword(name, user, pw, true)
+				return tea.SetClipboard(pw)
 			case 1:
 				a.linkNew(name)
 			}

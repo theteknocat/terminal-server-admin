@@ -6,17 +6,15 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/muesli/termenv"
 
 	"tsa/internal/nginx"
 	"tsa/internal/sys"
 )
 
 func loadedApp(t *testing.T) *App {
-	lipgloss.SetColorProfile(termenv.TrueColor)
 	a := NewApp(Opts{Demo: true})
 	a.Update(vhostsMsg{rows: a.rowsOrFail(t)})
 	a.Update(a.loadCerts()())
@@ -35,7 +33,7 @@ func (a *App) rowsOrFail(t *testing.T) []row {
 
 func checkFrame(t *testing.T, a *App, what string) {
 	t.Helper()
-	lines := strings.Split(a.View(), "\n")
+	lines := strings.Split(a.render(), "\n")
 	if len(lines) != a.h {
 		t.Errorf("%s %dx%d: %d lines", what, a.w, a.h, len(lines))
 	}
@@ -179,13 +177,13 @@ func TestBuiltinEditor(t *testing.T) {
 	}
 	checkFrame(t, a, "editor")
 
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("# note")})
+	a.Update(typed("# note"))
 	if !a.editor.dirty() {
 		t.Fatal("typing should mark the editor modified")
 	}
 	checkFrame(t, a, "editor dirty")
 
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS}) // review
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}) // review
 	if a.pager == nil || !a.pager.diff {
 		t.Fatal("ctrl+s should open the diff review")
 	}
@@ -194,7 +192,7 @@ func TestBuiltinEditor(t *testing.T) {
 		t.Fatal("backing out of review must keep the editor")
 	}
 
-	a.Update(tea.KeyMsg{Type: tea.KeyEsc}) // dirty -> confirm
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc}) // dirty -> confirm
 	if a.modal == nil {
 		t.Fatal("esc on a modified editor must ask before discarding")
 	}
@@ -224,16 +222,16 @@ func TestSettingsFormSave(t *testing.T) {
 	a := loadedApp(t)
 	openFormFor(t, a, "peter-epp.dev")
 	checkFrame(t, a, "form")
-	key := func(k tea.KeyType) { a.Update(tea.KeyMsg{Type: k}) }
-	a.form.canon = 2                                                        // bare -> www (the server's peter-epp.dev starts as www -> bare)
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2"), Alt: true}) // the PHP tab
-	key(tea.KeyDown)                                                        // from the tab bar to the upload size
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("64")})
+	key := func(k rune) { a.Update(tea.KeyPressMsg{Code: k}) }
+	a.form.canon = 2      // bare -> www (the server's peter-epp.dev starts as www -> bare)
+	a.Update(altKey("2")) // the PHP tab
+	key(tea.KeyDown)      // from the tab bar to the upload size
+	a.Update(typed("64"))
 	if a.form.pPost.Value() != "72" {
 		t.Fatalf("the input size should follow the upload size, got %q", a.form.pPost.Value())
 	}
 	checkFrame(t, a, "form edited")
-	key(tea.KeyCtrlS)
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.pager == nil || !a.pager.diff {
 		t.Fatalf("expected diff review (note: %s)", a.toast)
 	}
@@ -248,7 +246,7 @@ func TestSettingsFormSave(t *testing.T) {
 	if a.form == nil {
 		t.Fatal("backing out of the review must keep the form")
 	}
-	key(tea.KeyCtrlS)
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	drive(a, a.onKey("enter")) // Apply
 	if a.form != nil || a.status["site:peter-epp.dev"].kind != statOK {
 		t.Fatalf("apply failed: form=%v status=%+v", a.form != nil, a.status["site:peter-epp.dev"])
@@ -263,17 +261,17 @@ func TestSettingsFormSave(t *testing.T) {
 func TestSettingsFormValidationAndRenew(t *testing.T) {
 	a := loadedApp(t)
 	openFormFor(t, a, "peter-epp.dev")
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2"), Alt: true})
-	a.Update(tea.KeyMsg{Type: tea.KeyDown})
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("lots")}) // numbers only: ignored
+	a.Update(altKey("2"))
+	a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	a.Update(typed("lots")) // numbers only: ignored
 	if a.form.pUpload.Value() != "" {
 		t.Fatalf("letters must not be accepted, got %q", a.form.pUpload.Value())
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("100")})
+	a.Update(typed("100"))
 	a.form.pPost.SetValue("50") // an input size below the upload size
 	a.form.postManual = true
 	checkFrame(t, a, "form bad php")
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.pager != nil || a.form == nil || !strings.Contains(a.form.msg, "max input size") {
 		t.Fatalf("a too-small input size must be rejected with a note; msg=%q", a.form.msg)
 	}
@@ -285,7 +283,7 @@ func TestSettingsFormValidationAndRenew(t *testing.T) {
 		t.Fatalf("9d cert should be due and pre-checked: %+v", a.form)
 	}
 	checkFrame(t, a, "form due")
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.modal == nil || a.modal.title != "Renew certificate" {
 		t.Fatalf("expected renew confirm, got %+v", a.modal)
 	}
@@ -299,7 +297,7 @@ func TestSettingsFormValidationAndRenew(t *testing.T) {
 
 func saveForm(t *testing.T, a *App) {
 	t.Helper()
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 }
 
 func TestFormRenameDomain(t *testing.T) {
@@ -411,16 +409,16 @@ func TestSiteTypeSwitch(t *testing.T) {
 		t.Fatalf("a hand-included snippet should be recognised as the type: typ=%d editable=%v", a.form.typ, a.form.typeEditable)
 	}
 	checkFrame(t, a, "form static")
-	key := func(k tea.KeyType) { a.Update(tea.KeyMsg{Type: k}) }
+	key := func(k rune) { a.Update(tea.KeyPressMsg{Code: k}) }
 	for i := 0; i < 4; i++ { // domain -> docroot -> Static -> Drupal -> Laravel
 		key(tea.KeyDown)
 	}
 	key(tea.KeySpace)
-	if v := ansiStrip(a.View()); !strings.Contains(v, "Will create /etc/nginx/snippets/laravel.conf") && !strings.Contains(v, "public/ directory") {
+	if v := ansiStrip(a.render()); !strings.Contains(v, "Will create /etc/nginx/snippets/laravel.conf") && !strings.Contains(v, "public/ directory") {
 		t.Fatalf("selecting Laravel should show the docroot warning or the snippet note:\n%s", v)
 	}
 	checkFrame(t, a, "form laravel")
-	key(tea.KeyCtrlS)
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.pager == nil {
 		t.Fatalf("expected a review (note %q, modal %+v)", a.toast, a.modal)
 	}
@@ -448,7 +446,7 @@ func TestSiteTypeSwitch(t *testing.T) {
 	}
 	key(tea.KeyDown) // Static
 	key(tea.KeySpace)
-	key(tea.KeyCtrlS)
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.pager == nil || strings.Contains(strings.Join(a.pager.lines, "\n"), "Create the snippet") {
 		t.Fatal("static.conf exists; no snippet creation expected")
 	}
@@ -462,7 +460,7 @@ func TestDrupalIncludeIsRecognised(t *testing.T) {
 	}
 	// saving with the type untouched must not rewrite the include into a fence
 	a.form.pUpload.SetValue("8")
-	a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if a.pager == nil || strings.Contains(strings.Join(a.pager.lines, "\n"), "tsa:begin type") {
 		t.Fatalf("an untouched hand-written include must stay as it is (note %q)", a.toast)
 	}
@@ -480,7 +478,7 @@ func TestCustomRoutingIsNotSwitchable(t *testing.T) {
 				t.Fatalf("%s: no type stops expected", d)
 			}
 		}
-		v := ansiStrip(a.View())
+		v := ansiStrip(a.render())
 		if !strings.Contains(v, "hand-written routing") || !strings.Contains(v, "Remove it in the editor") {
 			t.Fatalf("%s: the form should explain what Custom means and how to convert:\n%s", d, v)
 		}
@@ -495,7 +493,7 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 	a.section, a.focus = secSites, focusContent
 	a.onKey("v")
 	a.onKey("e")
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("# note")})
+	a.Update(typed("# note"))
 	want := a.editor.value()
 
 	// what the failed job reports: nginx -t cites the real file and line
@@ -508,17 +506,17 @@ func TestEditorKeepsTextOnFailedSave(t *testing.T) {
 		t.Fatalf("cursor line %d / text changed", e.b.row)
 	}
 	checkFrame(t, a, "editor error")
-	if v := ansiStrip(a.View()); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "Review & save ^S") {
+	if v := ansiStrip(a.render()); !strings.Contains(v, "unknown directive") || !strings.Contains(v, "Review & save ^S") {
 		t.Error("error should be shown in the editor")
 	}
-	if !strings.Contains(a.View(), "●") {
+	if !strings.Contains(a.render(), "●") {
 		t.Error("line 7 should show the red flag")
 	}
 	a.onKey("down") // the flag stays on its row when the cursor moves off
 	if a.editor.errLine != 7 {
 		t.Error("flag must not follow the cursor")
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	a.Update(typed("x"))
 	if a.editor.errMsg != "" {
 		t.Error("editing should clear the error flag")
 	}
@@ -531,8 +529,8 @@ func TestEditorApplyLifecycle(t *testing.T) {
 		a.section, a.focus = secSites, focusContent
 		a.onKey("v")
 		a.onKey("e")
-		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("# note")})
-		a.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+		a.Update(typed("# note"))
+		a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 		a.onKey("enter") // Apply (first button)
 		if a.job == nil {
 			t.Skip("jobs can't run in this harness")
@@ -587,7 +585,7 @@ func TestSuccessMarkerFades(t *testing.T) {
 func TestFormTabs(t *testing.T) {
 	a := loadedApp(t)
 	openFormFor(t, a, "peter-epp.dev")
-	alt := func(n string) { a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(n), Alt: true}) }
+	alt := func(n string) { a.Update(altKey(n)) }
 	view := func() string { return ansiStrip(a.formView()) }
 	site := view()
 	for _, want := range []string{"Site", "PHP", "Certificate", "Domain", "Docroot", "Canonical host"} {
@@ -619,11 +617,11 @@ func TestFormTabs(t *testing.T) {
 	}
 	// the tab bar takes left/right, and down enters the tab
 	a.form.setTab(0)
-	a.Update(tea.KeyMsg{Type: tea.KeyRight})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	if a.form.tab != 1 {
 		t.Errorf("right on the tab bar should switch tab, tab=%d", a.form.tab)
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyDown})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if a.form.cur() != stopPHPUpload {
 		t.Errorf("down from the tab bar should enter the tab, at %v", a.form.cur())
 	}

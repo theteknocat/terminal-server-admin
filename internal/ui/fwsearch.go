@@ -3,8 +3,8 @@ package ui
 import (
 	"fmt"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"tsa/internal/firewall"
 )
@@ -42,8 +42,8 @@ func (a *App) startFwSearch() tea.Cmd {
 }
 
 // fwSearchKey handles typing in the search line: the list filters as you type, enter keeps the filter, esc clears it.
-func (a *App) fwSearchKey(m tea.KeyMsg) tea.Cmd {
-	switch m.String() {
+func (a *App) fwSearchKey(m tea.KeyPressMsg) tea.Cmd {
+	switch keyName(m) {
 	case "enter":
 		a.fwSearching = false
 		a.fwIn.Blur()
@@ -53,7 +53,7 @@ func (a *App) fwSearchKey(m tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	var cmd tea.Cmd
-	a.fwIn, cmd = a.fwIn.Update(m)
+	a.fwIn, cmd = a.fwIn.Update(forInput(m))
 	if v := a.fwIn.Value(); v != a.fwQuery {
 		a.fwQuery, a.fwCur, a.fwFollow, a.fwTop = v, 0, true, true
 	}
@@ -71,7 +71,7 @@ func (a *App) fwSearchBar(in int) []string {
 	key := fg(cAccent).Bold(true).Render("/") + " " + fg(cText).Render("search: ")
 	switch {
 	case a.fwSearching:
-		return []string{"  " + key + "[" + pad(a.fwIn.View(), a.fwIn.Width+1) + "]", ""}
+		return []string{"  " + key + "[" + pad(a.fwIn.View(), a.fwIn.Width()+1) + "]", ""}
 	case a.fwQuery != "":
 		return []string{"  " + key + fg(cAmber).Render(a.fwQuery) + fg(cMute).Render("   ") + k("esc") + fg(cMute).Render(" clear"), ""}
 	}

@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/firewall"
 	"tsa/internal/logs"
@@ -132,9 +132,9 @@ func (a *App) bdSkipDisabled() {
 	}
 }
 
-func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) bdKey(msg tea.KeyPressMsg) tea.Cmd {
 	d := a.bd
-	k := msg.String()
+	k := keyName(msg)
 	d.msg = ""
 	blockOff := func(i int) bool { ck, _, _ := a.blockCheck(d.target.Value()); return i == 0 && !ck.ready }
 	if i := accessKey(k, banButtons, d.isButtons(), blockOff); i >= 0 { // a button's letter
@@ -170,7 +170,7 @@ func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		before := d.target.Value()
 		var cmd tea.Cmd
-		d.target, cmd = d.target.Update(msg)
+		d.target, cmd = d.target.Update(forInput(msg))
 		if d.target.Value() != before {
 			d.wideOK = false
 		}
@@ -182,7 +182,7 @@ func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		var cmd tea.Cmd
-		d.note, cmd = d.note.Update(msg)
+		d.note, cmd = d.note.Update(forInput(msg))
 		return cmd
 	case d.isButtons():
 		switch k {
@@ -190,7 +190,7 @@ func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
 			if ck, _, _ := a.blockCheck(d.target.Value()); ck.ready { // Block is disabled until the check passes: Cancel is the only stop
 				d.btn = (d.btn + 1) % 2
 			}
-		case "enter", " ":
+		case "enter", "space":
 			if d.btn == 1 {
 				a.bd = nil
 				return nil
@@ -198,7 +198,7 @@ func (a *App) bdKey(msg tea.KeyMsg) tea.Cmd {
 			return a.bdRun()
 		}
 	default: // a lookup choice: copy it into the address field
-		if k == "enter" || k == " " {
+		if k == "enter" || k == "space" {
 			d.target.SetValue(d.choices[d.at-banChoice0].val)
 			d.wideOK = false
 		}
@@ -358,7 +358,7 @@ func (a *App) bdView() string {
 		return append(l, "")
 	}
 	field := func(stop int, label string, in textinput.Model) string {
-		txt := fg(cFaint).Render(pad(label, 17)) + "[" + pad(in.View(), in.Width) + "]"
+		txt := fg(cFaint).Render(pad(label, 17)) + "[" + pad(in.View(), in.Width()) + "]"
 		if d.at == stop {
 			return tag(stop) + onBg(fg(cAccent).Render("▌ ")+txt, iw, cSelBg)
 		}

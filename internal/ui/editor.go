@@ -1,12 +1,13 @@
 package ui
 
 import (
+	"image/color"
 	"regexp"
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/nginx"
 )
@@ -132,7 +133,7 @@ func (e *editor) edited() {
 	e.errMsg, e.errLine = "", 0
 }
 
-func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) editorKey(msg tea.KeyPressMsg) tea.Cmd {
 	e := a.editor
 	if e.find != nil {
 		if ok, cmd := e.findKey(msg); ok {
@@ -140,7 +141,7 @@ func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 		}
 	}
 	b := &e.b
-	k := msg.String()
+	k := keyName(msg)
 	switch k {
 	case "ctrl+f", "ctrl+r":
 		e.find = newFindBar(k == "ctrl+r")
@@ -212,11 +213,8 @@ func (a *App) editorKey(msg tea.KeyMsg) tea.Cmd {
 		e.edited()
 	default:
 		switch {
-		case msg.Type == tea.KeySpace:
-			b.insert(" ")
-			e.edited()
-		case msg.Type == tea.KeyRunes && !msg.Alt:
-			b.insert(string(msg.Runes)) // a paste may hold newlines
+		case msg.Text != "" && !msg.Mod.Contains(tea.ModAlt):
+			b.insert(msg.Text) // a paste may hold newlines
 			e.edited()
 		}
 	}
@@ -240,7 +238,7 @@ func (a *App) editorView() string {
 			lines = append(lines, "")
 			continue
 		}
-		var bg lipgloss.Color
+		var bg color.Color
 		num, mark := fg(cMute), " "
 		switch {
 		case e.errMsg != "" && i == e.errLine-1:
@@ -254,7 +252,7 @@ func (a *App) editorView() string {
 		}
 		body := renderLine(b.lines[i], e.kind, b.left, textW, cur, e.matchLen(i), bg, curStyle)
 		padSt := lipgloss.NewStyle()
-		if bg != "" {
+		if bg != nil {
 			padSt = padSt.Background(bg)
 			num = num.Background(bg)
 		}

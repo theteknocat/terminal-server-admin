@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,9 +11,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // palette is one colour scheme: every colour the UI uses, in the order of the c* variables in theme.go.
@@ -117,7 +118,7 @@ func setTheme(name string) {
 		}
 	}
 	curTheme = p.name
-	c := func(s string) lipgloss.Color { return lipgloss.Color(s) }
+	c := func(s string) color.Color { return lipgloss.Color(s) }
 	cAccent, cGreen, cAmber, cRed, cPurple, cCyan = c(p.accent), c(p.green), c(p.amber), c(p.red), c(p.purple), c(p.cyan)
 	cMute, cText, cSelBg, cPanel, cTrack, cDark, cDim = c(p.mute), c(p.text), c(p.selBg), c(p.panel), c(p.track), c(p.dark), c(p.dim)
 	cPill, cPillFg, cFaint, cErrBg = c(p.pill), c(p.pillFg), c(p.faint), c(p.errBg)

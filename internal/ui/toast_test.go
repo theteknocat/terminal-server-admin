@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -13,7 +13,7 @@ func TestToastFloatsAndFades(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.note("Writes are disabled in --dry-run / fixture mode")
-	lines := strings.Split(ansi.Strip(a.View()), "\n")
+	lines := strings.Split(ansi.Strip(a.render()), "\n")
 	if len(lines) != a.h {
 		t.Fatalf("screen height %d, want %d", len(lines), a.h)
 	}
@@ -28,11 +28,11 @@ func TestToastFloatsAndFades(t *testing.T) {
 		t.Fatalf("the toast belongs at the top right, not in the footer:\n%s\n---\n%s", top, foot)
 	}
 	a.tick += 40
-	if strings.Contains(ansi.Strip(a.View()), "Writes are disabled") {
+	if strings.Contains(ansi.Strip(a.render()), "Writes are disabled") {
 		t.Fatal("the toast should have gone by itself")
 	}
 	a.alert("Can't open x.conf", "permission denied")
-	if a.modal == nil || !strings.Contains(ansi.Strip(a.View()), "permission denied") {
+	if a.modal == nil || !strings.Contains(ansi.Strip(a.render()), "permission denied") {
 		t.Fatal("an error is a dialog")
 	}
 }

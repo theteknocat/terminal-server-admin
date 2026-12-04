@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/certs"
 	"tsa/internal/nginx"
@@ -159,9 +159,9 @@ func (a *App) closeNewSite(confirm bool) {
 	a.ns = nil
 }
 
-func (a *App) newSiteKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) newSiteKey(msg tea.KeyPressMsg) tea.Cmd {
 	n := a.ns
-	k := msg.String()
+	k := keyName(msg)
 	n.msg = ""
 	if i := accessKey(k, newButtons, n.cur() == stopButtons, nil); i >= 0 { // a button's letter
 		if i == 0 {
@@ -192,7 +192,7 @@ func (a *App) newSiteKey(msg tea.KeyMsg) tea.Cmd {
 		in := map[stop]*textinput.Model{stopDomain: &n.domain, stopDocroot: &n.docroot}[c]
 		var cmd tea.Cmd
 		before := in.Value()
-		*in, cmd = in.Update(msg)
+		*in, cmd = in.Update(forInput(msg))
 		if c == stopDocroot && in.Value() != before {
 			n.docTouched = in.Value() != ""
 		}
@@ -206,11 +206,11 @@ func (a *App) newSiteKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		return cmd
 	case stopCanon0, stopCanon1, stopCanon2:
-		if k == " " || k == "enter" {
+		if k == "space" || k == "enter" {
 			n.canon = int(c - stopCanon0)
 		}
 	case stopType0, stopType1, stopType2, stopType3, stopType4:
-		if k == " " || k == "enter" {
+		if k == "space" || k == "enter" {
 			n.typ = int(c - stopType0)
 		}
 	case stopButtons:
@@ -219,7 +219,7 @@ func (a *App) newSiteKey(msg tea.KeyMsg) tea.Cmd {
 			n.btn = max(0, n.btn-1)
 		case "right", "l":
 			n.btn = min(len(newButtons)-1, n.btn+1)
-		case "enter", " ":
+		case "enter", "space":
 			if n.btn == 0 {
 				return a.newSiteReview()
 			}

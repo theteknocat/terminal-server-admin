@@ -2,18 +2,19 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/sample"
 )
 
-func daysColor(d int) lipgloss.Color {
+func daysColor(d int) color.Color {
 	switch {
 	case d < 14:
 		return cRed
@@ -262,8 +263,8 @@ func typeCell(t string, nerd bool) string {
 	if icon == "" {
 		icon = "?"
 	}
-	c := map[string]lipgloss.Color{"static": cAccent, "php": cPurple, "proxy": cCyan, "redirect": cAmber}[t]
-	if c == "" {
+	c := map[string]color.Color{"static": cAccent, "php": cPurple, "proxy": cCyan, "redirect": cAmber}[t]
+	if c == nil {
 		c = cMute
 	}
 	return fg(c).Render(icon + " " + t)

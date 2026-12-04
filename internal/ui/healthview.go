@@ -2,14 +2,15 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/logs"
@@ -49,7 +50,7 @@ type healthView struct {
 
 type hSeries struct {
 	label string
-	col   lipgloss.Color
+	col   color.Color
 	pick  func(sample.Row) (float64, bool)
 	sar   func(sample.SarPoint) float64 // set instead of pick for the series that come from sysstat
 	agg   func(a, b float64) float64
@@ -329,7 +330,7 @@ func (hv *healthView) pairs(s hSeries) (ts []int64, vs []float64) {
 
 // bigSpark draws a graph h text rows tall and one cell per two buckets (braille: 4 dot levels per row).
 // A bucket with data always shows at least its bottom dot; a bucket without shows nothing. The cell at cur is highlighted.
-func bigSpark(vals []float64, has []bool, top float64, cells, h, cur int, col lipgloss.Color) []string {
+func bigSpark(vals []float64, has []bool, top float64, cells, h, cur int, col color.Color) []string {
 	left, right := [4]rune{0x40, 0x04, 0x02, 0x01}, [4]rune{0x80, 0x20, 0x10, 0x08}
 	level := func(k int) int {
 		if k >= len(vals) || !has[k] {

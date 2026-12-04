@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -31,14 +31,14 @@ func TestOutputOverEditor(t *testing.T) {
 		t.Fatal("no editor")
 	}
 	text := a.editor.value()
-	enter := func() { a.Update(tea.KeyMsg{Type: tea.KeyEnter}) }
+	enter := func() { a.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) }
 
 	a.job = &job{title: "Save x", lines: []string{"$ x"}, running: true, progress: true}
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Show details") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "Show details") {
 		t.Fatal("the progress dialog is hidden behind the editor")
 	}
 	enter() // Show details
-	if v := ansi.Strip(a.View()); !a.showLog || !strings.Contains(v, "Output · Save x") {
+	if v := ansi.Strip(a.render()); !a.showLog || !strings.Contains(v, "Output · Save x") {
 		t.Fatalf("show details: showLog=%v", a.showLog)
 	}
 	a.job.running, a.job.err = false, errors.New("boom") // failed: the editor stays

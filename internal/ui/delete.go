@@ -3,9 +3,9 @@ package ui
 import (
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/nginx"
 )
@@ -114,9 +114,9 @@ func (a *App) openDelete() tea.Cmd {
 	return nil
 }
 
-func (a *App) ddKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) ddKey(msg tea.KeyPressMsg) tea.Cmd {
 	d := a.dd
-	k := msg.String()
+	k := keyName(msg)
 	d.msg = ""
 	if i := accessKey(k, delButtonNames, d.cur() == delButtons, func(i int) bool { return i == 0 && !d.confirmed() }); i >= 0 { // a button's letter
 		if i == 0 {
@@ -140,7 +140,7 @@ func (a *App) ddKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	switch d.cur() {
 	case delFiles:
-		if k == " " || k == "enter" {
+		if k == "space" || k == "enter" {
 			d.files = !d.files
 		}
 	case delConfirm:
@@ -150,7 +150,7 @@ func (a *App) ddKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		var cmd tea.Cmd
-		d.in, cmd = d.in.Update(msg)
+		d.in, cmd = d.in.Update(forInput(msg))
 		return cmd
 	case delButtons:
 		switch k {
@@ -158,7 +158,7 @@ func (a *App) ddKey(msg tea.KeyMsg) tea.Cmd {
 			d.btn = (d.btn + 1) % 2
 		case "right", "l":
 			d.btn = (d.btn + 1) % 2
-		case "enter", " ":
+		case "enter", "space":
 			if d.btn == 1 {
 				a.dd = nil
 				return nil
@@ -260,7 +260,7 @@ func (a *App) ddView() string {
 		}
 		l = append(l, rowAt(delFiles, box+" Also delete its files ("+d.dir+")"))
 	}
-	l = append(l, "", rowAt(delConfirm, fg(cFaint).Render("Type ")+fg(cAmber).Bold(true).Render(d.expect())+fg(cFaint).Render(" to confirm  ")+"["+pad(d.in.View(), d.in.Width)+"]"))
+	l = append(l, "", rowAt(delConfirm, fg(cFaint).Render("Type ")+fg(cAmber).Bold(true).Render(d.expect())+fg(cFaint).Render(" to confirm  ")+"["+pad(d.in.View(), d.in.Width())+"]"))
 	sel := -1
 	if d.cur() == delButtons {
 		sel = d.btn

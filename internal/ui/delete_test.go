@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -17,7 +17,7 @@ func TestDeleteSiteDialogAndFlow(t *testing.T) {
 	if a.dd == nil {
 		t.Fatal("D should open the delete dialog")
 	}
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, want := range []string{"Delete misc.peter-epp.dev", "will be DELETED", "will NOT be deleted", "Also delete its files", "log files"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("dialog should say %q:\n%s", want, v)
@@ -34,7 +34,7 @@ func TestDeleteSiteDialogAndFlow(t *testing.T) {
 	a.dd.at = 0
 	a.dd.focus()
 	press(a, " ")
-	v = ansi.Strip(a.View())
+	v = ansi.Strip(a.render())
 	if !a.dd.files || !strings.Contains(v, "WILL be deleted") || strings.Contains(v, "will NOT be deleted") || a.dd.expect() != "misc" {
 		t.Errorf("with files ticked the dialog must say so and ask for the folder name (%q):\n%s", a.dd.expect(), v)
 	}
@@ -42,7 +42,7 @@ func TestDeleteSiteDialogAndFlow(t *testing.T) {
 	a.dd.at = 1
 	a.dd.focus()
 	for _, r := range "misc.peter-epp.dev" {
-		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		a.Update(typed(string(r)))
 	}
 	if !a.dd.confirmed() {
 		t.Fatal("typing the domain confirms")
@@ -50,7 +50,7 @@ func TestDeleteSiteDialogAndFlow(t *testing.T) {
 	a.dd.at = len(a.dd.order) - 1
 	a.dd.btn = 0
 	n := len(a.rows)
-	cmd := a.ddKey(tea.KeyMsg{Type: tea.KeyEnter})
+	cmd := a.ddKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drive(a, cmd)
 	if a.dd != nil || len(a.rows) != n-1 || siteIdx(a, "misc.peter-epp.dev") >= 0 && a.rows[siteIdx(a, "misc.peter-epp.dev")].Domain == "misc.peter-epp.dev" {
 		t.Errorf("the site should be gone (demo): %d -> %d rows", n, len(a.rows))
@@ -70,7 +70,7 @@ func TestDeleteSiteGuards(t *testing.T) {
 	if a.dd.dir != "" || !strings.Contains(a.dd.dirNote, "also used by") {
 		t.Errorf("a shared docroot must not offer file deletion: dir %q note %q", a.dd.dir, a.dd.dirNote)
 	}
-	if v := ansi.Strip(a.View()); strings.Contains(v, "Also delete its files") || !strings.Contains(v, "will NOT be deleted") {
+	if v := ansi.Strip(a.render()); strings.Contains(v, "Also delete its files") || !strings.Contains(v, "will NOT be deleted") {
 		t.Errorf("no files checkbox, and the files note stays:\n%s", v)
 	}
 	press(a, "esc")

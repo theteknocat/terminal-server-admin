@@ -10,9 +10,9 @@ import (
 	"syscall"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"tsa/internal/db"
 	"tsa/internal/nginx"
@@ -35,7 +35,7 @@ func main() {
 	instSmp := flag.Bool("install-sample", false, "install and start the systemd timer that runs --sample every minute")
 	rmSmp := flag.Bool("remove-sample", false, "stop and remove that timer (collected samples stay)")
 	flag.Parse()
-	applyColor(*color)
+	opts := applyColor(*color)
 	ui.Version = version
 	if *ver {
 		fmt.Println("tsa", version)
@@ -113,7 +113,7 @@ func main() {
 		}
 		return
 	}
-	if _, err := tea.NewProgram(ui.NewApp(ui.Opts{Root: *root, DryRun: *dry, Demo: *demo}), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
+	if _, err := tea.NewProgram(ui.NewApp(ui.Opts{Root: *root, DryRun: *dry, Demo: *demo}), opts...).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -122,18 +122,19 @@ func main() {
 // applyColor picks the colour depth. SSH rarely forwards COLORTERM, so auto-detection under-reports
 // truecolor and the palette gets crushed into 256 colours; xterm-256color-class terminals are
 // treated as truecolor unless told otherwise.
-func applyColor(mode string) {
+func applyColor(mode string) []tea.ProgramOption {
+	force := func(p colorprofile.Profile) []tea.ProgramOption { return []tea.ProgramOption{tea.WithColorProfile(p)} }
 	switch mode {
 	case "truecolor":
-		lipgloss.SetColorProfile(termenv.TrueColor)
+		return force(colorprofile.TrueColor)
 	case "256":
-		lipgloss.SetColorProfile(termenv.ANSI256)
-	default:
-		t := os.Getenv("TERM")
-		ct := os.Getenv("COLORTERM")
-		if ct == "truecolor" || ct == "24bit" || t == "xterm-256color" || t == "xterm-kitty" || t == "alacritty" ||
-			strings.HasSuffix(t, "-direct") || strings.HasPrefix(t, "foot") || strings.HasPrefix(t, "wezterm") {
-			lipgloss.SetColorProfile(termenv.TrueColor)
-		}
+		return force(colorprofile.ANSI256)
 	}
+	t := os.Getenv("TERM")
+	ct := os.Getenv("COLORTERM")
+	if ct == "truecolor" || ct == "24bit" || t == "xterm-256color" || t == "xterm-kitty" || t == "alacritty" ||
+		strings.HasSuffix(t, "-direct") || strings.HasPrefix(t, "foot") || strings.HasPrefix(t, "wezterm") {
+		return force(colorprofile.TrueColor)
+	}
+	return nil
 }

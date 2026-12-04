@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // Dialog buttons carry their keyboard shortcut in the label: one letter is drawn in its own colour (bold amber, inverted

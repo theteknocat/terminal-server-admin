@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -22,41 +22,41 @@ func TestDatabasesScreen(t *testing.T) {
 		}
 		a.Update(cmd())
 		checkFrame(t, a, "databases")
-		v := ansi.Strip(a.View())
+		v := ansi.Strip(a.render())
 		if !strings.Contains(v, "marina") || strings.Contains(v, "Reading databases") {
 			t.Fatalf("demo databases not shown:\n%s", v)
 		}
 		if strings.Contains(v, "monthly") && !strings.Contains(v, "shown") {
 			t.Fatal("the long list should be cut to a window")
 		}
-		a.Update(tea.KeyMsg{Type: tea.KeyEnter})
-		a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 		if a.dbPane != 0 || a.focus != focusContent {
 			t.Fatal("esc from the backups should go back to the databases, not the menu")
 		}
-		a.Update(tea.KeyMsg{Type: tea.KeyTab})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 		if a.dbPane != 1 {
 			t.Fatal("tab should move to the backups")
 		}
-		a.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
-		a.Update(tea.KeyMsg{Type: tea.KeyTab})
-		a.Update(tea.KeyMsg{Type: tea.KeyLeft})
-		a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if a.dbPane != 1 {
 			t.Fatal("enter should open the backups")
 		}
 		for i := 0; i < 25; i++ {
-			a.Update(tea.KeyMsg{Type: tea.KeyDown})
+			a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		}
 		checkFrame(t, a, "databases scrolled")
-		a.Update(tea.KeyMsg{Type: tea.KeyEsc})
-		a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 		if a.focus != focusMenu {
 			t.Fatal("a second esc should reach the menu")
 		}
 		a.focus = focusContent
 		a.dbPane = 1
-		if v = ansi.Strip(a.View()); !strings.Contains(v, "monthly") {
+		if v = ansi.Strip(a.render()); !strings.Contains(v, "monthly") {
 			t.Fatalf("scrolling did not reach the last backups:\n%s", v)
 		}
 	}
@@ -69,16 +69,16 @@ func TestDatabaseLinks(t *testing.T) {
 	a.section, a.focus = secDatabases, focusContent
 	a.Update(a.ensureDatabases()())
 	for a.dbs.DBs[a.dbCur].Name != "scratch" {
-		a.Update(tea.KeyMsg{Type: tea.KeyDown})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	a.Update(typed("s"))
 	if a.picker == nil {
 		t.Fatal("s should open the site picker")
 	}
 	for !strings.HasSuffix(a.picker.items[a.picker.sel], "misc.peter-epp.dev") {
-		a.Update(tea.KeyMsg{Type: tea.KeyDown})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	}
-	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drive(a, cmd)
 	if got := a.dbs.Links.SitesOf("misc.peter-epp.dev"); len(got) != 1 || got[0] != "scratch" {
 		t.Fatalf("link not saved: %v", got)
@@ -88,21 +88,21 @@ func TestDatabaseLinks(t *testing.T) {
 	for a.rows[a.siteCur].Domain != "misc.peter-epp.dev" {
 		a.siteCur++
 	}
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "scratch (backup none)") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "scratch (backup none)") {
 		t.Fatalf("Sites detail should show the linked database:\n%s", v)
 	}
 	// and back from the Sites screen: d lists the databases, scratch ticked; enter unlinks it
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
+	a.Update(typed("d"))
 	if a.picker == nil {
 		t.Fatal("d should open the database picker")
 	}
 	for !strings.HasSuffix(a.picker.items[a.picker.sel], "scratch") {
-		a.Update(tea.KeyMsg{Type: tea.KeyDown})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	if !strings.HasPrefix(a.picker.items[a.picker.sel], "✔") {
 		t.Fatal("scratch should be ticked")
 	}
-	_, cmd = a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd = a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drive(a, cmd)
 	if len(a.dbs.Links.SitesOf("misc.peter-epp.dev")) != 0 {
 		t.Fatal("unlink from the Sites screen not saved")
@@ -116,7 +116,7 @@ func TestPickerLongName(t *testing.T) {
 	long := strings.Repeat("very-long-database-name-", 4)
 	a.picker = &picker{title: "Link database", lead: "Select site for", name: long, enter: "link/unlink", items: []string{"  " + long, "  short"}}
 	checkFrame(t, a, "picker long name")
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, want := range []string{"Link database", "Select site for", "…", "↵ link/unlink", "esc cancel"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
@@ -130,27 +130,27 @@ func TestCreateDatabase(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.section, a.focus = secDatabases, focusContent
 	a.Update(a.ensureDatabases()())
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	a.Update(typed("n"))
 	if a.modal == nil || len(a.modal.inputs) != 2 {
 		t.Fatal("n should open the new database dialog")
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("marina")})
+	a.Update(typed("marina"))
 	if r := a.modal.live(); r.ready {
 		t.Fatal("an existing database name must be refused")
 	}
 	for range "marina" {
-		a.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("shop")})
+	a.Update(typed("shop"))
 	checkFrame(t, a, "new database")
-	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if a.modal == nil || !strings.Contains(a.modal.title, "shop") {
 		t.Fatal("Next should show the SQL review")
 	}
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "GRANT ALL PRIVILEGES ON `shop`.*") || !strings.Contains(v, "••••••") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "GRANT ALL PRIVILEGES ON `shop`.*") || !strings.Contains(v, "••••••") {
 		t.Fatalf("review should show the masked SQL:\n%s", v)
 	}
-	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drive(a, cmd)
 	if a.modal == nil || a.modal.title != "Database created" {
 		t.Fatalf("password dialog not shown: %+v", a.modal)
@@ -168,7 +168,7 @@ func TestCreateDatabase(t *testing.T) {
 		t.Fatal("the password must never be in the job output")
 	}
 	checkFrame(t, a, "password")
-	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if a.dbs.DBs[0].Name != "shop" {
 		t.Fatal("the new database should be listed")
 	}
@@ -185,12 +185,12 @@ func TestDeleteDatabase(t *testing.T) {
 		}
 	}
 	key := func(s string) tea.Cmd {
-		var m tea.KeyMsg
+		var m tea.KeyPressMsg
 		switch s {
 		case "tab", "right", "enter", "esc", "space":
-			m = map[string]tea.KeyMsg{"tab": {Type: tea.KeyTab}, "right": {Type: tea.KeyRight}, "enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc}, "space": spaceKey}[s]
+			m = map[string]tea.KeyPressMsg{"tab": {Code: tea.KeyTab}, "right": {Code: tea.KeyRight}, "enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEsc}, "space": spaceKey}[s]
 		default:
-			m = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+			m = typed(s)
 		}
 		_, cmd := a.Update(m)
 		return cmd
@@ -201,7 +201,7 @@ func TestDeleteDatabase(t *testing.T) {
 		t.Fatal("D should open the delete dialog")
 	}
 	checkFrame(t, a, "delete database")
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, want := range []string{"341 tables", "kennel.example.com (the link is removed)", "lechien@127.0.0.1", "Also delete its backups", "Backup and delete", "Delete only"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
@@ -210,7 +210,7 @@ func TestDeleteDatabase(t *testing.T) {
 	key("esc")
 	pick("scratch")
 	key("D")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "empty (no tables)") && !strings.Contains(v, "3 tables") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "empty (no tables)") && !strings.Contains(v, "3 tables") {
 		t.Fatalf("contents line missing:\n%s", v)
 	}
 	key("tab") // to the buttons without typing: nothing may run
@@ -232,7 +232,7 @@ func TestDeleteDatabase(t *testing.T) {
 	}
 	pick("prairie") // an orphan set: only its backups go
 	key("D")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Delete the backups of prairie") || strings.Contains(v, "Backup and delete") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "Delete the backups of prairie") || strings.Contains(v, "Backup and delete") {
 		t.Fatalf("orphan dialog:\n%s", v)
 	}
 }
@@ -243,15 +243,15 @@ func TestDownloadAndSiteExport(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.section, a.focus = secDatabases, focusContent
 	a.Update(a.ensureDatabases()())
-	a.Update(tea.KeyMsg{Type: tea.KeyTab})
-	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if a.modal == nil || a.modal.title != "Download backup" {
 		t.Fatal("enter on a backup should offer the download")
 	}
 	checkFrame(t, a, "download")
-	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drive(a, cmd)
-	if a.modal == nil || a.modal.title != "Ready to download" || !strings.Contains(ansi.Strip(a.View()), "scp ") {
+	if a.modal == nil || a.modal.title != "Ready to download" || !strings.Contains(ansi.Strip(a.render()), "scp ") {
 		t.Fatalf("scp command not shown: %+v", a.modal)
 	}
 	a.modal = nil
@@ -259,7 +259,7 @@ func TestDownloadAndSiteExport(t *testing.T) {
 	for a.rows[a.siteCur].Domain != "marina.example.com" {
 		a.siteCur++
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
+	a.Update(typed("e"))
 	if a.modal == nil || a.modal.title != "Export marina?" {
 		t.Fatalf("Sites e: %+v", a.modal)
 	}
@@ -271,8 +271,8 @@ func TestExportImport(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.section, a.focus = secDatabases, focusContent
 	a.Update(a.ensureDatabases()())
-	runes := func(s string) tea.Cmd { _, c := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}); return c }
-	enter := func() tea.Cmd { _, c := a.Update(tea.KeyMsg{Type: tea.KeyEnter}); return c }
+	runes := func(s string) tea.Cmd { _, c := a.Update(typed(s)); return c }
+	enter := func() tea.Cmd { _, c := a.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); return c }
 	runes("e")
 	if a.modal == nil || a.modal.title != "Export marina?" {
 		t.Fatalf("e: %+v", a.modal)
@@ -291,14 +291,14 @@ func TestExportImport(t *testing.T) {
 		t.Fatalf("import dialog: %+v", a.modal)
 	}
 	checkFrame(t, a, "import")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Replaces everything in marina") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "Replaces everything in marina") {
 		t.Fatalf("must say what it replaces:\n%s", v)
 	}
 	if cmd := enter(); cmd != nil || a.job != nil && strings.HasPrefix(a.job.title, "Import") {
 		t.Fatal("must not import before the name is typed")
 	}
 	if a.modal == nil {
-		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("i")})
+		a.Update(typed("i"))
 		enter()
 	}
 	runes("marina")
@@ -308,9 +308,9 @@ func TestExportImport(t *testing.T) {
 	}
 	// i on a selected backup restores it (first close the finished job's progress dialog)
 	for i := 0; a.progressUp() && i < 3; i++ {
-		a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyTab})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	runes("i")
 	if a.modal == nil || !strings.Contains(strings.Join(a.modal.body, " "), "From: tsa ") && !strings.Contains(strings.Join(a.modal.body, " "), "From: daily ") {
 		t.Fatalf("restore dialog: %+v", a.modal)

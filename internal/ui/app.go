@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/certs"
@@ -490,31 +490,33 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.onEdited(m)
 	case tea.MouseMsg:
 		return a, tea.Batch(a.onMouse(m), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases(), a.ensurePHP())
-	case tea.KeyMsg:
-		if m.String() == "f1" && a.modal == nil && a.pager == nil {
+	case tea.PasteMsg: // goes the way of typing, under a name no shortcut has
+		return a.Update(tea.KeyPressMsg{Code: pasteCode, Text: m.Content})
+	case tea.KeyPressMsg:
+		if keyName(m) == "f1" && a.modal == nil && a.pager == nil {
 			a.openHelp()
 			return a, nil
 		}
 		if md := a.modal; md != nil && len(md.inputs) > 0 {
-			switch m.String() {
+			switch keyName(m) {
 			case "esc", "enter", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c":
 			default: // anything else is typing, unless the buttons have the keyboard or it is a button's alt+letter
-				if !md.onBtn && accessKey(m.String(), md.buttons, false, md.disabled) < 0 {
-					md.inputs[md.at], _ = md.inputs[md.at].Update(m)
+				if !md.onBtn && accessKey(keyName(m), md.buttons, false, md.disabled) < 0 {
+					md.inputs[md.at], _ = md.inputs[md.at].Update(forInput(m))
 					return a, nil
 				}
 			}
 		}
 		// the output and progress overlays sit above every dialog (a manual edit keeps its editor open while saving)
-		if a.modal == nil && a.pager == nil && !a.showLog && !a.progressUp() && m.String() != "ctrl+c" {
+		if a.modal == nil && a.pager == nil && !a.showLog && !a.progressUp() && keyName(m) != "ctrl+c" {
 			if a.ns != nil {
 				return a, a.newSiteKey(m)
 			}
 			if a.sd != nil {
-				return a, a.setupKey(m.String())
+				return a, a.setupKey(keyName(m))
 			}
 			if a.hv != nil {
-				return a, a.healthKey(m.String())
+				return a, a.healthKey(keyName(m))
 			}
 			if a.bd != nil {
 				return a, a.bdKey(m)
@@ -541,9 +543,28 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, a.logsSearchKey(m)
 			}
 		}
-		return a, tea.Batch(a.onKey(m.String()), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases(), a.ensurePHP())
+		return a, tea.Batch(a.onKey(keyName(m)), a.ensureLogs(), a.ensureFirewall(), a.ensureDatabases(), a.ensurePHP())
 	}
 	return a, nil
+}
+
+// pasteCode marks pasted text travelling as a key press.
+const pasteCode rune = 0x10FFFF
+
+// keyName is the key's name for matching shortcuts; pasted text never matches one, whatever it spells.
+func keyName(m tea.KeyPressMsg) string {
+	if m.Code == pasteCode {
+		return "paste"
+	}
+	return m.String()
+}
+
+// forInput is the message a text input should see: pasted text as a paste again.
+func forInput(m tea.KeyPressMsg) tea.Msg {
+	if m.Code == pasteCode {
+		return tea.PasteMsg{Content: m.Text}
+	}
+	return m
 }
 
 func (a *App) busy() bool { return a.job != nil && a.job.running }
@@ -656,7 +677,7 @@ func (a *App) onKey(k string) tea.Cmd {
 		case "r":
 			a.rowsReady = false
 			return a.loadVhosts()
-		case " ":
+		case "space":
 			a.askToggle()
 		case "enter":
 			return a.openForm()
@@ -1083,7 +1104,7 @@ func (a *App) logKey(k string) {
 		cur++
 	case "pgup", "alt+up":
 		cur -= a.logRows()
-	case "pgdown", " ", "alt+down":
+	case "pgdown", "space", "alt+down":
 		cur += a.logRows()
 	case "g", "home", "alt+left":
 		cur = 0

@@ -3,7 +3,7 @@ package ui
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // nerdIcons are Nerd Font glyphs for the menu sections, in the order of `sections`: dashboard, globe, lock, PHP, list, shield, database.

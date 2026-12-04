@@ -3,8 +3,8 @@ package ui
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // stepMark starts a line of a job's output that names the step now starting ("▸ Issuing the certificate"). The progress
@@ -41,7 +41,7 @@ func (a *App) progressKey(k string) tea.Cmd {
 		if finished {
 			j.sel = 1 - j.sel
 		}
-	case "enter", " ":
+	case "enter", "space":
 		if !finished || j.sel == 0 {
 			a.showLog, a.follow = true, true
 		} else {

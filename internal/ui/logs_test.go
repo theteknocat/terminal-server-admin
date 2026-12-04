@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/logs"
@@ -71,7 +71,7 @@ func TestLogsScreenLayout(t *testing.T) {
 		a.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 		checkFrame(t, a, "logs")
 	}
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, want := range []string{"access", "error", "live", "search"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("filter bar should mention %q", want)
@@ -156,7 +156,7 @@ func TestLogsFilters(t *testing.T) {
 	a.onKey("c")
 	a.onKey("/") // search box: typing goes to the input, not the shortcuts
 	for _, r := range "wp-login" {
-		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		a.Update(typed(string(r)))
 	}
 	if !lg.searching || len(lg.view) == 0 || len(lg.view) >= total {
 		t.Fatalf("search should narrow the list: searching=%v %d of %d", lg.searching, len(lg.view), total)
@@ -166,12 +166,12 @@ func TestLogsFilters(t *testing.T) {
 			t.Fatal("every shown row should match the search")
 		}
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if lg.searching || lg.search != "wp-login" {
 		t.Error("enter keeps the filter and leaves the box")
 	}
 	a.onKey("/")
-	a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if lg.search != "" || len(lg.view) != total {
 		t.Error("esc clears the search")
 	}
@@ -280,11 +280,11 @@ func TestTwoLines(t *testing.T) {
 func TestLogsHostBanner(t *testing.T) {
 	now := time.Now()
 	a := openLogs(t, &fakeFeed{load: []logs.Entry{acc(now, "", "/", 200)}})
-	if !strings.Contains(ansi.Strip(a.View()), "no site yet") {
+	if !strings.Contains(ansi.Strip(a.render()), "no site yet") {
 		t.Error("access lines without a site should offer the log_format fix")
 	}
 	a.onKey("S")
-	if a.sd == nil || !strings.Contains(ansi.Strip(a.View()), "Record more in the nginx access log") {
+	if a.sd == nil || !strings.Contains(ansi.Strip(a.render()), "Record more in the nginx access log") {
 		t.Fatalf("S should open the setup dialog listing the log format change: %+v", a.sd)
 	}
 	a.onKey("esc")
@@ -344,7 +344,7 @@ func TestIsIdle(t *testing.T) {
 func TestLogsAltArrowNavigation(t *testing.T) {
 	a := openLogs(t, nil)
 	lg := a.lg
-	key := func(t tea.KeyType) { a.Update(tea.KeyMsg{Type: t, Alt: true}) }
+	key := func(t rune) { a.Update(tea.KeyPressMsg{Code: t, Mod: tea.ModAlt}) }
 	key(tea.KeyRight)
 	if lg.cur != len(lg.view)-1 {
 		t.Fatalf("alt+right should reach the oldest entry, cur=%d", lg.cur)
@@ -447,7 +447,7 @@ func TestLogsPageInAsYouScroll(t *testing.T) {
 	if cmd == nil || !lg.paging {
 		t.Fatal("reaching the end of what is loaded should fetch the next page")
 	}
-	if !strings.Contains(ansi.Strip(a.View()), "loading older") {
+	if !strings.Contains(ansi.Strip(a.render()), "loading older") {
 		t.Error("a loading note should show while the page is fetched")
 	}
 	drain(a, cmd)
@@ -464,7 +464,7 @@ func TestLogsPageInAsYouScroll(t *testing.T) {
 	if len(lg.all) != 700 || lg.more {
 		t.Errorf("all 700 should end up loaded, got %d more %v", len(lg.all), lg.more)
 	}
-	if !strings.Contains(ansi.Strip(a.View()), "start of the logs") {
+	if !strings.Contains(ansi.Strip(a.render()), "start of the logs") {
 		t.Error("the end of the logs should be marked")
 	}
 }
@@ -509,7 +509,7 @@ func TestLogsHeaderShowsRangeOfTotal(t *testing.T) {
 	if lg.tally == nil {
 		t.Fatal("the total should be counted once the first page is in")
 	}
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, line := range strings.Split(v, "\n") {
 		if strings.Contains(line, "of 700") {
 			body := strings.TrimRight(strings.TrimSuffix(strings.TrimSpace(line), "│"), " ")
@@ -565,26 +565,26 @@ func TestLogsServerWideLogsInThePicker(t *testing.T) {
 	}
 
 	pick("(php-fpm)")
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	if !strings.Contains(v, "pm.max_children") || !strings.Contains(v, "ready to handle") || !strings.Contains(v, "notices") {
 		t.Errorf("php-fpm view should list its entries and offer the notices toggle:\n%s", v)
 	}
 	a.onKey("d") // hide notices
-	if v = ansi.Strip(a.View()); strings.Contains(v, "ready to handle") || !strings.Contains(v, "1-1 of 1") {
+	if v = ansi.Strip(a.render()); strings.Contains(v, "ready to handle") || !strings.Contains(v, "1-1 of 1") {
 		t.Errorf("d should hide the notices and the range follow:\n%s", v)
 	}
 
 	pick("(certbot)")
-	v = ansi.Strip(a.View())
+	v = ansi.Strip(a.render())
 	if !strings.Contains(v, "Failed to renew") || strings.Contains(v, "certbot version") {
 		t.Errorf("certbot starts without its debug lines:\n%s", v)
 	}
 	a.onKey("d")
-	if v = ansi.Strip(a.View()); !strings.Contains(v, "certbot version") {
+	if v = ansi.Strip(a.render()); !strings.Contains(v, "certbot version") {
 		t.Error("d should bring the debug lines back")
 	}
 	pick(siteOther) // the demo vhosts don't include a.dev
-	if v = ansi.Strip(a.View()); !strings.Contains(v, "GET /") || !strings.Contains(v, "444") {
+	if v = ansi.Strip(a.render()); !strings.Contains(v, "GET /") || !strings.Contains(v, "444") {
 		t.Errorf("switching back restores the nginx filters:\n%s", v)
 	}
 }
@@ -602,12 +602,12 @@ func TestLogsRowsTakeTwoLinesOnlyWhenNeeded(t *testing.T) {
 	a := openLogs(t, &fakeFeed{load: es})
 	a.Update(tea.WindowSizeMsg{Width: 130, Height: 40})
 	lg := a.lg
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	if lg.vis <= (40-4-4-3)/2 || !strings.Contains(v, "short 119") || !strings.Contains(v, "short 118") {
 		t.Errorf("one-line entries should pack closer: %d entries on screen\n%s", lg.vis, v)
 	}
 	lg.move(len(lg.view) - 1)
-	v = ansi.Strip(a.View())
+	v = ansi.Strip(a.render())
 	if !strings.Contains(v, "short 1\n") && !strings.Contains(v, "short 1 ") {
 		t.Errorf("the last entry must be on screen after End:\n%s", v)
 	}
@@ -616,7 +616,7 @@ func TestLogsRowsTakeTwoLinesOnlyWhenNeeded(t *testing.T) {
 	}
 	for i := 0; i < 40; i++ { // walking down and up never loses the cursor
 		lg.move(lg.cur + 1)
-		a.View()
+		a.render()
 		if lg.cur < lg.top || lg.cur >= lg.top+lg.vis {
 			t.Fatalf("cursor %d outside the drawn entries %d..%d", lg.cur, lg.top, lg.top+lg.vis)
 		}
@@ -635,7 +635,7 @@ func TestLogsServerWideViewsHaveNoClientColumn(t *testing.T) {
 	drain(a, a.ensureLogs())
 	a.lg.site = "(php-fpm)"
 	drain(a, a.openSite())
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	if strings.Contains(v, "CLIENT") || !strings.Contains(v, "WARNING"[:0]+"[pool www] indented message") {
 		t.Errorf("no client column, and message whitespace trimmed:\n%s", v)
 	}
@@ -657,7 +657,7 @@ func TestLogsLevelNamesFitTheStatusColumn(t *testing.T) {
 	a.lg.site = "(php-fpm)"
 	drain(a, a.openSite())
 	col := -1
-	for _, line := range strings.Split(ansi.Strip(a.View()), "\n") {
+	for _, line := range strings.Split(ansi.Strip(a.render()), "\n") {
 		for _, m := range []string{"first message", "second message", "third message"} {
 			if i := strings.Index(line, m); i >= 0 {
 				i = len([]rune(line[:i])) // columns, not bytes: the selected row's marker is a wide character
@@ -671,7 +671,7 @@ func TestLogsLevelNamesFitTheStatusColumn(t *testing.T) {
 	if col < 0 {
 		t.Fatal("no messages on screen")
 	}
-	if v := ansi.Strip(a.View()); !regexp.MustCompile(`warn +first`).MatchString(v) || strings.Contains(v, "warning") {
+	if v := ansi.Strip(a.render()); !regexp.MustCompile(`warn +first`).MatchString(v) || strings.Contains(v, "warning") {
 		t.Error("the level shows as warn so it fits the six-column status field")
 	}
 }

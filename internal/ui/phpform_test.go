@@ -5,32 +5,32 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 func press(a *App, keys ...string) {
 	for _, k := range keys {
-		var m tea.KeyMsg
+		var m tea.KeyPressMsg
 		switch k {
 		case "enter":
-			m = tea.KeyMsg{Type: tea.KeyEnter}
+			m = tea.KeyPressMsg{Code: tea.KeyEnter}
 		case "tab":
-			m = tea.KeyMsg{Type: tea.KeyTab}
+			m = tea.KeyPressMsg{Code: tea.KeyTab}
 		case "down":
-			m = tea.KeyMsg{Type: tea.KeyDown}
+			m = tea.KeyPressMsg{Code: tea.KeyDown}
 		case "ctrl+s":
-			m = tea.KeyMsg{Type: tea.KeyCtrlS}
+			m = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
 		case "ctrl+f":
-			m = tea.KeyMsg{Type: tea.KeyCtrlF}
+			m = tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}
 		case "ctrl+r":
-			m = tea.KeyMsg{Type: tea.KeyCtrlR}
+			m = tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}
 		case "ctrl+a":
-			m = tea.KeyMsg{Type: tea.KeyCtrlA}
+			m = tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl}
 		case "backspace":
-			m = tea.KeyMsg{Type: tea.KeyBackspace}
+			m = tea.KeyPressMsg{Code: tea.KeyBackspace}
 		default:
-			m = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+			m = typed(k)
 		}
 		a.Update(m)
 	}
@@ -45,7 +45,7 @@ func TestPHPFormReview(t *testing.T) {
 		t.Fatal("e should open the form")
 	}
 	if os.Getenv("TSA_SHOW") != "" {
-		t.Log("\n" + ansi.Strip(a.View()))
+		t.Log("\n" + ansi.Strip(a.render()))
 	}
 	// memory limit 256 -> 512
 	press(a, "backspace", "backspace", "backspace", "5", "1", "2")
@@ -94,7 +94,7 @@ func TestEditorOpensAtTop(t *testing.T) {
 	if l, c := e.cursorPos(); l != 0 || c != 0 {
 		t.Errorf("cursor should open at the top, got line %d col %d", l, c)
 	}
-	if !strings.Contains(ansi.Strip(a.View()), "1 a line") {
+	if !strings.Contains(ansi.Strip(a.render()), "1 a line") {
 		t.Error("view should start at line 1")
 	}
 }
@@ -107,15 +107,15 @@ func TestIconChoice(t *testing.T) {
 	if a.modal == nil || a.modal.title != "Icons" {
 		t.Fatal("I should open the icon dialog")
 	}
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Nerd Font") || !strings.Contains(v, "") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "Nerd Font") || !strings.Contains(v, "") {
 		t.Errorf("dialog should preview both sets:\n%s", v)
 	}
 	a.modal.pick(1)
 	a.modal = nil
-	if !a.nerd || !strings.Contains(a.View(), nerdIcons[1]) {
+	if !a.nerd || !strings.Contains(a.render(), nerdIcons[1]) {
 		t.Error("menu should use the nerd icons")
 	}
-	if v := a.View(); !strings.Contains(v, nerdServices["nginx"]) || strings.Contains(v, "✖") {
+	if v := a.render(); !strings.Contains(v, nerdServices["nginx"]) || strings.Contains(v, "✖") {
 		t.Error("status strip should use the nerd service icons and marks")
 	}
 }

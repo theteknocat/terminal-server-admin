@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -38,17 +38,17 @@ func TestEditorSpeedAndColour(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	e := &editor{title: "php.ini", kind: "ini"}
 	a.openEditor(e, "[PHP]\n; a comment\nmemory_limit = 128M\ndisplay_errors = Off\ndate.timezone = \"UTC\"\n"+strings.Repeat("; some comment line in php.ini that is moderately long\nmemory_limit = 128M\n", 950))
-	if !strings.Contains(a.View(), "\x1b[") {
+	if !strings.Contains(a.render(), "\x1b[") {
 		t.Error("expected coloured output")
 	}
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	if !strings.Contains(v, "1 [PHP]") || !strings.Contains(v, "memory_limit = 128M") {
 		t.Errorf("view:\n%s", v)
 	}
 	start := time.Now()
 	for i := 0; i < 50; i++ {
-		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
-		_ = a.View()
+		a.Update(typed("x"))
+		_ = a.render()
 	}
 	per := time.Since(start) / 50
 	t.Logf("1900 lines: %v per keypress+view", per)
@@ -62,11 +62,11 @@ func TestEditorAltArrowsPage(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	e := &editor{title: "x"}
 	a.openEditor(e, strings.Repeat("line\n", 200))
-	a.Update(tea.KeyMsg{Type: tea.KeyDown, Alt: true})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModAlt})
 	if e.b.row != e.rows() {
 		t.Errorf("alt+down should move one page (%d rows), got row %d", e.rows(), e.b.row)
 	}
-	a.Update(tea.KeyMsg{Type: tea.KeyUp, Alt: true})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt})
 	if e.b.row != 0 {
 		t.Errorf("alt+up should move back, got row %d", e.b.row)
 	}

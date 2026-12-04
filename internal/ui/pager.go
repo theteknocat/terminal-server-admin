@@ -5,7 +5,7 @@ import (
 	"os/exec"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // pager is a scrollable read-only overlay: used for viewing a config and for reviewing a diff
@@ -120,7 +120,7 @@ func (a *App) pagerKey(k string) tea.Cmd {
 		p.top++
 	case "pgup", "alt+up":
 		p.top -= rows
-	case "pgdown", " ", "alt+down":
+	case "pgdown", "space", "alt+down":
 		p.top += rows
 	case "g", "home", "alt+left":
 		p.top = 0

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 )
 
 // findBar is the editor's find / replace strip. Matching ignores case.
@@ -139,9 +139,9 @@ func (e *editor) replaceAll() {
 }
 
 // findKey handles a key while the find bar has focus. Keys it doesn't use fall through to false.
-func (e *editor) findKey(msg tea.KeyMsg) (handled bool, cmd tea.Cmd) {
+func (e *editor) findKey(msg tea.KeyPressMsg) (handled bool, cmd tea.Cmd) {
 	b := e.find
-	switch msg.String() {
+	switch keyName(msg) {
 	case "esc":
 		e.find = nil
 		return true, nil
@@ -165,7 +165,7 @@ func (e *editor) findKey(msg tea.KeyMsg) (handled bool, cmd tea.Cmd) {
 		return false, nil
 	default:
 		before := b.q.Value()
-		*b.in(), cmd = b.in().Update(msg)
+		*b.in(), cmd = b.in().Update(forInput(msg))
 		if b.q.Value() != before {
 			e.jump(true, true) // search as you type
 		}

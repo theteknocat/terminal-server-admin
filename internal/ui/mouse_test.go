@@ -4,21 +4,21 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func click(a *App, x, y int) {
-	a.View() // positions come from the last render
-	a.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	a.render() // positions come from the last render
+	a.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 }
 
 func wheel(a *App, x, y int, down bool) {
-	a.View()
-	b := tea.MouseButtonWheelUp
+	a.render()
+	b := tea.MouseWheelUp
 	if down {
-		b = tea.MouseButtonWheelDown
+		b = tea.MouseWheelDown
 	}
-	a.Update(tea.MouseMsg{X: x, Y: y, Button: b, Action: tea.MouseActionPress})
+	a.Update(tea.MouseWheelMsg{X: x, Y: y, Button: b})
 }
 
 func TestMouseMenuAndLists(t *testing.T) {
@@ -57,7 +57,7 @@ func TestMouseDialogButtons(t *testing.T) {
 	picked := -1
 	a.modal = &modal{title: "Pick", buttons: []string{"First", "Second", "Cancel"}, body: []string{"hello"},
 		pick: func(i int) tea.Cmd { picked = i; return nil }}
-	a.View()
+	a.render()
 	d := a.dlg
 	// find "Second" on the button line
 	for y, l := range d.lines {
@@ -76,7 +76,7 @@ func TestMousePHPFormAndEditor(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.section, a.focus = secPHP, focusContent
 	press(a, "e")
-	a.View()
+	a.render()
 	d := a.dlg
 	// click the "Display errors" row: it toggles
 	for y, l := range d.lines {
@@ -95,7 +95,7 @@ func TestMousePHPFormAndEditor(t *testing.T) {
 		}
 	}
 	// Cancel button
-	a.View()
+	a.render()
 	d = a.dlg
 	for y, l := range d.lines {
 		if x := strings.Index(l, "Cancel"); x >= 0 {
@@ -109,7 +109,7 @@ func TestMousePHPFormAndEditor(t *testing.T) {
 
 	e := &editor{title: "x"}
 	a.openEditor(e, "first\nsecond line\nthird")
-	a.View()
+	a.render()
 	d = a.dlg
 	click(a, d.x+2+2+3, d.y+2) // second text row, third character
 	if r, c := e.cursorPos(); r != 1 || c != 3 {
@@ -123,7 +123,7 @@ func TestMouseClickSelectsTheRowUnderIt(t *testing.T) {
 	a.section, a.focus = secSites, focusContent
 	for _, want := range []string{"misc.peter-epp.dev", "marina.example.com"} {
 		var y int
-		for i, l := range strings.Split(ansiStrip(a.View()), "\n") {
+		for i, l := range strings.Split(ansiStrip(a.render()), "\n") {
 			if strings.Contains(l, want) && i > 3 {
 				y = i
 				break

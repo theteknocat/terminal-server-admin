@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"tsa/internal/nginx"
 	"tsa/internal/sample"
@@ -183,7 +183,7 @@ func (a *App) setupKey(k string) tea.Cmd {
 	}
 	act := [...]string{"enter", "esc", "skipall"}
 	switch {
-	case d.onBtn && (k == "enter" || k == " "):
+	case d.onBtn && (k == "enter" || k == "space"):
 		k = act[d.btn]
 	case d.onBtn && (k == "left" || k == "h" || k == "shift+tab"):
 		if d.btn == 0 && k == "shift+tab" {
@@ -210,7 +210,7 @@ func (a *App) setupKey(k string) tea.Cmd {
 		move(-1)
 	case "down", "j":
 		move(1)
-	case " ", "x":
+	case "space", "x":
 		if d.cur >= 0 {
 			id := d.items[d.cur].id
 			d.on[id] = !d.on[id]

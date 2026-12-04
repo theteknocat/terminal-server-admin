@@ -5,8 +5,7 @@ import (
 	"os/user"
 	"path/filepath"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/muesli/termenv"
+	tea "charm.land/bubbletea/v2"
 
 	"tsa/internal/db"
 )
@@ -108,8 +107,8 @@ func (a *App) showFetch(dest, home string, sent bool) {
 	a.modal = &modal{title: "Ready to download", buttons: []string{"Copy command", "Done"}, body: body,
 		pick: func(i int) tea.Cmd {
 			if i == 0 {
-				termenv.Copy(cmd)
 				a.showFetch(dest, home, true)
+				return tea.SetClipboard(cmd)
 			}
 			return nil
 		}}

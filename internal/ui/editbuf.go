@@ -1,10 +1,11 @@
 package ui
 
 import (
+	"image/color"
 	"strings"
 	"unicode"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // buf is the editor's text: a slice of lines and a cursor (column in runes). Drawing touches only the visible rows,
@@ -341,7 +342,7 @@ func valueClasses(line []rune, cls []byte, from int, ini bool) {
 
 // renderLine draws the part of a line between screen columns left and left+width. cur is the cursor's rune index
 // (-1 = none); bg, when set, is the row's background (cursor line, flagged line).
-func renderLine(line string, kind string, left, width, cur, sel int, bg lipgloss.Color, curStyle lipgloss.Style) string {
+func renderLine(line string, kind string, left, width, cur, sel int, bg color.Color, curStyle lipgloss.Style) string {
 	r := []rune(line)
 	cls := classify(r, kind)
 	var out strings.Builder
@@ -376,7 +377,7 @@ func renderLine(line string, kind string, left, width, cur, sel int, bg lipgloss
 	flush := func() {
 		if run.Len() > 0 {
 			st := tokStyle[runCls]
-			if bg != "" {
+			if bg != nil {
 				st = st.Background(bg)
 			}
 			out.WriteString(st.Render(run.String()))

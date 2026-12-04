@@ -3,11 +3,12 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -30,7 +31,7 @@ var (
 	cFaint  = lipgloss.Color("#8089b0") // a little fainter than cText, still readable on the selection bar
 )
 
-func fg(c lipgloss.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
+func fg(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 
 // pad pads to visible width n (ANSI-safe).
 func pad(s string, n int) string {
@@ -58,14 +59,14 @@ func trunc(s string, n int) string {
 	return s
 }
 
-func bgSeq(c lipgloss.Color) string {
+func bgSeq(c color.Color) string {
 	return strings.SplitN(lipgloss.NewStyle().Background(c).Render(" "), " ", 2)[0]
 }
 
 // onBg paints a background across a whole line, surviving the resets inside it.
-func onBg(line string, w int, c lipgloss.Color) string {
+func onBg(line string, w int, c color.Color) string {
 	seq := bgSeq(c)
-	return seq + strings.ReplaceAll(fitW(line, w), "\x1b[0m", "\x1b[0m"+seq) + "\x1b[0m"
+	return seq + strings.ReplaceAll(fitW(line, w), ansi.ResetStyle, ansi.ResetStyle+seq) + ansi.ResetStyle
 }
 
 // segBar is a bar of w square segments (■), the unfilled ones in the track colour.
@@ -115,7 +116,7 @@ func spark(vals []float64, top float64, n int) string {
 }
 
 // frame draws a titled rounded box of exactly w x h, clipping/padding the lines to fit.
-func frame(title string, lines []string, w, h int, bc lipgloss.Color, tc lipgloss.Color) string {
+func frame(title string, lines []string, w, h int, bc color.Color, tc color.Color) string {
 	b := fg(bc)
 	t := " " + title + " "
 	top := b.Render("╭─") + fg(tc).Bold(true).Render(t) + b.Render(strings.Repeat("─", max(0, w-3-lipgloss.Width(t)))+"╮")

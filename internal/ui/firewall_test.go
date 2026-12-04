@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/firewall"
@@ -27,14 +27,14 @@ func fwApp(t *testing.T) *App {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	a.section, a.focus = secFirewall, focusContent
 	cmd := a.ensureFirewall()
-	if cmd == nil || a.fw != nil || !strings.Contains(ansi.Strip(a.View()), "Reading firewall state") {
+	if cmd == nil || a.fw != nil || !strings.Contains(ansi.Strip(a.render()), "Reading firewall state") {
 		t.Fatal("entering Firewall should show the loading line at once and start a load")
 	}
 	drain(a, cmd)
 	if a.fw == nil || a.fwLoading {
 		t.Fatal("firewall data did not arrive")
 	}
-	a.View()
+	a.render()
 	a.cfocus = stopBans // most tests are about the Bans list; the first-stop rule has its own test
 	return a
 }
@@ -87,7 +87,7 @@ func TestLogLinks(t *testing.T) {
 func TestBanDialogMouse(t *testing.T) {
 	a := fwApp(t)
 	drain(a, a.openBan("198.51.100.77", "", "logs"))
-	a.View()
+	a.render()
 	at := func(s string) (x, y int) {
 		for y, ln := range a.dlg.lines {
 			if i := strings.Index(ln, s); i >= 0 {
@@ -102,20 +102,20 @@ func TestBanDialogMouse(t *testing.T) {
 	if got := a.bd.target.Value(); got != "198.51.96.0/20" {
 		t.Fatalf("click on a range should copy it, got %q", got)
 	}
-	a.View()
+	a.render()
 	x, y = at("Note")
 	a.bdMouse(0, x, y, true)
 	if a.bd.at != banNote {
 		t.Error("click on the Note row should focus it")
 	}
 	a.bd.target.SetValue("10.1.1.1")
-	a.View()
+	a.render()
 	x, y = at("Block      Cancel")
 	a.bdMouse(0, x+1, y, true) // the Block button: refused for a private address, dialog stays
 	if a.bd == nil || a.bd.msg == "" {
 		t.Error("Block button should act (and refuse a private address)")
 	}
-	a.View()
+	a.render()
 	x, y = at("Cancel")
 	a.bdMouse(0, x, y, true)
 	if a.bd != nil {
@@ -126,14 +126,14 @@ func TestBanDialogMouse(t *testing.T) {
 func TestFirewallClickSelectsBan(t *testing.T) {
 	a := fwApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 80}) // tall enough for the Bans box
-	a.View()
+	a.render()
 	var row int
 	for y, id := range a.zones {
 		if id == 1 {
 			row = y
 		}
 	}
-	a.mainMouse(tea.MouseMsg{X: sidebarW + 10, Y: row + 4, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}, 0, nil)
+	a.mainMouse(tea.Mouse{X: sidebarW + 10, Y: row + 4, Button: tea.MouseLeft}, 0, nil)
 	if a.fwCur != 1 {
 		t.Errorf("click on the second ban should select it, fwCur=%d", a.fwCur)
 	}
@@ -145,17 +145,17 @@ func TestBanDialogLinks(t *testing.T) {
 	drain(a, a.openBan("198.51.100.77", "", "logs"))
 	a.bd.links = []string{long}
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
-	v := a.View()
+	v := a.render()
 	if !strings.Contains(ansi.Strip(v), long) {
 		t.Error("a link that fits the screen must be shown whole")
 	}
 	a.Update(tea.WindowSizeMsg{Width: 90, Height: 40})
-	v = a.View()
+	v = a.render()
 	if !strings.Contains(v, "\x1b]8;;"+long+"\x1b\\") {
 		t.Error("a shortened link must still be a hyperlink to the full URL")
 	}
 	a.bd.looking = true
-	if !strings.Contains(ansi.Strip(a.View()), "Looking up the owner") {
+	if !strings.Contains(ansi.Strip(a.render()), "Looking up the owner") {
 		t.Error("looking up line missing")
 	}
 }
@@ -166,13 +166,13 @@ func TestBanDialogSmallTerminal(t *testing.T) {
 	long := "https://scanner.example.com/about/our-internet-scanning-project/how-to-opt-out-of-scans/index.html"
 	drain(a, a.openBan("198.51.100.77", "GET /", "logs"))
 	a.bd.links = []string{long}
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, want := range []string{"Block", "Cancel", "Link in log line", "198.51.100.77"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("%q missing from the 72x20 dialog:\n%s", want, v)
 		}
 	}
-	if raw := a.View(); strings.Count(raw, "\x1b]8;;"+long+"\x1b\\") < 2 {
+	if raw := a.render(); strings.Count(raw, "\x1b]8;;"+long+"\x1b\\") < 2 {
 		t.Error("a wrapped link: every line must carry the full URL")
 	}
 }
@@ -245,11 +245,11 @@ func TestDimmedBackgroundHasNoPillEnds(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
 	a.nerd = true
 	a.section = secPHP
-	if !strings.Contains(a.View(), "") {
+	if !strings.Contains(a.render(), "") {
 		t.Fatal("setup: the PHP screen should show rounded pill ends")
 	}
 	a.modal = &modal{title: "x", buttons: []string{"OK"}, pick: func(int) tea.Cmd { return nil }}
-	if strings.Contains(a.View(), "") || strings.Contains(a.View(), "") {
+	if strings.Contains(a.render(), "") || strings.Contains(a.render(), "") {
 		t.Error("pill ends must not survive in the dimmed background")
 	}
 }
@@ -257,7 +257,7 @@ func TestDimmedBackgroundHasNoPillEnds(t *testing.T) {
 func TestJailNamesDoNotRunIntoColumns(t *testing.T) {
 	a := fwApp(t)
 	a.fw.Jails = []firewall.Jail{{Name: "nginx-bad-request", TotalFailed: 3}, {Name: "sshd"}}
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, ln := range strings.Split(v, "\n") {
 		if strings.Contains(ln, "nginx-bad-request") && !strings.Contains(ln, "nginx-bad-request  ") {
 			t.Errorf("the jail name must be followed by a gap: %q", ln)
@@ -272,7 +272,7 @@ func TestFirewallBoxesShareLeftSpacing(t *testing.T) {
 	a := fwApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 110, Height: 80}) // narrow: boxes stack
 	col := map[string]int{}
-	for _, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
+	for _, ln := range strings.Split(ansi.Strip(a.render()), "\n") {
 		for _, h := range []string{"PORT   ", "JAIL", "ADDRESS", "203.0.113.9", "198.51.100.23"} { // headers and rows, selected or not
 			if i := strings.Index(ln, h); i >= 0 {
 				col[h] = len([]rune(ln[:i]))
@@ -298,7 +298,7 @@ func TestLastBanShowsItsBoxBottom(t *testing.T) {
 	for i := 0; i < len(a.fw.Bans)+2; i++ {
 		press(a, "down")
 	}
-	lines := strings.Split(ansi.Strip(a.View()), "\n")
+	lines := strings.Split(ansi.Strip(a.render()), "\n")
 	last := "198.51.15.1"
 	at := -1
 	for i, ln := range lines {
@@ -313,7 +313,7 @@ func TestLastBanShowsItsBoxBottom(t *testing.T) {
 	for i := 0; i < len(a.fw.Bans); i++ {
 		press(a, "up")
 	}
-	if !strings.Contains(ansi.Strip(a.View()), "ADDRESS") {
+	if !strings.Contains(ansi.Strip(a.render()), "ADDRESS") {
 		t.Error("with the first ban selected the box's header row must be visible")
 	}
 }
@@ -324,21 +324,21 @@ func TestArrowsScrollThePageAtTheEndsOfTheList(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: fmt.Sprintf("192.0.2.%d", i+10), Rule: "tsa"})
 	}
-	if strings.Contains(ansi.Strip(a.View()), "Bans (") {
+	if strings.Contains(ansi.Strip(a.render()), "Bans (") {
 		t.Fatal("setup: the Bans box should start below the fold")
 	}
 	for i := 0; i < 40; i++ { // down through the list and on to the bottom of the page (the app redraws after every key)
 		press(a, "down")
-		a.View()
+		a.render()
 	}
-	if !strings.Contains(ansi.Strip(a.View()), "│ ╰─") || a.fwCur != len(a.fw.Bans)-1 {
+	if !strings.Contains(ansi.Strip(a.render()), "│ ╰─") || a.fwCur != len(a.fw.Bans)-1 {
 		t.Error("down at the last ban should scroll the page until the box's bottom border shows")
 	}
 	for i := 0; i < 60; i++ { // and all the way back up
 		press(a, "up")
-		a.View()
+		a.render()
 	}
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Ports · zone") || a.fwCur != 0 {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "Ports · zone") || a.fwCur != 0 {
 		t.Errorf("up at the first ban should scroll the page back to the top (cur %d, scroll %d)", a.fwCur, a.fwScroll)
 	}
 }
@@ -347,7 +347,7 @@ func TestOverviewSiteTypeIconsFollowNerdSetting(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	a.nerd = true
-	if v := a.View(); !strings.Contains(v, nerdTypeIcons["php"]+" ") || strings.Contains(strings.Join(a.sitesCard(60), "\n"), "λ") {
+	if v := a.render(); !strings.Contains(v, nerdTypeIcons["php"]+" ") || strings.Contains(strings.Join(a.sitesCard(60), "\n"), "λ") {
 		t.Error("the Overview's site counts should use the Nerd Font type icons when enabled")
 	}
 	a.nerd = false
@@ -361,13 +361,13 @@ func TestBansColumnsFitTheirLongestValue(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 70})
 	a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: "118.194.228.239", Jail: "nginx-bad-request"},
 		firewall.Ban{IP: "216.25.88.0/21", Rule: "tsa", Note: firewall.Note{Added: "2026-11-05", From: "logs", Note: "scanner"}})
-	for _, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
+	for _, ln := range strings.Split(ansi.Strip(a.render()), "\n") {
 		if i := strings.Index(ln, "fail2ban nginx-bad-request"); i >= 0 && !strings.Contains(ln[i:], "fail2ban nginx-bad-request  ") {
 			t.Errorf("the source column must leave a gap after its longest value: %q", ln)
 		}
 	}
 	hdr, row := "", ""
-	for _, ln := range strings.Split(ansi.Strip(a.View()), "\n") {
+	for _, ln := range strings.Split(ansi.Strip(a.render()), "\n") {
 		if strings.Contains(ln, "ADDRESS") {
 			hdr = ln
 		}
@@ -389,11 +389,11 @@ func TestBanDetail(t *testing.T) {
 	if a.pager == nil || !strings.HasPrefix(a.pager.title, "Ban · ") {
 		t.Fatal("enter on a ban should open its detail")
 	}
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "looking up") || !strings.Contains(v, "reading fail2ban") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "looking up") || !strings.Contains(v, "reading fail2ban") {
 		t.Errorf("the pieces still on their way should say so:\n%s", v)
 	}
 	drain(a, cmd)
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, want := range []string{"Example Hosting", "What triggered the latest ban", "wp-json", "Bans of this address", "in 22h", "Expires"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("%q missing from the ban detail:\n%s", want, v)
@@ -426,11 +426,11 @@ func TestWatchingListIsNotCutOff(t *testing.T) {
 	a.fw.Jails = []firewall.Jail{{Name: "tsa-probes", HasCfg: true, MaxRetry: 2, FindTime: 600, BanTime: 86400, Paths: []string{
 		"/var/log/nginx/access.log", "/var/log/nginx/marina.example.com.access.log", "/var/log/nginx/peter-epp.dev.access.log",
 		"/var/log/nginx/ai-for-dummies.info.access.log", "/var/log/nginx/misc.peter-epp.dev.access.log", "/var/log/nginx/stats.peter-epp.dev.access.log"}}}
-	if strings.Contains(ansi.Strip(a.View()), "marina.example.com") {
+	if strings.Contains(ansi.Strip(a.render()), "marina.example.com") {
 		t.Fatal("the watching box starts collapsed")
 	}
 	a.toggleFold(-1)
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, want := range []string{"main log", "marina.example.com", "peter-epp.dev", "ai-for-dummies.info", "misc.peter-epp.dev", "stats.peter-epp.dev"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("%q is cut off the watching list:\n%s", want, v)
@@ -443,7 +443,7 @@ func TestCollapsibleBoxes(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 130, Height: 60})
 	a.focus = focusMenu
 	press(a, "enter") // entering the content pane lands on its first focus stop: in display order that is the collapsible box
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	if a.cfocus != -1 || !strings.Contains(v, "─▌ ▸ fail2ban · what each jail watches") {
 		t.Fatalf("first stop should be the collapsed box (focus %d):\n%s", a.cfocus, v)
 	}
@@ -456,16 +456,16 @@ func TestCollapsibleBoxes(t *testing.T) {
 		return -1
 	}
 	closedCol := col(v)
-	for _, ln := range strings.Split(a.View(), "\n") {
+	for _, ln := range strings.Split(a.render(), "\n") {
 		if strings.Contains(ln, "what each jail watches") && (!strings.Contains(ln, "48;2;") || !strings.Contains(ln, "▌")) {
 			t.Error("a collapsed box's title should look like a selected row: background and a bar at its left end")
 		}
 	}
 	accent := func() bool { // is the title text (not the always-bright bar) drawn in the accent colour?
-		for _, ln := range strings.Split(a.View(), "\n") {
+		for _, ln := range strings.Split(a.render(), "\n") {
 			if at := strings.Index(ln, "fail2ban · what each"); at >= 0 {
 				seg := ln[max(0, at-60):at]
-				return strings.Contains(seg[strings.LastIndex(seg, "\x1b["):], "121;162;247")
+				return strings.Contains(seg[strings.LastIndex(seg, "\x1b["):], "122;162;247")
 			}
 		}
 		return false
@@ -474,12 +474,12 @@ func TestCollapsibleBoxes(t *testing.T) {
 		t.Error("the focused box should be drawn in the accent colour")
 	}
 	press(a, " ")
-	for _, ln := range strings.Split(a.View(), "\n") {
+	for _, ln := range strings.Split(a.render(), "\n") {
 		if strings.Contains(ln, "what each jail watches") && (!strings.Contains(ln, "48;2;") || !strings.Contains(ln, "▌")) {
 			t.Error("an open box's title is styled like a selected row too")
 		}
 	}
-	v = ansi.Strip(a.View())
+	v = ansi.Strip(a.render())
 	if !strings.Contains(v, "╭▌ ▾ fail2ban · what each jail watches") {
 		t.Errorf("space should open it:\n%s", v)
 	}
@@ -507,7 +507,7 @@ func TestCollapsibleBoxes(t *testing.T) {
 	}
 	plain := func(want string) {
 		t.Helper()
-		for _, ln := range strings.Split(a.View(), "\n") {
+		for _, ln := range strings.Split(a.render(), "\n") {
 			if strings.Contains(ln, "what each jail watches") {
 				if strings.Contains(ln, "48;2;") || strings.Contains(ln, "▌") {
 					t.Errorf("an unfocused box has no row styling on its title")
@@ -515,8 +515,8 @@ func TestCollapsibleBoxes(t *testing.T) {
 				if !strings.Contains(ansi.Strip(ln), want) {
 					t.Errorf("unfocused header should read %q: %q", want, ansi.Strip(ln))
 				}
-				if col(ansi.Strip(a.View())) != closedCol {
-					t.Errorf("title column moved (%d, was %d)", col(ansi.Strip(a.View())), closedCol)
+				if col(ansi.Strip(a.render())) != closedCol {
+					t.Errorf("title column moved (%d, was %d)", col(ansi.Strip(a.render())), closedCol)
 				}
 			}
 		}
@@ -530,12 +530,12 @@ func TestCollapsibleBoxes(t *testing.T) {
 		t.Error("shift+tab goes back to the box")
 	}
 	press(a, " ")
-	if !strings.Contains(ansi.Strip(a.View()), "─▌ ▸ fail2ban") {
+	if !strings.Contains(ansi.Strip(a.render()), "─▌ ▸ fail2ban") {
 		t.Error("space should close it again")
 	}
 	// a click on the header toggles it and puts the keyboard there
 	a.cfocus = stopBans
-	a.View()
+	a.render()
 	row := -1
 	for y, id := range a.zones {
 		if id == -1 {
@@ -545,8 +545,8 @@ func TestCollapsibleBoxes(t *testing.T) {
 	if row < 0 {
 		t.Fatal("the header line should be a click target")
 	}
-	a.mainMouse(tea.MouseMsg{X: sidebarW + 6, Y: row + 4, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}, 0, nil)
-	if !strings.Contains(ansi.Strip(a.View()), "▾ fail2ban") || a.cfocus != -1 {
+	a.mainMouse(tea.Mouse{X: sidebarW + 6, Y: row + 4, Button: tea.MouseLeft}, 0, nil)
+	if !strings.Contains(ansi.Strip(a.render()), "▾ fail2ban") || a.cfocus != -1 {
 		t.Error("clicking the header should open the box and focus it")
 	}
 }
@@ -555,14 +555,14 @@ func TestTabDoesNothingWithOneStop(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 130, Height: 60})
 	a.section, a.focus = secPHP, focusContent
-	a.View()
+	a.render()
 	before := a.cfocus
 	press(a, "tab")
 	if a.focus != focusContent || a.cfocus != before {
 		t.Error("with a single focus stop, tab must do nothing (and no longer switches to the menu)")
 	}
 	a.section = secSites
-	a.View()
+	a.render()
 	press(a, "tab")
 	if a.focus != focusContent {
 		t.Error("tab on a screen without stops does nothing")
@@ -573,11 +573,11 @@ func TestPHPExtensionsCollapse(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 130, Height: 60})
 	a.section, a.focus = secPHP, focusContent
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "▾ Extensions") || !strings.Contains(v, "mbstring") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "▾ Extensions") || !strings.Contains(v, "mbstring") {
 		t.Fatal("the extensions box starts open")
 	}
 	press(a, " ")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "▸ Extensions") || strings.Contains(v, "mbstring") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "▸ Extensions") || strings.Contains(v, "mbstring") {
 		t.Errorf("space should collapse the extensions:\n%s", v)
 	}
 }
@@ -590,7 +590,7 @@ func TestBansGroupedByNetwork(t *testing.T) {
 		a.fw.Bans = append(a.fw.Bans, firewall.Ban{IP: ip, Jail: "tsa-probes"})
 	}
 	firewall.SortBans(a.fw.Bans) // as Gather does
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	lines := strings.Split(v, "\n")
 	find := func(ip string) string {
 		for _, ln := range lines {
@@ -621,7 +621,7 @@ func TestBansGroupedByNetwork(t *testing.T) {
 		t.Error("the hint above the list is missing")
 	}
 	a.fw.Bans = a.fw.Bans[:1]
-	if strings.Contains(ansi.Strip(a.View()), "bracketed together") {
+	if strings.Contains(ansi.Strip(a.render()), "bracketed together") {
 		t.Error("no groups, no hint")
 	}
 }
@@ -648,7 +648,7 @@ func TestBlockWholeNetworkFromTheList(t *testing.T) {
 func TestNeverBannedAddAndRemove(t *testing.T) {
 	a := fwApp(t)
 	a.cfocus = stopAllow
-	if !strings.Contains(ansi.Strip(a.View()), "Allow list (1)") {
+	if !strings.Contains(ansi.Strip(a.render()), "Allow list (1)") {
 		t.Fatal("the Allow list box should list the demo entry")
 	}
 	press(a, "a")
@@ -692,7 +692,7 @@ func TestAllowListShowsPendingEntryAndFocusesFirst(t *testing.T) {
 	press(a, "a")
 	a.modal.inputs[0].SetValue("198.51.100.4")
 	press(a, "enter")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "198.51.100.4") || !strings.Contains(v, "saving…") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "198.51.100.4") || !strings.Contains(v, "saving…") {
 		t.Fatalf("the entry should show as saving while the job runs:\n%s", v)
 	}
 	a.onJob(sys.Event{Done: true})
@@ -847,7 +847,7 @@ func TestBansSearch(t *testing.T) {
 	if n := len(a.visBans()); n != 1 || a.visBans()[0].IP != "203.0.113.9" {
 		t.Fatalf("typing filters as you go: %+v", a.visBans())
 	}
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "Bans (1 of 3)") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "Bans (1 of 3)") {
 		t.Fatalf("the title should show the filter:\n%s", v)
 	}
 	press(a, "enter")
@@ -882,7 +882,7 @@ func TestAllowRemovalShowsFadedRow(t *testing.T) {
 	press(a, "u")
 	a.modal.sel = 0
 	a.modalKey("enter")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "removing…") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "removing…") {
 		t.Fatalf("the row should show as removing while the job runs:\n%s", v)
 	}
 	a.onJob(sys.Event{Done: true})
@@ -896,7 +896,7 @@ func TestUnblockShowsFadedRow(t *testing.T) {
 	a.fwCur = 0
 	a.askUnban()
 	a.modalKey("enter")
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "unblocking…") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "unblocking…") {
 		t.Fatalf("the ban row should show as unblocking while the job runs:\n%s", v)
 	}
 	a.onJob(sys.Event{Done: true})
@@ -908,7 +908,7 @@ func TestUnblockShowsFadedRow(t *testing.T) {
 func TestSearchLineIsVisibleAndScrollsIntoView(t *testing.T) {
 	a := fwApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 110, Height: 40})
-	if v := ansi.Strip(a.View()); !strings.Contains(v, "/ search: none") {
+	if v := ansi.Strip(a.render()); !strings.Contains(v, "/ search: none") {
 		t.Fatalf("the Bans box should show that it can be searched:\n%s", v)
 	}
 	for _, h := range []int{22, 26, 30} { // short windows: the Bans box starts below the fold
@@ -916,12 +916,12 @@ func TestSearchLineIsVisibleAndScrollsIntoView(t *testing.T) {
 		a.Update(tea.WindowSizeMsg{Width: 110, Height: h})
 		a.fwScroll = 0
 		press(a, "/")
-		v := ansi.Strip(a.View())
+		v := ansi.Strip(a.render())
 		if !strings.Contains(v, "╭─ Bans") || !strings.Contains(v, "/ search: [") {
 			t.Fatalf("height %d: opening the search must bring the top of the Bans box into view:\n%s", h, v)
 		}
 		press(a, "z", "z", "z") // nothing matches: the box must stay in view
-		if v = ansi.Strip(a.View()); !strings.Contains(v, "╭─ Bans") || !strings.Contains(v, "no ban matches") {
+		if v = ansi.Strip(a.render()); !strings.Contains(v, "╭─ Bans") || !strings.Contains(v, "no ban matches") {
 			t.Fatalf("height %d: an empty result must keep the box in view:\n%s", h, v)
 		}
 	}
@@ -939,7 +939,7 @@ func TestArrowsMoveBetweenFocusStops(t *testing.T) {
 	step := func(k string, wantStop, wantRow int) {
 		t.Helper()
 		press(a, k)
-		a.View()
+		a.render()
 		row := a.allowCur
 		if a.cfocus == stopBans {
 			row = a.fwCur

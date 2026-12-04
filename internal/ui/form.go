@@ -7,10 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/cursor"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/certs"
 	"tsa/internal/nginx"
@@ -104,8 +103,8 @@ const boxW = 52
 
 // fieldBox draws an input; a fixed prefix (www., /var/www/vhosts/) shows faint in front and the input takes the rest.
 func fieldBox(m *textinput.Model, prefix string) string {
-	m.Width = boxW - len(prefix)
-	return "[" + fg(cFaint).Render(prefix) + pad(m.View(), m.Width) + "]"
+	m.SetWidth(boxW - len(prefix))
+	return "[" + fg(cFaint).Render(prefix) + pad(m.View(), m.Width()) + "]"
 }
 
 func normRoot(s string) string {
@@ -258,11 +257,20 @@ func (f *form) settings() nginx.Settings {
 	return s
 }
 
+// styleInput gives a text input the theme's colours and a cursor that doesn't blink.
+func styleInput(ti *textinput.Model) {
+	s := ti.Styles()
+	st := textinput.StyleState{Text: fg(cText), Placeholder: fg(cMute), Prompt: fg(cText), Suggestion: fg(cMute)}
+	s.Focused, s.Blurred = st, st
+	s.Cursor.Blink = false
+	ti.SetStyles(s)
+}
+
 func newInput(val string, width, limit int) textinput.Model {
 	ti := textinput.New()
-	ti.Prompt, ti.CharLimit, ti.Width = "", limit, width
-	ti.Cursor.SetMode(cursor.CursorStatic)
-	ti.TextStyle, ti.PlaceholderStyle = fg(cText), fg(cMute)
+	ti.Prompt, ti.CharLimit = "", limit
+	ti.SetWidth(width)
+	styleInput(&ti)
 	ti.SetValue(val)
 	return ti
 }
@@ -339,7 +347,7 @@ func (a *App) openForm() tea.Cmd {
 	f.docFixed = strings.HasPrefix(info.Docroot, vhostsRoot+"/")
 	f.docroot = newInput(strings.TrimPrefix(info.Docroot, vhostsRoot+"/"), 52, 200)
 	if f.docFixed {
-		f.docroot.Width = 36
+		f.docroot.SetWidth(36)
 	}
 	php := info.PHP
 	if !info.PHPFence { // an earlier limit (fenced or by hand) was nginx's only: that is the input size now
@@ -435,9 +443,9 @@ func (a *App) askDiscardForm(next func() tea.Cmd) {
 		}}
 }
 
-func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	f := a.form
-	k := msg.String()
+	k := keyName(msg)
 	f.msg, f.waiting = "", false                                                                                                 // any key calls off a save that is waiting for the certificate list
 	if i := accessKey(k, formButtons, f.cur() == stopButtons, func(i int) bool { return i == 0 && a.nothingToSave() }); i >= 0 { // a button's letter
 		switch i {
@@ -485,11 +493,11 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 		in := f.phpInputs()[c]
 		if in == nil {
 			in = map[stop]*textinput.Model{stopDomain: &f.domain, stopDocroot: &f.docroot}[c]
-		} else if msg.Type == tea.KeyRunes && strings.Trim(string(msg.Runes), "0123456789") != "" {
+		} else if msg.Text != "" && strings.Trim(msg.Text, "0123456789") != "" {
 			return nil // numbers only
 		}
 		var cmd tea.Cmd
-		*in, cmd = in.Update(msg)
+		*in, cmd = in.Update(forInput(msg))
 		switch c {
 		case stopPHPUpload:
 			f.syncPost()
@@ -502,15 +510,15 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		return cmd
 	case stopCanon0, stopCanon1, stopCanon2:
-		if k == " " || k == "enter" {
+		if k == "space" || k == "enter" {
 			f.canon = int(c - stopCanon0)
 		}
 	case stopType0, stopType1, stopType2, stopType3, stopType4:
-		if k == " " || k == "enter" {
+		if k == "space" || k == "enter" {
 			f.typ = int(c - stopType0)
 		}
 	case stopRenew:
-		if k == " " || k == "enter" {
+		if k == "space" || k == "enter" {
 			f.renew = !f.renew
 		}
 	case stopButtons:
@@ -519,7 +527,7 @@ func (a *App) formKey(msg tea.KeyMsg) tea.Cmd {
 			f.btn = max(btw(a), f.btn-1)
 		case "right", "l":
 			f.btn = min(len(formButtons)-1, f.btn+1)
-		case "enter", " ":
+		case "enter", "space":
 			switch f.btn {
 			case 0:
 				return a.formSave()

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -13,7 +13,7 @@ func TestPHPScreen(t *testing.T) {
 	a := loadedApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 50})
 	a.section, a.focus = secPHP, focusContent
-	v := ansi.Strip(a.View())
+	v := ansi.Strip(a.render())
 	for _, want := range []string{"PHP 8.3.36", "memory_limit", "256M", "America/Toronto", "max_input_time", "-1  (default)", "Extensions (", "opcache.enable"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("missing %q", want)

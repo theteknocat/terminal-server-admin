@@ -1,11 +1,12 @@
 package ui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 const sidebarW = 26
@@ -17,7 +18,15 @@ func (a *App) spinner() string { return spinFrames[a.tick%len(spinFrames)] }
 // Version is the app version shown at the foot of the menu; main sets it.
 var Version = "dev"
 
-func (a *App) View() string {
+// View hands the screen to Bubble Tea, with the terminal modes the app runs in.
+func (a *App) View() tea.View {
+	v := tea.NewView(a.render())
+	v.AltScreen, v.MouseMode = true, tea.MouseModeCellMotion
+	return v
+}
+
+// render is the whole screen as text.
+func (a *App) render() string {
 	if a.w < 72 || a.h < 20 {
 		return lipgloss.Place(max(a.w, 1), max(a.h, 1), lipgloss.Center, lipgloss.Center, "Terminal too small (need 72x20)")
 	}
@@ -274,7 +283,7 @@ func (a *App) modalView() string {
 			} else {
 				lab = fg(cFaint).Render(lab)
 			}
-			lines = append(lines, "  "+lab+"["+pad(in.View(), in.Width+1)+"]")
+			lines = append(lines, "  "+lab+"["+pad(in.View(), in.Width()+1)+"]")
 			if m.chip != "" && i == m.chipAt {
 				st := lipgloss.NewStyle().Background(cSelBg).Foreground(cText).Padding(0, 1)
 				if m.onChip {

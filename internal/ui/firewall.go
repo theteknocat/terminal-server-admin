@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"tsa/internal/firewall"
 )
@@ -423,7 +423,7 @@ func (a *App) fwKey(k string) tea.Cmd {
 	}
 	if a.cfocus != stopBans && a.cfocus != stopAllow { // the keyboard is on a collapsible box: enter/space open and close it, the arrows scroll the page
 		switch k {
-		case "enter", " ":
+		case "enter", "space":
 			a.toggleFold(a.cfocus)
 			return nil
 		case "up", "k":

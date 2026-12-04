@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"tsa/internal/nginx"
@@ -70,7 +70,7 @@ var lastClick struct {
 	x, y int
 }
 
-func doubleClick(m tea.MouseMsg) bool {
+func doubleClick(m tea.Mouse) bool {
 	d := time.Since(lastClick.t) < 450*time.Millisecond && lastClick.x == m.X && lastClick.y == m.Y
 	lastClick.t, lastClick.x, lastClick.y = time.Now(), m.X, m.Y
 	if d {
@@ -79,17 +79,20 @@ func doubleClick(m tea.MouseMsg) bool {
 	return d
 }
 
-func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
+func (a *App) onMouse(msg tea.MouseMsg) tea.Cmd {
+	m := msg.Mouse()
+	_, turned := msg.(tea.MouseWheelMsg)
+	_, clicked := msg.(tea.MouseClickMsg)
 	wheel := 0
 	switch {
-	case m.Button == tea.MouseButtonWheelUp && m.Action == tea.MouseActionPress:
+	case turned && m.Button == tea.MouseWheelUp:
 		wheel = -1
-	case m.Button == tea.MouseButtonWheelDown && m.Action == tea.MouseActionPress:
+	case turned && m.Button == tea.MouseWheelDown:
 		wheel = 1
-	case (m.Button == tea.MouseButtonWheelLeft || m.Button == tea.MouseButtonWheelRight) && m.Action == tea.MouseActionPress && a.hv != nil:
+	case turned && (m.Button == tea.MouseWheelLeft || m.Button == tea.MouseWheelRight) && a.hv != nil:
 		// horizontal scrolling (trackpads, tilt wheels, and Shift+wheel on macOS) pans the health view
-		return a.healthPan(m.Button == tea.MouseButtonWheelLeft)
-	case m.Button == tea.MouseButtonLeft && m.Action == tea.MouseActionPress:
+		return a.healthPan(m.Button == tea.MouseWheelLeft)
+	case clicked && m.Button == tea.MouseLeft:
 	default:
 		return nil
 	}
@@ -181,7 +184,7 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 	case a.hv != nil: // the wheel zooms, with any modifier it pans; the buttons click; the rest does nothing (and does not reach the screen below)
 		// over the time axis (marker, dates, cursor info rows; ly counts the frame's top border) it pans: works in every
 		// terminal. Elsewhere a modifier pans, when the terminal passes one on (Konsole sends none).
-		if r := ly - 1 - a.hv.axisRow; wheel != 0 && inDlg && r >= 0 && r <= 2 || wheel != 0 && (m.Alt || m.Shift || m.Ctrl) {
+		if r := ly - 1 - a.hv.axisRow; wheel != 0 && inDlg && r >= 0 && r <= 2 || wheel != 0 && m.Mod&(tea.ModAlt|tea.ModShift|tea.ModCtrl) != 0 {
 			return a.healthPan(wheel < 0)
 		}
 		if wheel < 0 {
@@ -201,7 +204,7 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 		}
 		return nil
 	case a.editor != nil:
-		return a.editorMouse(m, wheel, lx, ly, inDlg)
+		return a.editorMouse(wheel, lx, ly, inDlg)
 	case a.ns != nil:
 		return a.newSiteMouse(wheel, lx, ly, inDlg)
 	case a.bd != nil:
@@ -219,7 +222,7 @@ func (a *App) onMouse(m tea.MouseMsg) tea.Cmd {
 }
 
 // mainMouse handles the menu and the content pane.
-func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int) tea.Cmd) tea.Cmd {
+func (a *App) mainMouse(m tea.Mouse, wheel int, key func(string, string, int) tea.Cmd) tea.Cmd {
 	if m.X < sidebarW { // menu: items sit on screen rows 5..
 		if wheel == 0 {
 			if i := m.Y - 5; i >= 0 && i < len(sections) && sections[i].ready {
@@ -294,7 +297,7 @@ func (a *App) mainMouse(m tea.MouseMsg, wheel int, key func(string, string, int)
 }
 
 // editorMouse: the wheel moves the cursor, a click puts it under the pointer.
-func (a *App) editorMouse(m tea.MouseMsg, wheel, lx, ly int, inDlg bool) tea.Cmd {
+func (a *App) editorMouse(wheel, lx, ly int, inDlg bool) tea.Cmd {
 	e := a.editor
 	b := &e.b
 	if wheel != 0 {
@@ -303,7 +306,7 @@ func (a *App) editorMouse(m tea.MouseMsg, wheel, lx, ly int, inDlg bool) tea.Cmd
 	}
 	if inDlg && ly == len(a.dlg.lines)-2 { // the footer's buttons
 		labels, _ := editorButtons(a.w - 8)
-		keys := map[string]tea.KeyMsg{"Review & save": {Type: tea.KeyCtrlS}, "Find": {Type: tea.KeyCtrlF}, "Replace": {Type: tea.KeyCtrlR}, "Close": {Type: tea.KeyEsc}}
+		keys := map[string]tea.KeyPressMsg{"Review & save": {Code: 's', Mod: tea.ModCtrl}, "Find": {Code: 'f', Mod: tea.ModCtrl}, "Replace": {Code: 'r', Mod: tea.ModCtrl}, "Close": {Code: tea.KeyEscape}}
 		if i := labelAt(a.dlg.lines[ly], lx, labels); i >= 0 {
 			return a.editorKey(keys[labels[i]])
 		}
@@ -348,8 +351,8 @@ func isToggle(s stop) bool {
 	return (s >= stopType0 && s < stopType0+stop(len(nginx.Types))) || s == stopCanon0 || s == stopCanon1 || s == stopCanon2 || s == stopRenew
 }
 
-var spaceKey = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
-var enterKey = tea.KeyMsg{Type: tea.KeyEnter}
+var spaceKey = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+var enterKey = tea.KeyPressMsg{Code: tea.KeyEnter}
 
 func (a *App) formMouse(wheel, lx, ly int, inDlg bool) tea.Cmd {
 	f, d := a.form, a.dlg

@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"tsa/internal/nginx"
 )
@@ -182,9 +182,9 @@ type errMsg string
 
 func (e errMsg) Error() string { return string(e) }
 
-func (a *App) pfKey(msg tea.KeyMsg) tea.Cmd {
+func (a *App) pfKey(msg tea.KeyPressMsg) tea.Cmd {
 	f := a.pf
-	k := msg.String()
+	k := keyName(msg)
 	n := len(f.fields)
 	f.msg = ""
 	if i := accessKey(k, phpButtons, f.sel == n, nil); i >= 0 { // a button's letter
@@ -218,7 +218,7 @@ func (a *App) pfKey(msg tea.KeyMsg) tea.Cmd {
 			f.btn = (f.btn + len(phpButtons) - 1) % len(phpButtons)
 		case "right", "l":
 			f.btn = (f.btn + 1) % len(phpButtons)
-		case "enter", " ":
+		case "enter", "space":
 			switch f.btn {
 			case 0:
 				return a.pfReview()
@@ -232,7 +232,7 @@ func (a *App) pfKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	p := f.fields[f.sel]
 	if p.kind == 2 {
-		if k == " " || k == "enter" || k == "left" || k == "right" {
+		if k == "space" || k == "enter" || k == "left" || k == "right" {
 			p.on = !p.on
 		}
 		return nil
@@ -242,11 +242,11 @@ func (a *App) pfKey(msg tea.KeyMsg) tea.Cmd {
 		f.focus()
 		return nil
 	}
-	if p.kind == 0 && msg.Type == tea.KeyRunes && strings.Trim(string(msg.Runes), "0123456789-") != "" {
+	if p.kind == 0 && msg.Text != "" && strings.Trim(msg.Text, "0123456789-") != "" {
 		return nil // numbers only
 	}
 	var cmd tea.Cmd
-	p.in, cmd = p.in.Update(msg)
+	p.in, cmd = p.in.Update(forInput(msg))
 	return cmd
 }
 
@@ -332,7 +332,7 @@ func (a *App) pfView() string {
 			}
 			txt += box
 		default:
-			txt += "[" + pad(p.in.View(), p.in.Width) + "]"
+			txt += "[" + pad(p.in.View(), p.in.Width()) + "]"
 			if p.unit != "" {
 				txt += " " + p.unit
 			}

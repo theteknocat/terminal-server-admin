@@ -16,8 +16,8 @@ func TestCtrlCDuringAJobAsksFirst(t *testing.T) {
 	a.job = &job{title: "Saving the site", running: true}
 	for _, overlay := range []bool{false, true} {
 		a.showLog = overlay
-		if a.onKey("ctrl+c") != nil || a.modal == nil || !strings.Contains(ansi.Strip(a.View()), "Quit while a job is running?") {
-			t.Fatalf("busy (output overlay %v): ctrl+c must ask:\n%s", overlay, ansi.Strip(a.View()))
+		if a.onKey("ctrl+c") != nil || a.modal == nil || !strings.Contains(ansi.Strip(a.render()), "Quit while a job is running?") {
+			t.Fatalf("busy (output overlay %v): ctrl+c must ask:\n%s", overlay, ansi.Strip(a.render()))
 		}
 		if a.onKey("enter") != nil || a.modal != nil {
 			t.Fatal("the default keeps the job running")
