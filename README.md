@@ -61,4 +61,4 @@ I'm not looking for pull requests on this one, and I won't be reviewing them or 
 
 ## Licence
 
-Copyright © 2026 Peter Epp. You can redistribute it and change it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the Licence, or (at your option) any later version. It comes without any warranty, and the full text is in [`LICENSE`](LICENSE). It was briefly published under the MIT licence before I switched, and copies taken then keep those terms.
+Copyright © 2026 Peter Epp. You can redistribute it and change it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the Licence, or (at your option) any later version. It comes without any warranty, and the full text is in [`LICENSE`](LICENSE).
