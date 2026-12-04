@@ -1,6 +1,6 @@
 # Terminal Server Admin
 
-**A full-screen terminal app for looking after one specific AlmaLinux 9 server.** I built it to manage my own VPS (nginx vhosts, TLS certificates, per-site PHP settings, logs, the firewall and MariaDB) without hand-editing config files over SSH, and it only really makes sense on a server set up the way mine is. It isn't a general server admin tool, you probably shouldn't install it on a server you care about, and I'm not promising any support. You're welcome to read it, fork it and bend it to your own server, or turn it into something bigger, as long as it stays open source under the MIT licence.
+**A full-screen terminal app for looking after one specific AlmaLinux 9 server.** I built it to manage my own VPS (nginx vhosts, TLS certificates, per-site PHP settings, logs, the firewall and MariaDB) without hand-editing config files over SSH, and it only really makes sense on a server set up the way mine is. It isn't a general server admin tool, you probably shouldn't install it on a server you care about, and I'm not promising any support. You're welcome to read it, fork it and bend it to your own server, or turn it into something bigger. It's licensed under the GPL, version 3 or later, so if you pass your version on, it has to stay open source under the same terms.
 
 I made this for me, so use it at your own risk, or fork it and adapt it. It isn't designed for general use, it isn't supported, it comes with no warranty of any kind, and I can't and won't be held liable if you try it and it breaks your server, loses your data or does anything else you didn't want.
 
@@ -61,4 +61,4 @@ I'm not looking for pull requests on this one, and I won't be reviewing them or 
 
 ## Licence
 
-MIT, see [`LICENSE`](LICENSE).
+Copyright © 2026 Peter Epp. You can redistribute it and change it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the Licence, or (at your option) any later version. It comes without any warranty, and the full text is in [`LICENSE`](LICENSE). It was briefly published under the MIT licence before I switched, and copies taken then keep those terms.
