@@ -6,7 +6,7 @@ Not a Webmin replacement.
 
 ## Decisions to confirm with the user at session start
 
-1. **Language: Go + Bubble Tea / Lip Gloss / Bubbles.** DECIDED and in use (Go 1.27, Bubble Tea v1). One static
+1. **Language: Go + Bubble Tea / Lip Gloss / Bubbles.** DECIDED and in use (Go 1.27, Bubble Tea v2 since 0.10.0). One static
    binary, cross-compiled here and `scp`'d to the server: no runtime or deps on a 765 MB box with full swap and
    Python 3.9.
 2. **Runs on the server as root** (`sudo tsa`, one interactive password at launch, in an SSH tty). Binary is
