@@ -55,9 +55,9 @@ Everything runs inside the app, with the output in an overlay (`o`), and it neve
 
 There are no downloadable builds, so if you want to run it you build it yourself. [Building and running it](docs/building.md) has the rest, including the flags and the tests.
 
-## Contributing
+## Suggestions and contributing
 
-I'm not looking for contributions to this one, and I won't be reviewing pull requests or answering issues in any regular way. Forking it is the way to go if you want something different.
+I'm not looking for pull requests on this one, and I won't be reviewing them or answering issues in any regular way. I'm happy to hear ideas and opinions though, including on [the stack and architecture](docs/tech-stack.md), so if you've got some, [start a discussion](https://github.com/theteknocat/terminal-server-admin/discussions). I can't promise I'll act on them, or reply quickly. If you want something different, forking it is the way to go.
 
 ## Licence
 

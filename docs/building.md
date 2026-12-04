@@ -35,4 +35,4 @@ CI runs those, plus a `gofmt` check and a build, in an AlmaLinux 9 container.
 
 ## Where to look next
 
-[`PLAN.md`](../PLAN.md) has the roadmap and the design decisions, and [`CLAUDE.md`](../CLAUDE.md) is the working notes I give Claude Code, which is the most detailed description of the code and of how the server is laid out. The sites and addresses in the fixtures and the demo are examples, apart from my own `peter-epp.dev` and `ai-for-dummies.info`.
+[The tech stack and why](tech-stack.md) explains the language, the libraries and the main architectural choices. [`PLAN.md`](../PLAN.md) has the roadmap and the design decisions, and [`CLAUDE.md`](../CLAUDE.md) is the working notes I give Claude Code, which is the most detailed description of the code and of how the server is laid out. The sites and addresses in the fixtures and the demo are examples, apart from my own `peter-epp.dev` and `ai-for-dummies.info`.

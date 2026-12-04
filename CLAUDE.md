@@ -25,7 +25,7 @@ Read those instead of re-deriving. If server state changes, update them there.
 
 ## Server layout
 
-- OS AlmaLinux 9, SELinux **Enforcing** (nginx + php-fpm both run as `httpd_t`). RAM upgraded to ~3 GB 2026-11-14 (may be downgraded to 2 GB; was 765 MB with swap ~full and dnf hanging): still no heavy runtimes, no big deps on the server. `python3` is 3.9.
+- OS AlmaLinux 9, SELinux **Enforcing** (nginx + php-fpm both run as `httpd_t`). RAM 2 GB (upgraded 2026-11-14; ran at ~3 GB by the host's mistake for a while; was 765 MB with swap ~full and dnf hanging): still no heavy runtimes, no big deps on the server. `python3` is 3.9.
 - nginx (hand-edited, no generator): `/etc/nginx/vhosts.d/<domain>.conf`, shared snippets
   `/etc/nginx/snippets/{ssl.conf,drupal.conf}`. `/etc/nginx/vhosts.d/` is root:root 755; some conf files
   are owned by `peter`, others by root (and `stats.peter-epp.dev.conf` is mode 600 root, unreadable to
