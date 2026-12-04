@@ -50,7 +50,7 @@ Everything runs inside the app, with the output in an overlay (`o`), and it neve
 
 ## Requirements
 
-- **To run it for real:** AlmaLinux 9 with systemd, nginx, certbot, PHP-FPM, firewalld and fail2ban, MariaDB, and root. `python3` is used to read the fail2ban history, and `sysstat` is optional (it adds I/O wait and CPU steal to the health view).
+- **To run it for real:** a Linux server laid out like mine. I've only run it on AlmaLinux 9, and it expects Red Hat style PHP paths and service names, along with my own conventions for vhosts and webroots, so Debian or Ubuntu would need code changes. You'll also need systemd, nginx, certbot, PHP-FPM, firewalld, fail2ban, MariaDB and root. `python3` is used to read the fail2ban history, and `sysstat` is optional (it adds I/O wait and CPU steal to the health view).
 - **To look at it:** anything with Go on it, and `go run ./cmd/tsa --demo`.
 
 There are no downloadable builds, so if you want to run it you build it yourself. [Building and running it](docs/building.md) has the rest, including the flags and the tests.
